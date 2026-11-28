@@ -626,8 +626,11 @@ def _share_desktop(
             )
 
             def failed(failure: BaseException) -> str:
-                """Classify a failure, holding the input lock if the command took it,
-                so no queued input reaches the desktop before a failure stops it."""
+                """Classify a failure while holding the command's lock, if it took one.
+
+                The input lock keeps queued input from reaching the desktop before
+                a failure stops it; a lesson's lock keeps its final status from
+                being chosen before a note's failure is recorded."""
                 assert portal is not None
                 if isinstance(failure, (ValueError, TimeoutError)):
                     return input_error(command, failure)

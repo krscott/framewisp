@@ -315,6 +315,12 @@ if (root / 'teach').exists():
                 time.sleep(.3)
                 raise OSError(errno.EIO, 'Input/output error')
             super().append(entry)
+        def drain(self):
+            # A frame would make the main thread wait for the note's lock
+            # and reach the lesson's close only after the note failed.
+            if (root / 'fail-note').exists():
+                return False
+            return super().drain()
         def close(self, *args, **kwargs):
             if (root / 'slow-close').exists():
                 time.sleep(.8)
