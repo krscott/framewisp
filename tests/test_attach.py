@@ -317,9 +317,9 @@ if (root / 'teach').exists():
                 raise OSError(errno.EIO, 'Input/output error')
             super().append(entry)
         def drain(self):
-            # Only the frame that makes the session ready: a later frame
-            # write would wait for the note's lock, which the note holds
-            # until the runner waits for it to close the lesson.
+            # Drain only the first frame, which makes the session ready. A
+            # later frame write would wait for the note's lock, which the
+            # note holds until the runner waits for it to close the lesson.
             if self.count and (root / 'fail-note').exists():
                 return False
             return super().drain()
