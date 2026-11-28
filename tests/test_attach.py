@@ -316,9 +316,10 @@ if (root / 'teach').exists():
                 raise OSError(errno.EIO, 'Input/output error')
             super().append(entry)
         def drain(self):
-            # A frame write would wait for the note's lock, which the note
-            # holds until the runner waits for it to close the lesson.
-            if (root / 'fail-note').exists():
+            # Only the frame that makes the session ready: a later frame
+            # write would wait for the note's lock, which the note holds
+            # until the runner waits for it to close the lesson.
+            if self.count and (root / 'fail-note').exists():
                 return False
             return super().drain()
         def close(self, *args, **kwargs):
@@ -730,10 +731,10 @@ def test_stop_sharing_allows_teaching_to_finalize(
 def test_note_failure_during_a_user_stop_fails_the_lesson(
     tmp_path: Path, runner: subprocess.Popen[str]
 ) -> None:
+    (tmp_path / "fail-note").touch()
     (tmp_path / "approve").touch()
     assert runner.stdout is not None
     read_terminal(runner.stdout.fileno(), b"Teaching session ready:")
-    (tmp_path / "fail-note").touch()
     note = subprocess.Popen(
         [sys.executable, "-m", "framewisp", str(tmp_path / "session")]
         + ["teach-note", "A note"],
