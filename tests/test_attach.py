@@ -242,6 +242,7 @@ _SERVER = """
 import errno
 import os
 import sys
+import threading
 import time
 import weakref
 from pathlib import Path
@@ -310,16 +311,40 @@ if (root / 'teach').exists():
         def append(self, entry):
             if entry['type'] == 'note' and (root / 'fail-note').exists():
                 (root / 'noting').touch()
-                Portal.active().stop.wait(5)
-                # Let the main thread reach the lesson's close first.
-                time.sleep(.3)
+                # Fail once the runner waits for the lock to close the lesson.
+                if not self.lock.runner_waiting.wait(5):
+                    raise AssertionError('The runner did not close the lesson.')
                 raise OSError(errno.EIO, 'Input/output error')
             super().append(entry)
+        def drain(self):
+            # Drain only the first frame, which makes the session ready. A
+            # later frame write would wait for the note's lock, which the
+            # note holds until the runner waits for it to close the lesson.
+            if self.count and (root / 'fail-note').exists():
+                return False
+            return super().drain()
         def close(self, *args, **kwargs):
             if (root / 'slow-close').exists():
                 time.sleep(.8)
             return super().close(*args, **kwargs)
+    class RunnerSignalingLock:
+        def __init__(self, lock):
+            self.lock = lock
+            self.runner_waiting = threading.Event()
+        def acquire(self, *args, **kwargs):
+            if (
+                threading.current_thread() is threading.main_thread()
+                and Portal.active().stop.is_set()
+            ):
+                self.runner_waiting.set()
+            return self.lock.acquire(*args, **kwargs)
+        def release(self):
+            self.lock.release()
+        __enter__ = acquire
+        def __exit__(self, *exception):
+            self.release()
     lesson = TestTeaching(root / 'lesson', 'Perform a task')
+    lesson.lock = RunnerSignalingLock(lesson.lock)
 def post_gst_error(element_name, message):
     from gi.repository import Gst
     element = lesson.pipeline.get_by_name(element_name)
@@ -707,10 +732,10 @@ def test_stop_sharing_allows_teaching_to_finalize(
 def test_note_failure_during_a_user_stop_fails_the_lesson(
     tmp_path: Path, runner: subprocess.Popen[str]
 ) -> None:
+    (tmp_path / "fail-note").touch()
     (tmp_path / "approve").touch()
     assert runner.stdout is not None
     read_terminal(runner.stdout.fileno(), b"Teaching session ready:")
-    (tmp_path / "fail-note").touch()
     note = subprocess.Popen(
         [sys.executable, "-m", "framewisp", str(tmp_path / "session")]
         + ["teach-note", "A note"],
@@ -729,7 +754,7 @@ def test_note_failure_during_a_user_stop_fails_the_lesson(
             note.wait(timeout=5)
     manifest = json.loads((tmp_path / "lesson/lesson.json").read_text())
     assert manifest["status"] == "failed"
-    assert manifest["error"]
+    assert "Input/output error" in manifest["error"]
     stdout, stderr = runner.communicate(timeout=5)
     assert "Partial lesson:" in stderr
     assert "Lesson saved" not in stdout
