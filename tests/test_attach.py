@@ -312,7 +312,8 @@ if (root / 'teach').exists():
             if entry['type'] == 'note' and (root / 'fail-note').exists():
                 (root / 'noting').touch()
                 # Fail once the runner waits for the lock to close the lesson.
-                assert self.lock.runner_waiting.wait(5)
+                if not self.lock.runner_waiting.wait(5):
+                    raise AssertionError('The runner did not close the lesson.')
                 raise OSError(errno.EIO, 'Input/output error')
             super().append(entry)
         def drain(self):
