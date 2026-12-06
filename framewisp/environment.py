@@ -29,7 +29,7 @@ _SANITIZED_NAMES = {
     "KDE_SESSION_VERSION",
 }
 _FONT_OVERRIDES = ("FONTCONFIG_PATH", "FONTCONFIG_SYSROOT", "FC_LANG")
-_GTK_SETTINGS = """\
+GTK_SETTINGS = """\
 [Settings]
 gtk-theme-name=Adwaita
 gtk-icon-theme-name=Adwaita
@@ -132,5 +132,5 @@ def sanitized_environment(
     for version in ("3.0", "4.0"):
         directory = root / "config" / f"gtk-{version}"
         directory.mkdir(mode=0o700)
-        (directory / "settings.ini").write_text(_GTK_SETTINGS)
+        (directory / "settings.ini").write_text(GTK_SETTINGS)
     return fixed_fonts(result, fonts=fonts)

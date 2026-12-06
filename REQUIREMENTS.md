@@ -95,6 +95,36 @@ investigate or ask; never invent a rationale.
   environment, which the sanitized default hides. Restoring it one variable at a
   time with `env` is error-prone and may not cover host fonts.
 
+## Private portal (PORTAL)
+
+- **R-PORTAL-1** [test] A file dialog that a native app opens through the portal
+  appears on the headless session's display, on both backends and with
+  `--real-env`. The app receives the path chosen in it.
+
+  Rationale: Without a portal, such a dialog fails as if the user had cancelled
+  it, so Open and Save are out of an agent's reach and the cause is hidden.
+
+- **R-PORTAL-2** [test] A file dialog opens in the app's home unless the app
+  names a folder, and it uses framewisp's GTK settings even with `--real-env`.
+
+  Rationale: The directory framewisp was started from would make screenshots
+  differ between callers. The caller's GTK settings can stop `inspect` from
+  giving the dialog's controls `display_bounds`.
+
+- **R-PORTAL-3** [test] The session bus can activate only the private portal and
+  its file dialogs. The private portal does not offer opening URIs, screenshots,
+  screen casts, or settings.
+
+  Rationale: Other services can reach outside the session, show their own
+  prompts, or change app output between hosts.
+
+- **R-PORTAL-4** [test] `run` fails before it starts a session when a program the
+  private portal needs is missing. The error names the variables that locate
+  the programs.
+
+  Rationale: The app would otherwise report a cancelled dialog, which hides the
+  missing program.
+
 ## Display (DISPLAY)
 
 - **R-DISPLAY-1** [manual: In `nix develop`, pin a shell to two CPUs with
@@ -167,6 +197,12 @@ investigate or ask; never invent a rationale.
   `inspect` reports `app-unresponsive`.
 - **R-INSPECT-6** [test] An unresponsive app does not block runner `status` or
   `stop`.
+- **R-INSPECT-7** [test] `inspect` reports `unsupported`, not a complete
+  observation with no match, when neither the app nor a file dialog exposes a
+  control.
+
+  Rationale: An agent told that a control does not exist would not fall back to
+  a screenshot.
 
 ## Input logs and overlays (LOG)
 

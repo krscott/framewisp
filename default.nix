@@ -13,6 +13,8 @@
   gtk4,
   dbus,
   at-spi2-core,
+  xdg-desktop-portal,
+  xdg-desktop-portal-gtk,
   sway-unwrapped,
   wayvnc,
   grim,
@@ -66,6 +68,8 @@ let
     gst_all_1.gst-plugins-base
     gst_all_1.gst-plugins-good
   ];
+  portal = "${xdg-desktop-portal}/libexec/xdg-desktop-portal";
+  portalGtk = "${xdg-desktop-portal-gtk}/libexec/xdg-desktop-portal-gtk";
 in
 buildPythonPackage {
   name = "framewisp";
@@ -93,6 +97,8 @@ buildPythonPackage {
       "''${gappsWrapperArgs[@]}"
       --set FRAMEWISP_FONTCONFIG_FILE "${fontsConf}"
       --set FRAMEWISP_ATSPI_REGISTRY "${at-spi2-core}/libexec/at-spi2-registryd"
+      --set FRAMEWISP_PORTAL "${portal}"
+      --set FRAMEWISP_PORTAL_GTK "${portalGtk}"
       --prefix GST_PLUGIN_SYSTEM_PATH_1_0 : "${capturePlugins}"
       --prefix PATH : "$out/bin:${
         lib.makeBinPath [
@@ -130,7 +136,12 @@ buildPythonPackage {
   '';
 
   passthru = {
-    inherit fontsConf capturePlugins;
+    inherit
+      fontsConf
+      capturePlugins
+      portal
+      portalGtk
+      ;
     # The dev shell must run the same patched compositor as the package.
     sway = sway-unwrapped;
     atspiRegistry = "${at-spi2-core}/libexec/at-spi2-registryd";
@@ -156,6 +167,8 @@ buildPythonPackage {
 
   preCheck = ''
     export FRAMEWISP_ATSPI_REGISTRY="${at-spi2-core}/libexec/at-spi2-registryd"
+    export FRAMEWISP_PORTAL="${portal}"
+    export FRAMEWISP_PORTAL_GTK="${portalGtk}"
     export FRAMEWISP_FONTCONFIG_FILE="${fontsConf}"
     export GST_PLUGIN_SYSTEM_PATH_1_0="${capturePlugins}"
   '';

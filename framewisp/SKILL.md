@@ -239,7 +239,19 @@ Prefer an app's own option when it has one, such as Chromium's
 `--user-data-dir=PATH`. Tools that keep state under `HOME`, such as `cargo`, `uv`
 and `nix`, may fail or start cold under `run`, so build first and `run` the built
 program, or use a virtual environment. Without Nix,
-`run` fails until `FRAMEWISP_FONTCONFIG_FILE` names a Fontconfig file.
+`run` fails until `FRAMEWISP_FONTCONFIG_FILE` names a Fontconfig file and
+`FRAMEWISP_PORTAL` and `FRAMEWISP_PORTAL_GTK` name the `xdg-desktop-portal` and
+`xdg-desktop-portal-gtk` programs.
+
+File dialogs that a native app opens through the XDG desktop portal work like any other
+window: use `inspect`, `click`, `type` and `key`. Their controls are deeply nested,
+so pass `inspect` `--max-depth 20 --max-nodes 1000`. They open in the app's private
+`HOME` unless the app names a folder, so type an absolute path to reach other
+files. Only file dialogs are supported; opening URIs, settings and other desktop
+portals are not. `env` on the app command does not change the dialog, and an app
+started under its own `dbus-run-session` cannot open one. In a Flatpak app the
+dialog opens, but the app receives no file. GTK 4 warnings in `app.log` about the
+Settings and Inhibit portal versions are harmless.
 
 When a problem may come from the user's own setup, such as their fonts, theme,
 locale, time zone or app profile, add `--real-env` to `run`. The app then gets
@@ -346,7 +358,7 @@ substrings; filters combine with AND. Demo app roles include `button`, `text box
 Read JSON even when the command exits 1. Only `status: "ok"` exits zero. A complete
 empty result means no match in the exposed tree. `partial` reports traversal or
 text limits and failed objects; `timeout` reports an exhausted budget;
-`unsupported` means no app has registered yet; `unavailable` means the bus or
+`unsupported` means no app currently exposes a control; `unavailable` means the bus or
 registry could not be reached. Startup can temporarily appear unsupported.
 Do not treat incomplete results as proof of absence. Read `reasons`, `hints`,
 `longest_call_ms`, and `errors` before retrying:

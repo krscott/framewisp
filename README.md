@@ -18,7 +18,8 @@ Framewisp's Python CLI manages the session and calls these tools:
 | wtype | Types non-ASCII text through a Wayland virtual keyboard with a matching keymap. |
 | grim | Captures the Wayland display as a PNG. Screenshots do not use VNC. |
 | wf-recorder | Records the display as silent H.264 MP4 when requested, using its FFmpeg libraries. |
-| GTK 4, GLib, and PyGObject | Provide the bundled demo app and test apps, their event loops, and Python bindings. |
+| xdg-desktop-portal / xdg-desktop-portal-gtk | Open the app's portal file dialogs on the private display. |
+| GTK 4.10 or newer, GLib, and PyGObject | Provide the bundled demo app and test apps, their event loops, and Python bindings. |
 
 The Nix flake pins and packages these dependencies and wraps the installed
 commands with their runtime environment. The apps you run, including Flatpaks,
@@ -288,6 +289,7 @@ Capture again when necessary.
 | Key | Space toggles a focused option; arrow keys adjust the focused slider. Tab and Shift+Tab move between controls. |
 | Scroll | At `(700, 250)`, scroll down/up or right/left. Row/column labels and the `Scroll: x=... y=...` label show the position. |
 | Reset | Click `(700, 513)` to clear text, turn the option off, restore the slider to 25, scroll to the origin, and focus the entry. |
+| File dialogs | Click Save text near `(815, 567)` to save the entry's text to a file, or Open text near `(585, 567)` to load a file into the entry. See [File dialogs](#file-dialogs). |
 
 Coordinates apply to the packaged demo app in the default headless session. Inspect a
 screenshot when using a different window size, desktop theme, or display scale.
@@ -1015,16 +1017,36 @@ identity. Only the private session settings still apply: the display and its
 backend selection (`GDK_BACKEND`, `QT_QPA_PLATFORM`), the D-Bus and
 accessibility buses, `XDG_RUNTIME_DIR` and `GSK_RENDERER=cairo`. Settings that
 apps read over D-Bus, such as the desktop portal's color scheme, are not
-available. The app uses the user's real profile, so anything it writes stays
+available. [File dialogs](#file-dialogs) from the private portal open in the real
+HOME but keep framewisp's GTK settings. The app uses the user's real profile, so anything it writes stays
 after the session. A copy of the app the user already has open may take over the
 launch or make it refuse to start; ask the user to close it, or point the app at
 a separate profile. Captions, console panels, title bars and the cursor that
 framewisp draws stay fixed. App output can differ between hosts.
 
+### File dialogs
+
+A file dialog that a native app opens through the XDG desktop portal appears on the
+session's display. Drive it with `type`, `key`, `click` and `inspect` like any other
+window. It opens in the app's HOME unless the app names a folder; type an absolute
+path to go elsewhere. Only the FileChooser portal is supported. Opening URIs,
+screenshots, settings and other portals that need a desktop are not available.
+
+In a Flatpak app the dialog opens, but the app receives no file, because its sandbox
+needs the document portal.
+
+The private portal starts when the app first contacts it, which GTK 4 apps and some
+others do at launch. GTK 4 then warns in `app.log` that it cannot get the Settings
+and Inhibit portal versions; these warnings are harmless. The portal runs with the environment
+framewisp prepared. Variables set with `env` on the app command do not reach it, so
+after `env HOME=...` the dialog still opens in the session's private HOME. An app
+under its own `dbus-run-session` does not see the private portal. Portal messages
+are in the session's `dbus.log`.
+
 ### D-Bus services
 
-The private session and accessibility buses load no desktop service activation
-directories. If an app requires activation, give it its own bus with a directory
+The private session bus can activate only the private portal, and the accessibility
+bus activates nothing. If an app requires another activated service, give it its own bus with a directory
 containing only the `.service` files it needs. `dbus-run-session` must be on your
 PATH:
 
@@ -1047,8 +1069,7 @@ framewisp app run -- dbus-run-session --config-file=app-bus.conf -- your-app
 
 Activated services receive the environment of `dbus-run-session`, including the
 display and any `env` settings placed before it. `inspect` keeps working, and
-stopping the session stops the services. User systemd activation and desktop
-portals are not configured.
+stopping the session stops the services. User systemd activation is not configured.
 
 ### Limits
 
@@ -1068,6 +1089,10 @@ Without Nix, `run` needs a font file. It fails before starting a session when
 `FRAMEWISP_FONTCONFIG_FILE` does not name one. Set it to a Fontconfig file that
 selects a fixed set of fonts. Pointing it at `/etc/fonts/fonts.conf` works, but
 output can then differ between hosts.
+
+It also needs `xdg-desktop-portal` and `xdg-desktop-portal-gtk` for file dialogs.
+Set `FRAMEWISP_PORTAL` and `FRAMEWISP_PORTAL_GTK` to the paths of the two programs,
+which are often in `/usr/libexec` or `/usr/lib` and not on PATH.
 
 ## Flatpak game
 
@@ -1283,8 +1308,8 @@ emergency stop for whichever session is sharing. Attached and teaching sessions 
 the same session lock as headless sessions and refuse directories that a headless session left unrecovered.
 
 Headless sessions start private D-Bus session and accessibility buses plus an
-AT-SPI registry. These buses do not activate the desktop's services. Apps that
-need additional D-Bus services may still require their own setup.
+AT-SPI registry. These buses activate only the
+[private portal](#file-dialogs), never the desktop's services. Apps that need additional D-Bus services may still require their own setup.
 
 Expected startup failures include a bounded tail of the component log. Failed
 headless display commands identify the session, display/socket directory, and
@@ -1346,6 +1371,8 @@ Noto fonts used by the Nix package. Configure these paths for your installation:
 | `FRAMEWISP_TEST_DCONF_MODULES` | GIO module directory containing the dconf backend. |
 | `FRAMEWISP_FONTCONFIG_FILE` | Fontconfig file for apps, captions and console panels. Required by every `run`. |
 | `FRAMEWISP_ATSPI_REGISTRY` | Path to `at-spi2-registryd`, if it is absent from PATH. |
+| `FRAMEWISP_PORTAL` | Path to `xdg-desktop-portal`, if it is absent from PATH. Required by every `run`. |
+| `FRAMEWISP_PORTAL_GTK` | Path to `xdg-desktop-portal-gtk`, if it is absent from PATH. Required by every `run`. |
 
 The font file must load the installed fonts without depending on user settings. GStreamer needs its base, good, and PipeWire plugins. Qt must find its
 QML modules and platform plugins; set `QML_IMPORT_PATH` and `QT_PLUGIN_PATH` if
@@ -1405,8 +1432,8 @@ filters match substrings without regard to case. Add `--limit`, `--max-depth`,
 
 Check `status` in the JSON. Only `ok` exits zero; an empty complete result means
 no match in the exposed tree. `partial`, `timeout`, `unsupported`, and `unavailable`
-exit 1 and include reasons. No registered accessible app can mean either an
-unsupported app or an app still starting. Duplicate matches remain separate.
+exit 1 and include reasons. No exposed control can mean an
+unsupported app, an app still starting, or one with no open window. Duplicate matches remain separate.
 IDs belong to one observation and cannot be reused as selectors. Bounds are
 window-relative toolkit coordinates, not guaranteed screenshot pixels.
 

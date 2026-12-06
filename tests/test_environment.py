@@ -213,3 +213,23 @@ def test_run_refuses_a_missing_font_file(tmp_path: Path, value: str | None) -> N
     assert "FRAMEWISP_FONTCONFIG_FILE" in result.stderr
     assert "set it to" in result.stderr
     assert not session_dir.exists()
+
+
+# R-PORTAL-4
+@pytest.mark.parametrize("variable", ["FRAMEWISP_PORTAL", "FRAMEWISP_PORTAL_GTK"])
+@pytest.mark.parametrize("value", ["", "missing"])
+def test_run_refuses_a_missing_portal_program(
+    tmp_path: Path, variable: str, value: str
+) -> None:
+    session_dir = tmp_path / "session"
+    result = subprocess.run(
+        [sys.executable, "-m", "framewisp", str(session_dir), "run", "--", "unused"],
+        env=os.environ | {variable: value and str(tmp_path / value)},
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    assert result.returncode == 1
+    assert variable in result.stderr
+    assert "install both" in result.stderr
+    assert not session_dir.exists()

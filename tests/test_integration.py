@@ -601,7 +601,7 @@ def test_disconnected_display_error_has_context(tmp_path: Path) -> None:
             {
                 "kind": "headless",
                 # COMMAND_PROTOCOL; this file cannot import framewisp.
-                "command_protocol": 9,
+                "command_protocol": 10,
                 "accessibility_bus": f"unix:path={tmp_path / 'accessibility.sock'}",
                 "command_socket": str(tmp_path / "command.sock"),
                 "runtime_directory": str(tmp_path),
@@ -3948,6 +3948,64 @@ def exported_tree(headless_session: HeadlessSession) -> None:
         headless_session.control is not None
     ), "Name a control for this app in the headless_session fixture"
     wait_for_control(headless_session, headless_session.control)
+
+
+# R-PORTAL-1
+@pytest.mark.integration
+@pytest.mark.usefixtures("exported_tree")
+@pytest.mark.parametrize("headless_session", [None, "x11"], indirect=True)
+def test_demo_app_saves_and_opens_text(headless_session: HeadlessSession) -> None:
+    directory = headless_session.directory
+
+    def button(name: str) -> dict[str, int]:
+        targets: list[dict[str, int]] = []
+
+        def find() -> bool:
+            nonlocal targets
+            observation = inspect(
+                headless_session,
+                *("--role", "button", "--name", name),
+                *("--max-depth", "64", "--max-nodes", "4096"),
+            )
+            targets = [
+                match["display_bounds"]
+                for match in observation["matches"]
+                if match["name"] == name and match["display_bounds"]
+            ]
+            return bool(targets)
+
+        wait_until(find, lambda: f"a button named {name!r} with display bounds")
+        return targets[0]
+
+    def click(name: str) -> None:
+        bounds = button(name)
+        cli(
+            directory,
+            "click",
+            str(bounds["x"] + bounds["width"] // 2),
+            str(bounds["y"] + bounds["height"] // 2),
+        )
+
+    def logged(line: str) -> bool:
+        return line in (directory / "app.log").read_text().splitlines()
+
+    path = headless_session.runtime_dir / "app" / "home" / "text.txt"
+    cli(directory, "click", "240", "100")
+    cli(directory, "type", "--interval", "0", "Kept in a file")
+    wait_until(lambda: logged("Text: Kept in a file"))
+    click("Save text")
+    click("Save")
+    wait_until(lambda: logged(f"Saved: {path}"))
+    assert path.read_text() == "Kept in a file"
+    path.write_text("Changed on disk")
+    click("Open text")
+    # Display bounds show that the dialog is mapped, so it has the keyboard focus.
+    button("Cancel")
+    cli(directory, "key", "ctrl+l")
+    cli(directory, "type", path.name)
+    click("Open")
+    wait_until(lambda: logged(f"Opened: {path}"))
+    assert logged("Text: Changed on disk")
 
 
 @pytest.mark.integration
