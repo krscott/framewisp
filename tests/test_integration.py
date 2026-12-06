@@ -601,7 +601,7 @@ def test_disconnected_display_error_has_context(tmp_path: Path) -> None:
             {
                 "kind": "headless",
                 # COMMAND_PROTOCOL; this file cannot import framewisp.
-                "command_protocol": 8,
+                "command_protocol": 9,
                 "accessibility_bus": f"unix:path={tmp_path / 'accessibility.sock'}",
                 "command_socket": str(tmp_path / "command.sock"),
                 "runtime_directory": str(tmp_path),
@@ -1681,9 +1681,13 @@ def test_key_hold(headless_session: HeadlessSession, tmp_path: Path) -> None:
             *(("key-press", key) for key in keys),
             *(("key-release", key) for key in reversed(keys)),
         ]
-        # The app stamps events when it handles them, so allow some jitter.
-        held = float(events[len(keys)]["time"]) - float(events[len(keys) - 1]["time"])
-        assert held >= hold * 0.6
+        # A slow app can delay its own timestamps, so time the hold in the runner.
+        log = headless_session.directory / "inputs.jsonl"
+        started, ended = (
+            json.loads(line) for line in log.read_text().splitlines()[-2:]
+        )
+        assert started["parameters"]["hold"] == hold
+        assert ended["time"] - started["time"] >= hold
 
 
 # R-INPUT-2

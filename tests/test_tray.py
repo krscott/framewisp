@@ -349,7 +349,7 @@ def test_menu_cancels_held_input(
     portal = object.__new__(DesktopPortal)
     portal.size = (800, 600)
     portal.node = 1
-    inputs = AttachedInput(portal, indicator.stop)
+    inputs = AttachedInput(portal, indicator.stop, lambda: False)
 
     def drag() -> None:
         try:

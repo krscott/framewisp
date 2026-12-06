@@ -366,7 +366,7 @@ def main() -> None:
     key = commands.add_parser(
         "key",
         help="press, hold, and release one or more keys",
-        description="Send one or more keys held together, after optional Ctrl, Shift, and Alt modifiers. "
+        description="Send one or more keys held together, after optional Ctrl, Shift, and Alt modifiers, each at most once. "
         "Names are case-insensitive; letter case does not imply Shift. "
         "Keys: a-z, 0-9, Space, Return, Tab, BackSpace, Escape, Delete, Left, Right, Up, Down, "
         "Home, End, Page_Up, Page_Down, F1-F12, and ASCII punctuation names or literals "

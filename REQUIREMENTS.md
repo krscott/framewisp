@@ -178,8 +178,8 @@ investigate or ask; never invent a rationale.
   `--pointer-captions all` captions moves, clicks, drags, and scrolls.
   `--pointer-captions modifiers` captions only clicks and drags with a modifier.
   `--key-captions all` captions key and type actions.
-  `--key-captions non-text` captions Ctrl/Alt shortcuts and named non-printing
-  keys. The two options can be combined for a clip.
+  `--key-captions non-text` captions Ctrl/Alt shortcuts and chords of only named
+  non-printing keys. The two options can be combined for a clip.
 - **R-LOG-5** [test] Caption options do not change `inputs.jsonl`.
 - **R-LOG-6** [retired] Framewisp rejects `--captions` combined with `--no-captions`
   before it starts a session or a clip.

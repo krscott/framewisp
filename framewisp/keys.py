@@ -1,4 +1,4 @@
-"""Supported headless input names and VNC shortcut translation."""
+"""Supported input names and chord translation."""
 
 from itertools import takewhile
 from string import ascii_lowercase, digits

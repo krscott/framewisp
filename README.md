@@ -675,7 +675,8 @@ framewisp game key --hold 2 z+Right
 framewisp game key --hold 0 Return
 ```
 
-`--hold 0` releases immediately. The maximum is 300 seconds. In a batch, set
+`--hold 0` releases immediately. Use it for a shortcut that quits the app in a
+batch, because an app that exits during the hold fails the step. The maximum is 300 seconds. In a batch, set
 `"hold"` on the `key` step; it counts toward the batch's 300-second pacing limit.
 A chord names each physical key once, so `a+a` and `1+exclam` are rejected. Keys
 held longer than the keyboard's repeat delay can repeat, as on a real keyboard.
@@ -870,7 +871,9 @@ unfinished command. Reusing a session directory starts a fresh log.
 
 Input logs omit typed text and individual letter, digit, punctuation, and Space
 keystrokes, including with Shift alone. They retain Ctrl/Alt shortcuts and named
-keys such as Return and arrows. Keyboard failures preserve actionable errors
+keys such as Return and arrows. In a chord without Ctrl or Alt, one such
+keystroke makes the log omit every key but the modifiers, including the `Right`
+in `z+Right`. Keyboard failures preserve actionable errors
 and exit codes while omitting input tool details that could expose input.
 
 Text captions are off by default. Select them independently for each clip with
@@ -881,7 +884,7 @@ Text captions are off by default. Select them independently for each clip with
 | `--pointer-captions all` | Moves, clicks, drags, and scrolls. |
 | `--pointer-captions modifiers` | Clicks and drags with Ctrl, Alt, or Shift held. |
 | `--key-captions all` | Key actions and typed text, including literal characters. |
-| `--key-captions non-text` | Ctrl/Alt shortcuts and named non-printing keys such as Return and arrows. |
+| `--key-captions non-text` | Ctrl/Alt shortcuts and chords of only named non-printing keys, such as Return and arrows. |
 
 A clip can use both flags. With `--key-captions all`, literal input is collected
 for the clip and abbreviated for display. Rendering writes it to a temporary

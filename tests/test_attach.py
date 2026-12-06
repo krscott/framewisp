@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from ast import literal_eval
 from collections.abc import Generator, Iterator
 from contextlib import contextmanager, nullcontext, suppress
 from pathlib import Path
@@ -83,7 +84,7 @@ def input_without_bus(stop: Event) -> AttachedInput:
     portal = object.__new__(DesktopPortal)
     portal.size = (800, 600)
     portal.node = 1
-    return AttachedInput(portal, stop)
+    return AttachedInput(portal, stop, lambda: False)
 
 
 @pytest.mark.parametrize(
@@ -988,6 +989,55 @@ def test_screenshot_error_with_unwritable_capture_log_during_revocation_does_not
             json.loads((tmp_path / "lesson/lesson.json").read_text())["status"]
             == "complete"
         )
+
+
+# R-INPUT-5
+@pytest.mark.parametrize(
+    ("arguments", "presses"),
+    [
+        (["key", "--hold", "60", "z+Right"], [KEYCODES["z"], KEYCODES["right"]]),
+        (["drag", "--duration", "60", "10", "10", "100", "100"], [BUTTONS["left"]]),
+    ],
+    ids=["key", "drag"],
+)
+def test_killed_caller_releases_held_input(
+    tmp_path: Path,
+    runner: subprocess.Popen[str],
+    arguments: list[str],
+    presses: list[int],
+) -> None:
+    (tmp_path / "approve").touch()
+    assert runner.stdout is not None
+    read_terminal(runner.stdout.fileno(), b"Attached:")
+    session_dir = tmp_path / "session"
+    events = tmp_path / "events"
+
+    def sent(pressed: int) -> list[int]:
+        calls = [literal_eval(line) for line in events.read_text().splitlines()]
+        return [
+            values[0]
+            for method, values in calls
+            if method != "NotifyPointerMotionAbsolute" and values[1] == pressed
+        ]
+
+    command = subprocess.Popen(
+        [sys.executable, "-m", "framewisp", str(session_dir), *arguments]
+    )
+    try:
+        wait_file(events)
+        deadline = time.monotonic() + 5
+        while sent(1) != presses:
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+    finally:
+        command.kill()
+        command.wait(timeout=5)
+    deadline = time.monotonic() + 5
+    while sent(0) != presses[::-1]:
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
+    assert request_desktop(desktop_session(session_dir), "key", {"chord": "a"}) == 0
+    assert runner.poll() is None
 
 
 def test_pending_consent_reserves_session(

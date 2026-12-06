@@ -17,10 +17,10 @@ import sys
 import time
 import traceback
 import uuid
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager, suppress
 from pathlib import Path
-from threading import TIMEOUT_MAX, Event, Lock, Thread
+from threading import Event, Lock, Thread
 from types import FrameType
 from typing import TypedDict, cast
 
@@ -123,16 +123,34 @@ COMMAND_CANCELLED = "Session stopped; command cancelled."
 STOP_GRACE = 0.2
 
 
+def caller_gone(connection: socket.socket) -> bool:
+    """Whether the caller closed its connection, not only its sending side."""
+    poll = select.poll()
+    # An empty mask still reports a hangup, but not a half-closed connection.
+    poll.register(connection, 0)
+    return bool(poll.poll(0))
+
+
 class AttachedInput:
-    def __init__(self, portal: DesktopPortal, stop: Event):
+    """The input one command holds on the desktop while its caller waits."""
+
+    def __init__(
+        self, portal: DesktopPortal, stop: Event, gone: Callable[[], bool]
+    ) -> None:
         self.portal = portal
         self.stop = stop
+        self.gone = gone
         self.keys: list[int] = []
         self.buttons: set[int] = set()
 
     def wait(self, seconds: float = 0) -> None:
-        if self.stop.wait(min(seconds, TIMEOUT_MAX)):
-            raise InterruptedError(COMMAND_CANCELLED)
+        deadline = time.monotonic() + seconds
+        while True:
+            remaining = max(0, deadline - time.monotonic())
+            if self.stop.wait(min(remaining, 0.02)) or self.gone():
+                raise InterruptedError(COMMAND_CANCELLED)
+            if not remaining:
+                return
 
     def key(self, code: int, pressed: bool) -> None:
         self.wait()
@@ -550,7 +568,6 @@ def _share_desktop(
     workers: list[Thread] = []
     failures: list[BaseException] = []
     portal: DesktopPortal | None = None
-    inputs: AttachedInput | None = None
     indicator: SharingIndicator | None = None
     guard: subprocess.Popen[bytes] | None = None
     share_token = uuid.uuid4().hex
@@ -580,7 +597,8 @@ def _share_desktop(
     }
 
     def handle(connection: socket.socket) -> None:
-        assert portal is not None and inputs is not None
+        assert portal is not None
+        inputs = AttachedInput(portal, stop, lambda: caller_gone(connection))
         with connection:
 
             def answer(status: int, error: str | None) -> None:
@@ -733,7 +751,6 @@ def _share_desktop(
                     if teaching is None:
                         guard = start_release_guard(stop)
                     portal = DesktopPortal(stop)
-                    inputs = AttachedInput(portal, stop)
                     server = Thread(
                         target=serve, args=(listener, emergency), daemon=True
                     )

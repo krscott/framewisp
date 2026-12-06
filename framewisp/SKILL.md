@@ -198,7 +198,8 @@ per frame at 30 fps or more. Hold keys longer for movement or a charged action:
 `key --hold 2 z+Right` holds both keys for 2 seconds. In a batch, use
 `{"action": "key", "chord": "z+Right", "hold": 2}`. Keys go down in the order
 written and come up in reverse. Long holds can repeat keys, so keep the default in
-text fields and menus. One key cannot be tapped while another stays held.
+text fields and menus. In a batch, use `"hold": 0` for a shortcut that quits the app;
+an app that exits during the hold fails the step. One key cannot be tapped while another stays held.
 
 `type` rejects newlines, tabs, and other nonprintable characters; send `key Return`
 or `key Tab` separately. X11 sessions support 128 distinct non-ASCII characters
@@ -522,7 +523,8 @@ directory must be writable and support hard links. After a killed runner, `recov
 them, use `--pointer-captions modifiers` for shortcuts such as Ctrl+Click or
 `--pointer-captions all` for every pointer action. Use `--key-captions non-text`
 for Ctrl/Alt shortcuts and named keys such as Return and arrows. Use
-`--key-captions all` when the clip should show literal keystrokes and typed text.
+`--key-captions all` when the clip should show literal keystrokes, chords that
+include one, such as `z+Right`, and typed text.
 The two flags can be combined.
 
 Use `type --private` or `key --private` on individual inputs whose values should
