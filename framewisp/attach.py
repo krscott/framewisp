@@ -177,6 +177,12 @@ class AttachedInput:
         )
 
     def release(self) -> None:
+        """Try to release everything held, then raise any failure.
+
+        A failed release ends a share that is still active. Wayland compositors
+        then remove its devices; on X11 the release guard frees them.
+        """
+        failure: GLib.Error | None = None
         for method, held in [
             ("NotifyPointerButton", tuple(self.buttons)),
             ("NotifyKeyboardKeycode", tuple(reversed(self.keys))),
@@ -184,12 +190,12 @@ class AttachedInput:
             for value in tuple(held):
                 try:
                     self.portal.input(method, "iu", value, 0)
-                except GLib.Error:
-                    # A closed portal refuses input. Wayland compositors then
-                    # remove its devices; on X11 the release guard frees them.
-                    pass
+                except GLib.Error as error:
+                    failure = error
         self.buttons.clear()
         self.keys.clear()
+        if failure is not None:
+            raise failure
 
     def perform(self, action: str, p: InputParameters) -> None:
         try:

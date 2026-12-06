@@ -1,5 +1,7 @@
 """Cancellation tests replace portal I/O; live consent is tested on the desktop."""
 
+# pyright: reportMissingModuleSource=false
+
 import errno
 import json
 import os
@@ -21,6 +23,7 @@ from typing import cast
 from unittest.mock import Mock
 
 import pytest
+from gi.repository import GLib
 
 from framewisp import attach
 from framewisp.attach import (
@@ -156,6 +159,28 @@ def test_attached_chord_holds_keys_together(
         (right, 0),
         (z, 0),
     ]
+
+
+# R-INPUT-5
+def test_failed_release_after_caller_is_gone_is_reported(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    released: list[object] = []
+    z, right = KEYCODES["z"], KEYCODES["right"]
+
+    def send(self: DesktopPortal, method: str, signature: str, *values: object) -> None:
+        if values[1] == 0:
+            released.append(values[0])
+            if values[0] == right:
+                raise GLib.Error("release refused")
+
+    monkeypatch.setattr(DesktopPortal, "input", send)
+    inputs = input_without_bus(Event())
+    inputs.gone = lambda: inputs.keys == [z, right]
+    # The runner ends the share for this error, unlike for a cancelled command.
+    with pytest.raises(GLib.Error, match="release refused"):
+        inputs.perform("key", {"chord": "z+Right", "hold": 60})
+    assert released == [right, z]
 
 
 def test_invalid_attached_chord_sends_no_keys(

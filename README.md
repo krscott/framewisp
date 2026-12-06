@@ -675,8 +675,9 @@ framewisp game key --hold 2 z+Right
 framewisp game key --hold 0 Return
 ```
 
-`--hold 0` releases immediately. Use it for a shortcut that quits the app in a
-batch, because an app that exits during the hold fails the step. The maximum is 300 seconds. In a batch, set
+`--hold 0` releases immediately. Use it for a shortcut that quits the app,
+because an app that exits during the hold can make the command or batch step
+fail. The maximum is 300 seconds. In a batch, set
 `"hold"` on the `key` step; it counts toward the batch's 300-second pacing limit.
 A chord names each physical key once, so `a+a` and `1+exclam` are rejected. Keys
 held longer than the keyboard's repeat delay can repeat, as on a real keyboard.

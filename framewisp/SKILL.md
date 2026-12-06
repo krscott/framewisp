@@ -198,8 +198,9 @@ per frame at 30 fps or more. Hold keys longer for movement or a charged action:
 `key --hold 2 z+Right` holds both keys for 2 seconds. In a batch, use
 `{"action": "key", "chord": "z+Right", "hold": 2}`. Keys go down in the order
 written and come up in reverse. Long holds can repeat keys, so keep the default in
-text fields and menus. In a batch, use `"hold": 0` for a shortcut that quits the app;
-an app that exits during the hold fails the step. One key cannot be tapped while another stays held.
+text fields and menus. For a shortcut that quits the app, use `--hold 0`, or
+`"hold": 0` in a batch; an app that exits during the hold can make the command or
+step fail. One key cannot be tapped while another stays held.
 
 `type` rejects newlines, tabs, and other nonprintable characters; send `key Return`
 or `key Tab` separately. X11 sessions support 128 distinct non-ASCII characters
