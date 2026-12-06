@@ -7,6 +7,7 @@ from typing import cast
 
 from framewisp.actions import InputAction
 from framewisp.checks import CHECK_KINDS, Check
+from framewisp.keys import DEFAULT_KEY_HOLD
 from framewisp.pointer import DEFAULT_MOVE_DURATION
 
 MAX_STEPS = 256
@@ -30,7 +31,7 @@ DEFAULTS: dict[str, dict[str, object]] = {
     },
     "scroll": {"ticks": 1, "move_duration": DEFAULT_MOVE_DURATION},
     "type": {"interval": 0.08},
-    "key": {},
+    "key": {"hold": DEFAULT_KEY_HOLD},
 }
 
 
@@ -112,6 +113,8 @@ class Batch:
                     length = len(cast(str, parameters["text"]))
                     characters += length
                     pacing += max(0, length - 1) * cast(float, parameters["interval"])
+                elif name == "key":
+                    pacing += cast(float, parameters["hold"])
                 elif name == "drag":
                     pacing += cast(float, parameters["duration"])
                 elif name == "scroll":

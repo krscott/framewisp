@@ -121,6 +121,18 @@ investigate or ask; never invent a rationale.
   its held keys and buttons.
 - **R-INPUT-6** [test] Clipboard copy and paste in the app work across input
   commands.
+- **R-INPUT-7** [test] A chord can name several keys besides its modifiers. `key`
+  holds them all down together for the `--hold` time. It presses them in the
+  order written and releases them in reverse.
+
+  Rationale: Games and emulators need keys held, often several at once, to move.
+
+- **R-INPUT-8** [test] By default, `key` holds its chord for 0.05 seconds, in
+  headless and attached sessions.
+
+  Rationale: Games and emulators read the keyboard once per frame and miss a tap
+  that ends before they look. The default lasts longer than a frame at 30 fps, so
+  a tap works without a flag.
 
 ## Batches (BATCH)
 

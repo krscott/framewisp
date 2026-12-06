@@ -1646,6 +1646,46 @@ def test_key_combination_events(
     assert not any(final_press[name] for name in ["ctrl", "shift", "alt"])
 
 
+# R-INPUT-7, R-INPUT-8
+@pytest.mark.integration
+@pytest.mark.parametrize("headless_session", ["keys", "x11-keys"], indirect=True)
+def test_key_hold(headless_session: HeadlessSession, tmp_path: Path) -> None:
+    wait_until(
+        lambda: any(
+            event["event"] == "ready" for event in input_events(headless_session)
+        )
+    )
+    cli(headless_session.directory, "click", "100", "200")
+    plan = tmp_path / "hold.json"
+    plan.write_text(
+        json.dumps({"steps": [{"action": "key", "chord": "z+Right", "hold": 0.3}]})
+    )
+    for arguments, keys, hold in [
+        (("key", "x"), ["x"], 0.05),
+        (("key", "--hold", "0.3", "z+Right"), ["z", "Right"], 0.3),
+        (("batch", "--file", str(plan)), ["z", "Right"], 0.3),
+    ]:
+        start = len(input_events(headless_session))
+        cli(headless_session.directory, *arguments)
+
+        def keyboard_events() -> list[dict[str, str | float | bool]]:
+            return [
+                event
+                for event in input_events(headless_session)[start:]
+                if str(event["event"]).startswith("key-")
+            ]
+
+        wait_until(lambda: len(keyboard_events()) >= 2 * len(keys))
+        events = keyboard_events()
+        assert [(event["event"], event["key"]) for event in events] == [
+            *(("key-press", key) for key in keys),
+            *(("key-release", key) for key in reversed(keys)),
+        ]
+        # The app stamps events when it handles them, so allow some jitter.
+        held = float(events[len(keys)]["time"]) - float(events[len(keys) - 1]["time"])
+        assert held >= hold * 0.6
+
+
 # R-INPUT-2
 @pytest.mark.integration
 @pytest.mark.parametrize("headless_session", ["keys", "x11-keys"], indirect=True)
@@ -2911,7 +2951,7 @@ def test_captioned_clips_and_opt_out(
         if private:
             assert [event["parameters"] for event in events[-4:]] == [
                 {"interval": 0.12, "private": True}
-            ] * 2 + [{"private": True}] * 2
+            ] * 2 + [{"private": True, "hold": 0.05}] * 2
         assert all(event["parameters"]["interval"] >= 0 for event in typed_events)
         assert all(
             event["returncode"] == 0 for event in events if event["event"] == "end"

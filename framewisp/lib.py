@@ -55,7 +55,6 @@ from framewisp.finalization import (
 )
 from framewisp.input_log import CaptionCapture
 from framewisp.inputs import VNC, InputWorker
-from framewisp.keys import key_commands as key_commands
 from framewisp.layout import ClipLayout, ConsolePanel, clip_layout
 from framewisp.processes import ManagedProcess, managed_process, run_managed
 from framewisp.recorder import recorder_output

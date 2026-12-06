@@ -103,6 +103,48 @@ def test_interrupted_drag_releases_held_input(
     assert client.calls[-2:] == [("mouseUp", number), ("keyUp", "ctrl")]
 
 
+class HoldingKeys(HoldingClient):
+    """Interrupts the command once it holds Right."""
+
+    def keyDown(self, key: str) -> None:
+        super().keyDown(key)
+        if key == "right":
+            self.interrupt.set()
+
+
+# R-INPUT-5
+@pytest.mark.parametrize("cause", ["stop", "disconnect"])
+def test_interrupted_hold_releases_every_key(tmp_path: Path, cause: str) -> None:
+    stop = Event()
+    interrupted = Event()
+    client = HoldingKeys(stop if cause == "stop" else interrupted)
+    worker = InputWorker(
+        headless_session(tmp_path),
+        client,
+        stop,
+        screenshot=lambda _path, _cancelled: 0,
+    )
+    caller, runner = socket.socketpair()
+    try:
+        assert worker.submit(runner, action("key", chord="z+Right", hold=30))
+        if cause == "disconnect":
+            assert interrupted.wait(timeout=5)
+            caller.close()
+            # Stopping the worker now would hide a missed disconnect.
+            assert client.released.wait(timeout=5)
+        else:
+            assert "cancelled" in json.loads(caller.recv(4096))["error"]
+    finally:
+        caller.close()
+        worker.close()
+    assert client.calls == [
+        ("keyDown", "z"),
+        ("keyDown", "right"),
+        ("keyUp", "right"),
+        ("keyUp", "z"),
+    ]
+
+
 class FailingPress(HoldingClient):
     def mouseDown(self, button: int) -> None:
         raise SessionError("button refused")

@@ -1,22 +1,11 @@
 import pytest
 
 from framewisp.actions import InputAction
-from framewisp.lib import key_commands
+from framewisp.keys import physical_keys, vnc_keys
 
 
-def test_shortcut_releases_modifiers_in_reverse_order() -> None:
-    assert key_commands("CTRL+Shift+Z") == [
-        "keydown",
-        "ctrl",
-        "keydown",
-        "shift",
-        "key",
-        "Z",
-        "keyup",
-        "shift",
-        "keyup",
-        "ctrl",
-    ]
+def test_shortcut_presses_modifiers_first() -> None:
+    assert vnc_keys("CTRL+Shift+Z") == ["ctrl", "shift", "Z"]
 
 
 # R-INPUT-2
@@ -38,22 +27,11 @@ def test_shortcut_releases_modifiers_in_reverse_order() -> None:
 )
 def test_punctuation_aliases_and_shift(name: str, literal: str, shifted: str) -> None:
     assert (
-        key_commands(f"CTRL+{name.upper()}")
-        == key_commands(f"Ctrl+{literal}")
-        == ["keydown", "ctrl", "key", literal, "keyup", "ctrl"]
+        vnc_keys(f"CTRL+{name.upper()}")
+        == vnc_keys(f"Ctrl+{literal}")
+        == ["ctrl", literal]
     )
-    assert key_commands(f"Ctrl+Shift+{name}") == [
-        "keydown",
-        "ctrl",
-        "keydown",
-        "shift",
-        "key",
-        shifted,
-        "keyup",
-        "shift",
-        "keyup",
-        "ctrl",
-    ]
+    assert vnc_keys(f"Ctrl+Shift+{name}") == ["ctrl", "shift", shifted]
     assert InputAction.parse("key", {"chord": f"Ctrl+{name}"}).action == "key"
 
 
@@ -85,26 +63,11 @@ def test_punctuation_aliases_and_shift(name: str, literal: str, shifted: str) ->
     ],
 )
 def test_shifted_punctuation_aliases(name: str, literal: str) -> None:
+    assert vnc_keys(name) == vnc_keys(literal) == ["shift", literal]
     assert (
-        key_commands(name)
-        == key_commands(literal)
-        == ["keydown", "shift", "key", literal, "keyup", "shift"]
-    )
-    assert (
-        key_commands(f"Ctrl+{name}")
-        == key_commands(f"Ctrl+{literal}")
-        == [
-            "keydown",
-            "ctrl",
-            "keydown",
-            "shift",
-            "key",
-            literal,
-            "keyup",
-            "shift",
-            "keyup",
-            "ctrl",
-        ]
+        vnc_keys(f"Ctrl+{name}")
+        == vnc_keys(f"Ctrl+{literal}")
+        == ["ctrl", "shift", literal]
     )
 
 
@@ -114,19 +77,36 @@ def test_shifted_punctuation_aliases(name: str, literal: str) -> None:
     + [(f"F{number}", f"f{number}") for number in range(1, 13)],
 )
 def test_navigation_and_function_keys(name: str, symbol: str) -> None:
-    assert key_commands(f"Shift+{name}") == [
-        "keydown",
-        "shift",
-        "key",
-        symbol,
-        "keyup",
-        "shift",
-    ]
+    assert vnc_keys(f"Shift+{name}") == ["shift", symbol]
+
+
+# R-INPUT-7
+@pytest.mark.parametrize(
+    "chord,vnc,physical",
+    [
+        ("z+Right", ["z", "right"], ["z", "right"]),
+        ("Right+Z", ["right", "z"], ["right", "z"]),
+        ("a++", ["shift", "A", "+"], ["shift", "a", "="]),
+        ("Ctrl+a+b", ["ctrl", "a", "b"], ["ctrl", "a", "b"]),
+        ("Shift+a+1+Up", ["shift", "A", "!", "up"], ["shift", "a", "1", "up"]),
+        ("a+exclam", ["shift", "A", "!"], ["shift", "a", "1"]),
+    ],
+)
+def test_chord_holds_several_keys(
+    chord: str, vnc: list[str], physical: list[str]
+) -> None:
+    assert vnc_keys(chord) == vnc
+    assert physical_keys(chord) == physical
 
 
 @pytest.mark.parametrize(
     "chord",
     [
+        "a+a",
+        "1+exclam",
+        "a+Ctrl",
+        "a+Ctrl+b",
+        "a+unknown",
         "",
         "Ctrl+",
         "Ctrl+++",
@@ -142,6 +122,6 @@ def test_navigation_and_function_keys(name: str, symbol: str) -> None:
     ],
 )
 def test_invalid_chords_are_rejected_before_input(chord: str) -> None:
-    assert key_commands(chord) is None
+    assert vnc_keys(chord) is None
     with pytest.raises(ValueError, match="Unsupported key combination"):
         InputAction.parse("key", {"chord": chord})

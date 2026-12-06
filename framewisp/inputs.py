@@ -19,7 +19,7 @@ from framewisp.compact import log_activity
 from framewisp.connection import HeadlessSessionMetadata, reply
 from framewisp.errors import SessionError, display_command
 from framewisp.input_log import KEY_ACTIONS, CaptionCapture, input_error, log_input
-from framewisp.keys import CLICK_BUTTONS, SCROLL_BUTTONS, key_commands
+from framewisp.keys import CLICK_BUTTONS, SCROLL_BUTTONS, vnc_keys
 from framewisp.pointer import approach
 from framewisp.x11 import (
     MAX_UNICODE_CHARACTERS,
@@ -373,14 +373,13 @@ class InputWorker:
                             cancelled=lambda: self.cancelled(connection),
                         )
                 elif action.action == "key":
-                    commands = key_commands(cast(str, p["chord"]))
-                    assert commands is not None
-                    for operation, symbol in zip(commands[::2], commands[1::2]):
-                        if operation == "key":
-                            key(symbol, True)
-                            key(symbol, False)
-                        else:
-                            key(symbol, operation == "keydown")
+                    symbols = vnc_keys(cast(str, p["chord"]))
+                    assert symbols is not None
+                    for symbol in symbols:
+                        key(symbol, True)
+                    wait(cast(float, p["hold"]))
+                    for symbol in reversed(symbols):
+                        key(symbol, False)
                 for modifier in reversed(modifiers):
                     key(modifier, False)
             finally:

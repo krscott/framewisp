@@ -137,7 +137,7 @@ uppercase names are placeholders. Put all `run` options before `-- APP ...`.
 | `drag X1 Y1 X2 Y2 [--button BUTTON] [--duration SECONDS] [--modifier MOD]...` | Move to the start, then drag along a straight line. BUTTON: `left` (default), `middle`, or `right`. Default duration while holding the button: 0.4 seconds. |
 | `scroll X Y DIRECTION [--ticks N]` | Send wheel ticks to the pane under X,Y. DIRECTION: `up`, `down`, `left`, or `right`. N is a positive integer, default 1; ticks are not pixels. |
 | `type [--private] [--interval SECONDS] TEXT` | Type printable Unicode into the focused control. Default interval: 0.08 seconds between characters. Quote TEXT as one shell argument; use `type -- '-text'` for text starting with a hyphen. |
-| `key [--private] CHORD` | Press and release a key or shortcut, such as `Return`, `Ctrl+a`, or `Ctrl+Shift+z`. Supported keys and modifiers are listed below. |
+| `key [--private] [--hold SECONDS] CHORD` | Press, hold, and release a key or shortcut, such as `Return`, `Ctrl+a`, or `Ctrl+Shift+z`, or several keys together, such as `z+Right`. Default hold: 0.05 seconds; maximum: 300. Supported keys and modifiers are listed below. |
 | `record-start [--console] [--console-position POSITION] [--console-size PIXELS] [--console-cell-scale FACTOR] [--pointer-captions all\|modifiers] [--key-captions all\|non-text] [--compact] [--no-click-pings] FILE` | Start one MP4 clip in an existing headless session; return when capture is ready. Use a new filename. |
 | `record-stop` | Finalize the active clip, including one started with `run --record`, and leave the app running. Wait for this command to finish before using the MP4. |
 | `status` | Query the live headless runner. Print JSON with backend, display dimensions, app PID/running state, and the active recording's `clip_destination`, PID and running state (or null). |
@@ -178,7 +178,7 @@ Batch pointer actions use `move_duration`, default 0.3.
 
 For `click` and `drag`, MOD is `ctrl`, `shift`, or `alt`, case-insensitive.
 Repeat `--modifier` for combinations, for example `--modifier ctrl --modifier shift`;
-each modifier may appear once. For `key`, join modifiers and a key with `+`.
+each modifier may appear once. For `key`, join modifiers, then one or more different keys, with `+`.
 Supported keys are `a` through `z`, `0` through `9`, `Space`, `Return`, `Tab`,
 `BackSpace`, `Escape`, `Delete`, `Left`, `Right`, `Up`, `Down`, `Home`, `End`,
 `Page_Up`, `Page_Down`, and `F1` through `F12`. ASCII punctuation accepts literals
@@ -192,6 +192,14 @@ For Preferences, use `key Ctrl+comma` or `key 'Ctrl+,'`. Use `Ctrl+plus` or
 Shift selects US-layout shifted punctuation, so `Ctrl+Shift+comma` and
 `Ctrl+less` both send Ctrl+`<`. Shifted punctuation implies Shift.
 Names are case-insensitive; `A` does not imply Shift. Use `Shift+a` for that chord.
+
+The default hold is long enough for a game or emulator that reads the keyboard once
+per frame at 30 fps or more. Hold keys longer for movement or a charged action:
+`key --hold 2 z+Right` holds both keys for 2 seconds. In a batch, use
+`{"action": "key", "chord": "z+Right", "hold": 2}`. Keys go down in the order
+written and come up in reverse. Long holds can repeat keys, so keep the default in
+text fields and menus. One key cannot be tapped while another stays held.
+
 `type` rejects newlines, tabs, and other nonprintable characters; send `key Return`
 or `key Tab` separately. X11 sessions support 128 distinct non-ASCII characters
 across text commands; start a fresh session if that limit is reached.
@@ -404,7 +412,7 @@ individual commands. Set `interval: 0` for unpaced typing; omit it for the usual
 
 The whole request is validated before input. Unknown fields are errors. Limits
 per batch are 256 steps, 16,384 typed characters, 10,000 scroll ticks, and 300
-seconds of requested pointer/typing/drag/screenshot pacing and check deadlines. The file and serialized request
+seconds of requested pointer/typing/key-hold/drag/screenshot pacing and check deadlines. The file and serialized request
 must each fit in 1 MiB. At least one step is required. The screenshot is optional;
 its delay defaults to zero. Relative screenshot paths use the CLI's working directory.
 Use a new PNG filename in an existing directory; session files and existing files

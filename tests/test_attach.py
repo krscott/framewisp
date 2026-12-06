@@ -13,7 +13,7 @@ import sys
 import tempfile
 import time
 from collections.abc import Generator, Iterator
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager, nullcontext, suppress
 from pathlib import Path
 from threading import Event, Thread, Timer
 from typing import cast
@@ -113,7 +113,7 @@ def test_attached_key_codes_and_release(
     modifiers: tuple[int, ...],
 ) -> None:
     inputs = input_without_bus(Event())
-    inputs.perform("key", {"chord": chord})
+    inputs.perform("key", {"chord": chord, "hold": 0})
     expected = [
         *((modifier, 1) for modifier in modifiers),
         (code, 1),
@@ -122,6 +122,39 @@ def test_attached_key_codes_and_release(
     ]
     assert portal_calls == [("NotifyKeyboardKeycode", values) for values in expected]
     assert not inputs.keys
+
+
+# R-INPUT-5, R-INPUT-7
+@pytest.mark.parametrize("interrupted", [False, True])
+def test_attached_chord_holds_keys_together(
+    portal_calls: list[tuple[str, tuple[object, ...]]],
+    monkeypatch: pytest.MonkeyPatch,
+    interrupted: bool,
+) -> None:
+    stop = Event()
+    inputs = input_without_bus(stop)
+    original_wait = inputs.wait
+    held: list[list[int]] = []
+
+    def wait(seconds: float = 0) -> None:
+        if seconds:
+            assert seconds == 0.2
+            held.append(list(inputs.keys))
+            if interrupted:
+                stop.set()
+        original_wait(seconds)
+
+    monkeypatch.setattr(inputs, "wait", wait)
+    with pytest.raises(InterruptedError) if interrupted else nullcontext():
+        inputs.perform("key", {"chord": "z+Right", "hold": 0.2})
+    z, right = KEYCODES["z"], KEYCODES["right"]
+    assert held == [[z, right]]
+    assert [values for _, values in portal_calls] == [
+        (z, 1),
+        (right, 1),
+        (right, 0),
+        (z, 0),
+    ]
 
 
 def test_invalid_attached_chord_sends_no_keys(
@@ -592,7 +625,7 @@ def runner(
         process.wait(timeout=5)
 
 
-# R-LOG-1, R-LOG-9
+# R-INPUT-8, R-LOG-1, R-LOG-9
 def test_attached_cli_input_retention(
     tmp_path: Path, runner: subprocess.Popen[str]
 ) -> None:
@@ -618,7 +651,7 @@ def test_attached_cli_input_retention(
     assert "café 日本語 😀" not in raw
     assert "Shift+a" not in raw
     assert "Ctrl+Shift+a" not in raw
-    assert events[-1]["parameters"] == {"private": True}
+    assert events[-1]["parameters"] == {"private": True, "hold": 0.05}
     assert "Ctrl+a" in raw
     assert all(event["returncode"] == 0 for event in events if event["event"] == "end")
     (tmp_path / "fail").touch()

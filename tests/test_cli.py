@@ -700,7 +700,8 @@ def test_invalid_input_timing(
         "Ctrl+CTRL+a",
         "Super+a",
         "Ctrl+unknown",
-        "a+b",
+        "a+a",
+        "a+Ctrl",
         "Ctrl+é",
     ],
 )
@@ -721,6 +722,29 @@ def test_invalid_key_combination(chord: str, tmp_path: Path) -> None:
     )
     assert result.returncode == 2
     assert "unsupported key combination" in result.stderr
+    assert "session.json" not in result.stderr
+
+
+# R-INPUT-3
+@pytest.mark.parametrize("hold", ["-1", "nan", "inf", "301", "long"])
+def test_invalid_hold(hold: str, tmp_path: Path) -> None:
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "framewisp",
+            str(tmp_path / "missing"),
+            "key",
+            f"--hold={hold}",
+            "a",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=5,
+    )
+    assert result.returncode == 2
+    assert "--hold" in result.stderr
     assert "session.json" not in result.stderr
 
 

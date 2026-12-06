@@ -44,7 +44,7 @@ from framewisp.connection import (
 )
 from framewisp.desktop import STOP_SOCKET, lock_desktop, write_json
 from framewisp.input_log import input_error
-from framewisp.keys import SHIFTED_KEYS, parse_chord
+from framewisp.keys import physical_keys
 from framewisp.portal import DesktopPortal, dispatch_events
 from framewisp.recovery import refuse_unrecovered_session, session_lock
 from framewisp.release_guard import (
@@ -72,6 +72,7 @@ class InputParameters(TypedDict, total=False):
     text: str
     interval: float
     chord: str
+    hold: float
 
 
 # Linux evdev keycodes for the tested desktop's US layout.
@@ -226,20 +227,14 @@ class AttachedInput:
                     self.portal.input("NotifyKeyboardKeysym", "iu", symbol, 1)
                     self.portal.input("NotifyKeyboardKeysym", "iu", symbol, 0)
             elif action == "key":
-                parsed = parse_chord(p["chord"])
-                if parsed is None:
+                keys = physical_keys(p["chord"])
+                if keys is None:
                     raise ValueError("Unsupported key combination.")
-                modifiers, key = parsed
-                # Shifted punctuation names/literals imply Shift on a US layout.
-                unshifted = {shifted: base for base, shifted in SHIFTED_KEYS.items()}
-                if key in unshifted:
-                    key = unshifted[key]
-                    if "shift" not in modifiers:
-                        modifiers.append("shift")
-                for modifier in modifiers:
-                    self.key(KEYCODES[modifier], True)
-                self.key(KEYCODES[key], True)
-                self.key(KEYCODES[key], False)
+                for key in keys:
+                    self.key(KEYCODES[key], True)
+                self.wait(p["hold"])
+                for key in reversed(keys):
+                    self.key(KEYCODES[key], False)
             else:
                 raise ValueError(f"Unsupported attached action: {action}")
         finally:

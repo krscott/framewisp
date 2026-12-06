@@ -90,6 +90,11 @@ def test_input_error_keeps_structured_exit_code_only() -> None:
         ("Alt+7", True),
         ("Return", True),
         ("Shift+Left", True),
+        ("Up+Right", True),
+        ("z+Right", False),
+        ("Right+z", False),
+        ("Shift+Right+Space", False),
+        ("Ctrl+a+b", True),
     ],
 )
 def test_literal_key_retention(chord: str, visible: bool) -> None:

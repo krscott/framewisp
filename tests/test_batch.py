@@ -146,6 +146,21 @@ def test_invalid_move_duration(value: object) -> None:
         )
 
 
+# R-INPUT-3
+@pytest.mark.parametrize("value", [-1, True, "1", float("nan"), float("inf"), 301])
+def test_invalid_hold(value: object) -> None:
+    with pytest.raises(ValueError, match="hold"):
+        Batch.parse({"steps": [{"action": "key", "chord": "a", "hold": value}]})
+
+
+def test_hold_defaults_and_counts_toward_batch_budget() -> None:
+    batch = Batch.parse({"steps": [{"action": "key", "chord": "z+Right"}]})
+    assert batch.steps[0].parameters == {"chord": "z+Right", "hold": 0.05}
+    assert Batch.parse(batch.parameters()) == batch
+    with pytest.raises(ValueError, match="300 seconds"):
+        Batch.parse({"steps": [{"action": "key", "chord": "a", "hold": 151}] * 2})
+
+
 def test_move_duration_counts_toward_batch_budget() -> None:
     with pytest.raises(ValueError, match="300 seconds"):
         Batch.parse(

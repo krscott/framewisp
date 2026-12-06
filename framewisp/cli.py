@@ -25,7 +25,13 @@ from framewisp.desktop import stop_sharing
 from framewisp.errors import SessionError, recorded_app_exit
 from framewisp.finalization import KEY_CAPTIONS, POINTER_CAPTIONS, CaptionOptions
 from framewisp.input_log import log_input
-from framewisp.keys import CLICK_BUTTONS, MODIFIERS, SCROLL_BUTTONS
+from framewisp.keys import (
+    CLICK_BUTTONS,
+    DEFAULT_KEY_HOLD,
+    MODIFIERS,
+    SCROLL_BUTTONS,
+    parse_chord,
+)
 from framewisp.layout import (
     CONSOLE_POSITIONS,
     DEFAULT_CELL_SCALE,
@@ -35,7 +41,6 @@ from framewisp.layout import (
     clip_layout,
 )
 from framewisp.lib import (
-    key_commands,
     run_session,
     screenshot,
     session_command,
@@ -360,8 +365,8 @@ def main() -> None:
 
     key = commands.add_parser(
         "key",
-        help="press and release a key or shortcut",
-        description="Send a key with optional Ctrl, Shift, and Alt modifiers. "
+        help="press, hold, and release one or more keys",
+        description="Send one or more keys held together, after optional Ctrl, Shift, and Alt modifiers. "
         "Names are case-insensitive; letter case does not imply Shift. "
         "Keys: a-z, 0-9, Space, Return, Tab, BackSpace, Escape, Delete, Left, Right, Up, Down, "
         "Home, End, Page_Up, Page_Down, F1-F12, and ASCII punctuation names or literals "
@@ -374,7 +379,14 @@ def main() -> None:
     key.add_argument(
         "chord",
         metavar="CHORD",
-        help="for example: Return, Ctrl+a, Ctrl+comma, Ctrl+Shift+z",
+        help="for example: Return, Ctrl+a, Ctrl+comma, Ctrl+Shift+z, z+Right",
+    )
+    key.add_argument(
+        "--hold",
+        type=seconds,
+        default=DEFAULT_KEY_HOLD,
+        metavar="SECONDS",
+        help=f"time to hold the keys down (default: {DEFAULT_KEY_HOLD}; 0 releases immediately; maximum: 300)",
     )
     for keyboard_parser in (typing, key):
         keyboard_parser.add_argument(
@@ -439,7 +451,9 @@ def main() -> None:
         parser.error(
             "type supports printable characters only; use key for Return or Tab"
         )
-    if args.command == "key" and key_commands(args.chord) is None:
+    if args.command == "key" and args.hold > 300:
+        parser.error("--hold must not exceed 300 seconds")
+    if args.command == "key" and parse_chord(args.chord) is None:
         parser.error(
             "unsupported key combination; use key --help for supported keys and modifiers"
         )
