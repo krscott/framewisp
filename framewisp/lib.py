@@ -56,6 +56,12 @@ from framewisp.finalization import (
 from framewisp.input_log import CaptionCapture
 from framewisp.inputs import VNC, InputWorker
 from framewisp.layout import ClipLayout, ConsolePanel, clip_layout
+from framewisp.private_portal import (
+    PortalPrograms,
+    configured_portal,
+    dialog_start_directory,
+    write_portal_services,
+)
 from framewisp.processes import ManagedProcess, managed_process, run_managed
 from framewisp.recorder import recorder_output
 from framewisp.recovery import (
@@ -156,27 +162,42 @@ def app_command(command: list[str], env: dict[str, str]) -> list[str]:
     return command
 
 
-def start_inspection_buses(
+def start_buses(
     stack: ExitStack,
     runtime_dir: Path,
     session_dir: Path,
     env: dict[str, str],
     app_env: dict[str, str],
+    portal_env: dict[str, str],
+    portal: PortalPrograms,
     stop: Event,
 ) -> dict[str, ManagedProcess] | None:
-    """Start and manage both buses and the registry; never activate the desktop's services."""
-    config = runtime_dir / "bus.conf"
-    config.write_text(
-        "<busconfig><type>session</type><auth>EXTERNAL</auth><listen>unix:tmpdir=/tmp</listen>"
-        '<policy context="default"><allow send_destination="*"/>'
-        '<allow receive_sender="*"/><allow own="*"/></policy>'
-        '<limit name="max_message_size">1048576</limit></busconfig>'
-    )
+    """Start and manage both buses and the registry.
+
+    The display must be ready: the session bus hands its own environment to the
+    private portal, the only service it can activate.
+    """
+    portal_dir = runtime_dir / "portal"
+    for process_env in (env, app_env, portal_env):
+        process_env.update(GTK_A11Y="atspi", QT_LINUX_ACCESSIBILITY_ALWAYS_ON="1")
     processes: dict[str, ManagedProcess] = {}
     for name, variable in (
-        ("dbus", "DBUS_SESSION_BUS_ADDRESS"),
         ("accessibility", "AT_SPI_BUS_ADDRESS"),
+        ("dbus", "DBUS_SESSION_BUS_ADDRESS"),
     ):
+        bus_env, cwd, services = app_env, None, ""
+        if name == "dbus":
+            bus_env = write_portal_services(portal_dir, portal, portal_env)
+            cwd = dialog_start_directory(portal_env)
+            # Relative to the configuration file.
+            services = "<servicedir>portal/services</servicedir>"
+        config = runtime_dir / (name + ".conf")
+        config.write_text(
+            "<busconfig><type>session</type><auth>EXTERNAL</auth><listen>unix:tmpdir=/tmp</listen>"
+            '<policy context="default"><allow send_destination="*"/>'
+            '<allow receive_sender="*"/><allow own="*"/></policy>'
+            f'{services}<limit name="max_message_size">1048576</limit></busconfig>'
+        )
         address = unix_bus_address(runtime_dir / (name + ".sock"))
         log = session_dir / (name + ".log")
         process = stack.enter_context(
@@ -190,7 +211,8 @@ def start_inspection_buses(
                     f"--address={address}",
                 ],
                 log=log,
-                env=app_env,
+                env=bus_env,
+                cwd=cwd,
             )
         )
         processes[name] = process
@@ -201,10 +223,8 @@ def start_inspection_buses(
             is None
         ):
             return None
-        env[variable] = address
-        app_env[variable] = address
-    env.update(GTK_A11Y="atspi", QT_LINUX_ACCESSIBILITY_ALWAYS_ON="1")
-    app_env.update(GTK_A11Y="atspi", QT_LINUX_ACCESSIBILITY_ALWAYS_ON="1")
+        for process_env in (env, app_env, portal_env):
+            process_env[variable] = address
     registry = os.environ.get("FRAMEWISP_ATSPI_REGISTRY", "at-spi2-registryd")
     processes["registry"] = stack.enter_context(
         managed_process([registry], log=session_dir / "registry.log", env=env)
@@ -966,6 +986,14 @@ def run_session(
             "your own file. Pointing it at the host's fonts.conf works, but output "
             "can then differ between hosts."
         )
+    portal = configured_portal(os.environ)
+    if portal is None:
+        raise SessionError(
+            "run requires xdg-desktop-portal and xdg-desktop-portal-gtk, which open "
+            "the app's file dialogs. Use the Nix package or nix develop, or install "
+            "both and set FRAMEWISP_PORTAL and FRAMEWISP_PORTAL_GTK to the paths of "
+            "the programs, which are often in /usr/libexec or /usr/lib."
+        )
     session_dir = session_dir.resolve()
     if clip_destination is not None:
         clip_destination = clip_destination.resolve()
@@ -987,6 +1015,7 @@ def run_session(
             size=size,
             x11=x11,
             fonts=fonts,
+            portal=portal,
             real_env=real_env,
         )
 
@@ -1004,6 +1033,7 @@ def _run_session(
     size: tuple[int, int],
     x11: bool,
     fonts: str,
+    portal: PortalPrograms,
     real_env: bool,
 ) -> int:
     metadata_path = session_dir / "session.json"
@@ -1046,14 +1076,20 @@ def _run_session(
             if not real_env:
                 app_env = sanitized_environment(runtime_dir, app_env, fonts=fonts)
             app_env = session_environment_for_run(runtime_dir, app_env)
-            for process_env in (env, app_env):
+            portal_env = app_env.copy()
+            if real_env:
+                # File dialogs keep framewisp's settings, but open in the real home.
+                portal_env = session_environment_for_run(
+                    runtime_dir,
+                    sanitized_environment(
+                        runtime_dir, caller_environment(), fonts=fonts
+                    ),
+                )
+                if home := app_env.get("HOME"):
+                    portal_env["HOME"] = home
+            for process_env in (env, app_env, portal_env):
                 process_env["FRAMEWISP_SESSION_LOCK_FD"] = str(lock)
                 process_env["FRAMEWISP_RUNTIME_DIRECTORY"] = directory
-            buses = start_inspection_buses(
-                stack, runtime_dir, session_dir, env, app_env, stop
-            )
-            if buses is None:
-                return 0
             compositor = stack.enter_context(
                 start_sway(
                     runtime_dir,
@@ -1068,7 +1104,6 @@ def _run_session(
                 return 0
             sway, display = compositor
             env["WAYLAND_DISPLAY"] = display
-            app_env["WAYLAND_DISPLAY"] = display
             x11_display = None
             if x11:
                 x11_display = wait_for_x11(
@@ -1076,14 +1111,29 @@ def _run_session(
                 )
                 if x11_display is None:
                     return 0
-                app_env.pop("WAYLAND_DISPLAY", None)
-                app_env.update(
-                    DISPLAY=x11_display,
-                    XAUTHORITY="/dev/null",
-                    GDK_BACKEND="x11",
-                    QT_QPA_PLATFORM="xcb",
-                    SDL_VIDEODRIVER="x11",
-                )
+            for process_env in (app_env, portal_env):
+                if x11_display is None:
+                    process_env["WAYLAND_DISPLAY"] = display
+                else:
+                    process_env.update(
+                        DISPLAY=x11_display,
+                        XAUTHORITY="/dev/null",
+                        GDK_BACKEND="x11",
+                        QT_QPA_PLATFORM="xcb",
+                        SDL_VIDEODRIVER="x11",
+                    )
+            buses = start_buses(
+                stack,
+                runtime_dir,
+                session_dir,
+                env,
+                app_env,
+                portal_env,
+                portal,
+                stop,
+            )
+            if buses is None:
+                return 0
 
             vnc = stack.enter_context(
                 start_wayvnc(

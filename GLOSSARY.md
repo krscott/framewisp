@@ -57,6 +57,11 @@ The display protocol the app speaks in a headless session: Wayland or X11.
 _Avoid_: X11 mode; backend for the processes that provide the display, or for
 the kind of session
 
+**Private portal**:
+A headless session's own service that opens file dialogs for the app on the
+session's display.
+_Avoid_: desktop portal (for a headless session's)
+
 **Session command**:
 A CLI command that asks something of the live session in the session directory
 it names, such as a click, a screenshot, or a stop.
@@ -101,8 +106,9 @@ One entry in a batch: an action or a check.
 _Avoid_: action (for any batch entry), entry
 
 **Control**:
-One element of the app's interface that the app exposes to accessibility tools,
-such as a button or a text field.
+One element of the app's interface, or of a file dialog the private portal
+opened for it, that is exposed to accessibility tools, such as a button or a
+text field.
 _Avoid_: control (for a session command or the channel that carries it)
 
 **Check**:
@@ -113,13 +119,12 @@ _Avoid_: conditional check, conditional wait
 What a check requires of one control.
 
 **Inspection**:
-Querying the app's controls in a headless session. Each query yields one
-observation.
+Querying the controls in a headless session. Each query yields one observation.
 
 **Observation**:
 The result of one inspection query: the controls that matched and a status.
-An empty observation shows that the app exposes no matching control only when
-that status is `ok`.
+An empty observation shows that no matching control is exposed only when that
+status is `ok`.
 _Avoid_: snapshot, response; observation for a check's limits or a lesson's
 frames
 

@@ -316,7 +316,7 @@ def inspect_bus(
                 role = clipped(cast(str, bus.call(ref, ACCESSIBLE, "GetRoleName")))
                 full_name = cast(str, bus.prop(ref, ACCESSIBLE, "Name"))
                 name = clipped(full_name)
-                if role.casefold() in {"frame", "dialog", "window"}:
+                if role.casefold() in {"frame", "dialog", "file chooser", "window"}:
                     roots[ref] = ((ref, full_name),) + roots.get(parent, ())
                 elif parent in roots:
                     roots[ref] = roots[parent]
