@@ -4,7 +4,13 @@ import math
 from dataclasses import dataclass
 from typing import cast
 
-from framewisp.keys import CLICK_BUTTONS, MODIFIERS, SCROLL_BUTTONS, key_commands
+from framewisp.keys import (
+    CLICK_BUTTONS,
+    DEFAULT_KEY_HOLD,
+    MODIFIERS,
+    SCROLL_BUTTONS,
+    parse_chord,
+)
 from framewisp.pointer import DEFAULT_MOVE_DURATION
 
 ACTION_FIELDS = {
@@ -22,7 +28,7 @@ ACTION_FIELDS = {
     ),
     "scroll": ("x", "y", "direction", "ticks", "move_duration"),
     "type": ("text", "interval"),
-    "key": ("chord",),
+    "key": ("chord", "hold"),
 }
 
 
@@ -39,6 +45,8 @@ class InputAction:
         p = supplied
         if action in {"move", "click", "drag", "scroll"}:
             p = {"move_duration": DEFAULT_MOVE_DURATION} | p
+        elif action == "key":
+            p = {"hold": DEFAULT_KEY_HOLD} | p
         if action not in ACTION_FIELDS or any(
             name not in p for name in ACTION_FIELDS[action]
         ):
@@ -53,7 +61,7 @@ class InputAction:
                     and not 0 <= value <= 65535
                 ):
                     raise ValueError("Coordinates must be between 0 and 65535.")
-            elif name in {"duration", "interval", "move_duration"}:
+            elif name in {"duration", "hold", "interval", "move_duration"}:
                 if (
                     type(value) not in {int, float}
                     or not isinstance(value, (int, float))
@@ -61,8 +69,8 @@ class InputAction:
                     or value < 0
                 ):
                     raise ValueError(f"{name} must be finite and nonnegative.")
-                if name == "move_duration" and value > 300:
-                    raise ValueError("move_duration must not exceed 300 seconds.")
+                if name in {"hold", "move_duration"} and value > 300:
+                    raise ValueError(f"{name} must not exceed 300 seconds.")
             elif name == "modifier":
                 if not isinstance(value, list):
                     raise ValueError("modifier must be a list.")
@@ -84,7 +92,7 @@ class InputAction:
             raise ValueError("Unsupported scroll direction.")
         if action == "type" and not all(c.isprintable() for c in cast(str, p["text"])):
             raise ValueError("type supports printable characters only.")
-        if action == "key" and key_commands(cast(str, p["chord"])) is None:
+        if action == "key" and parse_chord(cast(str, p["chord"])) is None:
             raise ValueError("Unsupported key combination.")
         if action == "drag" and not math.isfinite(cast(float, p["duration"]) * 60):
             raise ValueError("Drag duration is too large.")

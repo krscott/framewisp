@@ -17,10 +17,10 @@ import sys
 import time
 import traceback
 import uuid
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager, suppress
 from pathlib import Path
-from threading import TIMEOUT_MAX, Event, Lock, Thread
+from threading import Event, Lock, Thread
 from types import FrameType
 from typing import TypedDict, cast
 
@@ -44,7 +44,7 @@ from framewisp.connection import (
 )
 from framewisp.desktop import STOP_SOCKET, lock_desktop, write_json
 from framewisp.input_log import input_error
-from framewisp.keys import SHIFTED_KEYS, parse_chord
+from framewisp.keys import physical_keys
 from framewisp.portal import DesktopPortal, dispatch_events
 from framewisp.recovery import refuse_unrecovered_session, session_lock
 from framewisp.release_guard import (
@@ -72,6 +72,7 @@ class InputParameters(TypedDict, total=False):
     text: str
     interval: float
     chord: str
+    hold: float
 
 
 # Linux evdev keycodes for the tested desktop's US layout.
@@ -122,16 +123,34 @@ COMMAND_CANCELLED = "Session stopped; command cancelled."
 STOP_GRACE = 0.2
 
 
+def caller_gone(connection: socket.socket) -> bool:
+    """Whether the caller closed its connection, not only its sending side."""
+    poll = select.poll()
+    # An empty mask still reports a hangup, but not a half-closed connection.
+    poll.register(connection, 0)
+    return bool(poll.poll(0))
+
+
 class AttachedInput:
-    def __init__(self, portal: DesktopPortal, stop: Event):
+    """The input one command holds on the desktop while its caller waits."""
+
+    def __init__(
+        self, portal: DesktopPortal, stop: Event, gone: Callable[[], bool]
+    ) -> None:
         self.portal = portal
         self.stop = stop
+        self.gone = gone
         self.keys: list[int] = []
         self.buttons: set[int] = set()
 
     def wait(self, seconds: float = 0) -> None:
-        if self.stop.wait(min(seconds, TIMEOUT_MAX)):
-            raise InterruptedError(COMMAND_CANCELLED)
+        deadline = time.monotonic() + seconds
+        while True:
+            remaining = max(0, deadline - time.monotonic())
+            if self.stop.wait(min(remaining, 0.02)) or self.gone():
+                raise InterruptedError(COMMAND_CANCELLED)
+            if not remaining:
+                return
 
     def key(self, code: int, pressed: bool) -> None:
         self.wait()
@@ -158,6 +177,12 @@ class AttachedInput:
         )
 
     def release(self) -> None:
+        """Try to release everything held, then raise any failure.
+
+        A failed release ends a share that is still active. Wayland compositors
+        then remove its devices; on X11 the release guard frees them.
+        """
+        failure: GLib.Error | None = None
         for method, held in [
             ("NotifyPointerButton", tuple(self.buttons)),
             ("NotifyKeyboardKeycode", tuple(reversed(self.keys))),
@@ -165,12 +190,12 @@ class AttachedInput:
             for value in tuple(held):
                 try:
                     self.portal.input(method, "iu", value, 0)
-                except GLib.Error:
-                    # A closed portal refuses input. Wayland compositors then
-                    # remove its devices; on X11 the release guard frees them.
-                    pass
+                except GLib.Error as error:
+                    failure = error
         self.buttons.clear()
         self.keys.clear()
+        if failure is not None:
+            raise failure
 
     def perform(self, action: str, p: InputParameters) -> None:
         try:
@@ -226,20 +251,14 @@ class AttachedInput:
                     self.portal.input("NotifyKeyboardKeysym", "iu", symbol, 1)
                     self.portal.input("NotifyKeyboardKeysym", "iu", symbol, 0)
             elif action == "key":
-                parsed = parse_chord(p["chord"])
-                if parsed is None:
+                keys = physical_keys(p["chord"])
+                if keys is None:
                     raise ValueError("Unsupported key combination.")
-                modifiers, key = parsed
-                # Shifted punctuation names/literals imply Shift on a US layout.
-                unshifted = {shifted: base for base, shifted in SHIFTED_KEYS.items()}
-                if key in unshifted:
-                    key = unshifted[key]
-                    if "shift" not in modifiers:
-                        modifiers.append("shift")
-                for modifier in modifiers:
-                    self.key(KEYCODES[modifier], True)
-                self.key(KEYCODES[key], True)
-                self.key(KEYCODES[key], False)
+                for key in keys:
+                    self.key(KEYCODES[key], True)
+                self.wait(p["hold"])
+                for key in reversed(keys):
+                    self.key(KEYCODES[key], False)
             else:
                 raise ValueError(f"Unsupported attached action: {action}")
         finally:
@@ -555,7 +574,6 @@ def _share_desktop(
     workers: list[Thread] = []
     failures: list[BaseException] = []
     portal: DesktopPortal | None = None
-    inputs: AttachedInput | None = None
     indicator: SharingIndicator | None = None
     guard: subprocess.Popen[bytes] | None = None
     share_token = uuid.uuid4().hex
@@ -585,7 +603,8 @@ def _share_desktop(
     }
 
     def handle(connection: socket.socket) -> None:
-        assert portal is not None and inputs is not None
+        assert portal is not None
+        inputs = AttachedInput(portal, stop, lambda: caller_gone(connection))
         with connection:
 
             def answer(status: int, error: str | None) -> None:
@@ -738,7 +757,6 @@ def _share_desktop(
                     if teaching is None:
                         guard = start_release_guard(stop)
                     portal = DesktopPortal(stop)
-                    inputs = AttachedInput(portal, stop)
                     server = Thread(
                         target=serve, args=(listener, emergency), daemon=True
                     )

@@ -1,5 +1,7 @@
 """Cancellation tests replace portal I/O; live consent is tested on the desktop."""
 
+# pyright: reportMissingModuleSource=false
+
 import errno
 import json
 import os
@@ -12,14 +14,16 @@ import subprocess
 import sys
 import tempfile
 import time
+from ast import literal_eval
 from collections.abc import Generator, Iterator
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager, nullcontext, suppress
 from pathlib import Path
 from threading import Event, Thread, Timer
 from typing import cast
 from unittest.mock import Mock
 
 import pytest
+from gi.repository import GLib
 
 from framewisp import attach
 from framewisp.attach import (
@@ -83,7 +87,7 @@ def input_without_bus(stop: Event) -> AttachedInput:
     portal = object.__new__(DesktopPortal)
     portal.size = (800, 600)
     portal.node = 1
-    return AttachedInput(portal, stop)
+    return AttachedInput(portal, stop, lambda: False)
 
 
 @pytest.mark.parametrize(
@@ -113,7 +117,7 @@ def test_attached_key_codes_and_release(
     modifiers: tuple[int, ...],
 ) -> None:
     inputs = input_without_bus(Event())
-    inputs.perform("key", {"chord": chord})
+    inputs.perform("key", {"chord": chord, "hold": 0})
     expected = [
         *((modifier, 1) for modifier in modifiers),
         (code, 1),
@@ -122,6 +126,61 @@ def test_attached_key_codes_and_release(
     ]
     assert portal_calls == [("NotifyKeyboardKeycode", values) for values in expected]
     assert not inputs.keys
+
+
+# R-INPUT-5, R-INPUT-7
+@pytest.mark.parametrize("interrupted", [False, True])
+def test_attached_chord_holds_keys_together(
+    portal_calls: list[tuple[str, tuple[object, ...]]],
+    monkeypatch: pytest.MonkeyPatch,
+    interrupted: bool,
+) -> None:
+    stop = Event()
+    inputs = input_without_bus(stop)
+    original_wait = inputs.wait
+    held: list[list[int]] = []
+
+    def wait(seconds: float = 0) -> None:
+        if seconds:
+            assert seconds == 0.2
+            held.append(list(inputs.keys))
+            if interrupted:
+                stop.set()
+        original_wait(seconds)
+
+    monkeypatch.setattr(inputs, "wait", wait)
+    with pytest.raises(InterruptedError) if interrupted else nullcontext():
+        inputs.perform("key", {"chord": "z+Right", "hold": 0.2})
+    z, right = KEYCODES["z"], KEYCODES["right"]
+    assert held == [[z, right]]
+    assert [values for _, values in portal_calls] == [
+        (z, 1),
+        (right, 1),
+        (right, 0),
+        (z, 0),
+    ]
+
+
+# R-INPUT-5
+def test_failed_release_after_caller_is_gone_is_reported(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    released: list[object] = []
+    z, right = KEYCODES["z"], KEYCODES["right"]
+
+    def send(self: DesktopPortal, method: str, signature: str, *values: object) -> None:
+        if values[1] == 0:
+            released.append(values[0])
+            if values[0] == right:
+                raise GLib.Error("release refused")
+
+    monkeypatch.setattr(DesktopPortal, "input", send)
+    inputs = input_without_bus(Event())
+    inputs.gone = lambda: inputs.keys == [z, right]
+    # The runner ends the share for this error, unlike for a cancelled command.
+    with pytest.raises(GLib.Error, match="release refused"):
+        inputs.perform("key", {"chord": "z+Right", "hold": 60})
+    assert released == [right, z]
 
 
 def test_invalid_attached_chord_sends_no_keys(
@@ -592,7 +651,7 @@ def runner(
         process.wait(timeout=5)
 
 
-# R-LOG-1, R-LOG-9
+# R-INPUT-8, R-LOG-1, R-LOG-9
 def test_attached_cli_input_retention(
     tmp_path: Path, runner: subprocess.Popen[str]
 ) -> None:
@@ -618,7 +677,7 @@ def test_attached_cli_input_retention(
     assert "café 日本語 😀" not in raw
     assert "Shift+a" not in raw
     assert "Ctrl+Shift+a" not in raw
-    assert events[-1]["parameters"] == {"private": True}
+    assert events[-1]["parameters"] == {"private": True, "hold": 0.05}
     assert "Ctrl+a" in raw
     assert all(event["returncode"] == 0 for event in events if event["event"] == "end")
     (tmp_path / "fail").touch()
@@ -955,6 +1014,55 @@ def test_screenshot_error_with_unwritable_capture_log_during_revocation_does_not
             json.loads((tmp_path / "lesson/lesson.json").read_text())["status"]
             == "complete"
         )
+
+
+# R-INPUT-5
+@pytest.mark.parametrize(
+    ("arguments", "presses"),
+    [
+        (["key", "--hold", "60", "z+Right"], [KEYCODES["z"], KEYCODES["right"]]),
+        (["drag", "--duration", "60", "10", "10", "100", "100"], [BUTTONS["left"]]),
+    ],
+    ids=["key", "drag"],
+)
+def test_killed_caller_releases_held_input(
+    tmp_path: Path,
+    runner: subprocess.Popen[str],
+    arguments: list[str],
+    presses: list[int],
+) -> None:
+    (tmp_path / "approve").touch()
+    assert runner.stdout is not None
+    read_terminal(runner.stdout.fileno(), b"Attached:")
+    session_dir = tmp_path / "session"
+    events = tmp_path / "events"
+
+    def sent(pressed: int) -> list[int]:
+        calls = [literal_eval(line) for line in events.read_text().splitlines()]
+        return [
+            values[0]
+            for method, values in calls
+            if method != "NotifyPointerMotionAbsolute" and values[1] == pressed
+        ]
+
+    command = subprocess.Popen(
+        [sys.executable, "-m", "framewisp", str(session_dir), *arguments]
+    )
+    try:
+        wait_file(events)
+        deadline = time.monotonic() + 5
+        while sent(1) != presses:
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+    finally:
+        command.kill()
+        command.wait(timeout=5)
+    deadline = time.monotonic() + 5
+    while sent(0) != presses[::-1]:
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
+    assert request_desktop(desktop_session(session_dir), "key", {"chord": "a"}) == 0
+    assert runner.poll() is None
 
 
 def test_pending_consent_reserves_session(

@@ -349,7 +349,7 @@ def test_menu_cancels_held_input(
     portal = object.__new__(DesktopPortal)
     portal.size = (800, 600)
     portal.node = 1
-    inputs = AttachedInput(portal, indicator.stop)
+    inputs = AttachedInput(portal, indicator.stop, lambda: False)
 
     def drag() -> None:
         try:
@@ -392,7 +392,7 @@ def test_menu_cancels_held_input(
         assert not inputs.keys and not inputs.buttons
         before = list(calls)
         with pytest.raises(InterruptedError):
-            inputs.perform("key", {"chord": "a"})
+            inputs.perform("key", {"chord": "a", "hold": 0})
         assert calls == before
     finally:
         indicator.stop.set()

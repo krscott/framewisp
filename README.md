@@ -240,7 +240,7 @@ remains session-independent.
 | `click [--move-duration SECONDS] [--button left\|middle\|right] [--count 1\|2] [--modifier NAME] X Y` | Move the pointer and click (default: one left click). Coordinates start at the top left. |
 | `drag [--move-duration SECONDS] [--button left\|middle\|right] [--modifier NAME] [--duration SECONDS] X1 Y1 X2 Y2` | Move to the start, then hold the chosen button while moving along a straight path (default: left, 0.4 seconds). |
 | `type [--private] [--interval SECONDS] TEXT` | Send printable Unicode with a pause between characters (default: 0.08 seconds). |
-| `key [--private] CHORD` | Press/release a key with optional Ctrl, Shift, and Alt modifiers. |
+| `key [--private] [--hold SECONDS] CHORD` | Press one or more keys, with optional Ctrl, Shift, and Alt modifiers, hold them (default: 0.05 seconds), then release them. |
 
 The automated tests cover the bundled demo app on Wayland and Xwayland. Swell Foop 50.0 and
 KolourPaint 26.04.3 have also been tested manually as Flatpaks (see below).
@@ -626,7 +626,7 @@ held. There is no smooth scrolling or momentum control.
 
 ## Keyboard shortcuts
 
-Use `key` for a key or modifier combination:
+Use `key` for a chord: one or more keys, with optional modifiers:
 
 ```sh
 framewisp demo key Ctrl+a
@@ -640,7 +640,7 @@ framewisp paint key Ctrl+s
 
 Accepted keys are `a` through `z`, `0` through `9`, `Space`, `Return`, `Tab`,
 `BackSpace`, `Escape`, `Delete`, `Left`, `Right`, `Up`, `Down`, `Home`, `End`,
-`Page_Up`, `Page_Down`, and `F1` through `F12`. Prefix a key
+`Page_Up`, `Page_Down`, and `F1` through `F12`. Prefix them
 with any combination of `Ctrl+`, `Shift+`, and `Alt+`, each at most once.
 Names are case-insensitive: `Ctrl+A` and `ctrl+a` mean the same shortcut.
 Letter case does not add Shift; use `Shift+a` to send a capital A, or `type`
@@ -658,10 +658,31 @@ Shift selects the US-layout shifted symbol: `Ctrl+Shift+comma` sends Ctrl+`<`.
 Shifted punctuation names and literals imply Shift, so `Ctrl+less` also sends
 Ctrl+`<`. Attached sessions use their documented US-layout keycodes.
 
-Each command presses the modifiers, presses and releases the key, then releases
-the modifiers in reverse order on the same connection. Modifiers do not remain
-held for the next command. Unknown keys and malformed combinations are rejected
+Each command presses the modifiers, then the keys in the order written, holds
+them all, and releases them in reverse order on the same connection. Nothing
+remains held for the next command. Unknown keys and malformed combinations are rejected
 before connecting. Shortcut behavior depends on the focused app and control.
+
+### Hold keys
+
+`key` holds its chord for 0.05 seconds, long enough for a game or emulator that
+reads the keyboard once per frame at 30 fps or more. Use `--hold SECONDS` to hold
+it longer, and join several keys with `+` to hold them together (R-INPUT-7):
+
+```sh
+framewisp game key x
+framewisp game key --hold 2 z+Right
+framewisp game key --hold 0 Return
+```
+
+`--hold 0` releases immediately. Use it for a shortcut that quits the app,
+because an app that exits during the hold can make the command or batch step
+fail. The maximum is 300 seconds. In a batch, set
+`"hold"` on the `key` step; it counts toward the batch's 300-second pacing limit.
+A chord names each physical key once, so `a+a` and `1+exclam` are rejected. Keys
+held longer than the keyboard's repeat delay can repeat, as on a real keyboard.
+No other input runs during a hold, so one key cannot be tapped while another
+stays held. Attached sessions accept the same options.
 
 ## Record a session
 
@@ -851,7 +872,9 @@ unfinished command. Reusing a session directory starts a fresh log.
 
 Input logs omit typed text and individual letter, digit, punctuation, and Space
 keystrokes, including with Shift alone. They retain Ctrl/Alt shortcuts and named
-keys such as Return and arrows. Keyboard failures preserve actionable errors
+keys such as Return and arrows. In a chord without Ctrl or Alt, one such
+keystroke makes the log omit every key but the modifiers, including the `Right`
+in `z+Right`. Keyboard failures preserve actionable errors
 and exit codes while omitting input tool details that could expose input.
 
 Text captions are off by default. Select them independently for each clip with
@@ -862,7 +885,7 @@ Text captions are off by default. Select them independently for each clip with
 | `--pointer-captions all` | Moves, clicks, drags, and scrolls. |
 | `--pointer-captions modifiers` | Clicks and drags with Ctrl, Alt, or Shift held. |
 | `--key-captions all` | Key actions and typed text, including literal characters. |
-| `--key-captions non-text` | Ctrl/Alt shortcuts and named non-printing keys such as Return and arrows. |
+| `--key-captions non-text` | Ctrl/Alt shortcuts and chords of only named non-printing keys, such as Return and arrows. |
 
 A clip can use both flags. With `--key-captions all`, literal input is collected
 for the clip and abbreviated for display. Rendering writes it to a temporary

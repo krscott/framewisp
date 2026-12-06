@@ -7,28 +7,18 @@ from typing import cast
 
 from framewisp.actions import InputAction
 from framewisp.checks import CHECK_KINDS, Check
-from framewisp.pointer import DEFAULT_MOVE_DURATION
 
 MAX_STEPS = 256
 MAX_TEXT = 16384
 MAX_SCROLL_TICKS = 10000
 MAX_PACING_SECONDS = 300
 
+# InputAction.parse supplies move_duration and hold.
 DEFAULTS: dict[str, dict[str, object]] = {
-    "move": {"move_duration": DEFAULT_MOVE_DURATION},
-    "click": {
-        "button": "left",
-        "count": 1,
-        "modifier": [],
-        "move_duration": DEFAULT_MOVE_DURATION,
-    },
-    "drag": {
-        "button": "left",
-        "duration": 0.4,
-        "modifier": [],
-        "move_duration": DEFAULT_MOVE_DURATION,
-    },
-    "scroll": {"ticks": 1, "move_duration": DEFAULT_MOVE_DURATION},
+    "move": {},
+    "click": {"button": "left", "count": 1, "modifier": []},
+    "drag": {"button": "left", "duration": 0.4, "modifier": []},
+    "scroll": {"ticks": 1},
     "type": {"interval": 0.08},
     "key": {},
 }
@@ -103,8 +93,9 @@ class Batch:
                     key: value for key, value in item.items() if key != "action"
                 }
                 action = InputAction.parse(name, parameters)
-                if parameters.keys() != action.parameters.keys():
+                if parameters.keys() - action.parameters.keys():
                     raise ValueError("Unknown action parameter.")
+                parameters = action.parameters
                 steps.append(action)
                 if name in {"move", "click", "drag", "scroll"}:
                     pacing += cast(float, parameters["move_duration"])
@@ -112,6 +103,8 @@ class Batch:
                     length = len(cast(str, parameters["text"]))
                     characters += length
                     pacing += max(0, length - 1) * cast(float, parameters["interval"])
+                elif name == "key":
+                    pacing += cast(float, parameters["hold"])
                 elif name == "drag":
                     pacing += cast(float, parameters["duration"])
                 elif name == "scroll":

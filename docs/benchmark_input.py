@@ -78,7 +78,7 @@ def main() -> None:
                         continue
                     for name, arguments in {
                         "click": ("click", "120", "100"),
-                        "key": ("key", "Right"),
+                        "key": ("key", "--hold", "0", "Right"),
                         "ascii": ("type", "--interval", "0", "HelloGUI"),
                     }.items():
                         run(session_dir, *arguments)
@@ -107,7 +107,11 @@ def main() -> None:
                                                 "text": "HelloGUI",
                                                 "interval": 0,
                                             },
-                                            {"action": "key", "chord": "Return"},
+                                            {
+                                                "action": "key",
+                                                "chord": "Return",
+                                                "hold": 0,
+                                            },
                                         ],
                                         "screenshot": {"path": str(screenshot_path)},
                                     }
@@ -119,7 +123,7 @@ def main() -> None:
                             else:
                                 run(session_dir, "click", "120", "100")
                                 run(session_dir, "type", "--interval", "0", "HelloGUI")
-                                run(session_dir, "key", "Return")
+                                run(session_dir, "key", "--hold", "0", "Return")
                                 run(session_dir, "screenshot", str(screenshot_path))
                             deadline = time.monotonic() + 2
                             while (

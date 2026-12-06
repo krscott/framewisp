@@ -1,5 +1,6 @@
-"""Supported headless input names and VNC shortcut translation."""
+"""Supported input names and chord translation."""
 
+from itertools import takewhile
 from string import ascii_lowercase, digits
 
 PUNCTUATION = {
@@ -38,6 +39,7 @@ PUNCTUATION = {
 }
 # Symbols on the same US-layout physical key with Shift held.
 SHIFTED_KEYS = dict(zip("1234567890-=[]\\;'`,./", '!@#$%^&*()_+{}|:"~<>?'))
+UNSHIFTED_KEYS = {shifted: base for base, shifted in SHIFTED_KEYS.items()}
 
 KEYS = (
     {
@@ -62,46 +64,56 @@ KEYS = (
     | {character: character for character in PUNCTUATION.values()}
 )
 MODIFIERS = {"ctrl", "shift", "alt"}
+# Apps that poll the keyboard once per frame miss a shorter tap. This covers a
+# frame at 30 fps and stays well below the key repeat delay.
+DEFAULT_KEY_HOLD = 0.05
 CLICK_BUTTONS = {"left": 1, "middle": 2, "right": 3}
 SCROLL_BUTTONS = {"up": 4, "down": 5, "left": 6, "right": 7}
 
 
-def parse_chord(chord: str) -> tuple[list[str], str] | None:
-    """Validate a chord and return modifiers and the normalized VNC symbol."""
+def parse_chord(chord: str) -> tuple[list[str], list[str]] | None:
+    """Validate a chord and return its modifiers and normalized VNC symbols."""
     # A literal plus is either the whole chord or follows a '+' separator.
     if chord == "+" or chord.endswith("++"):
         chord = chord[:-1] + "plus"
-    *modifiers, key = chord.lower().split("+")
-    if (
-        key not in KEYS
-        or any(modifier not in MODIFIERS for modifier in modifiers)
-        or len(set(modifiers)) != len(modifiers)
-    ):
+    names = chord.lower().split("+")
+    modifiers = list(takewhile(MODIFIERS.__contains__, names))
+    keys = names[len(modifiers) :]
+    if not keys or any(key not in KEYS for key in keys):
         return None
-    return modifiers, KEYS[key]
+    symbols = [KEYS[key] for key in keys]
+    # One physical key cannot be held twice, so 1+exclam is as invalid as a+a.
+    physical = [UNSHIFTED_KEYS.get(symbol, symbol) for symbol in symbols]
+    for held in (modifiers, physical):
+        if len(set(held)) != len(held):
+            return None
+    return modifiers, symbols
 
 
-def key_commands(chord: str) -> list[str] | None:
-    """Translate a supported chord to VNC commands, or reject it before input."""
+def physical_keys(chord: str) -> list[str] | None:
+    """Return a chord's keys on a US layout in press order, modifiers first."""
     parsed = parse_chord(chord)
     if parsed is None:
         return None
-    modifiers, symbol = parsed
-    if symbol in SHIFTED_KEYS.values() and "shift" not in modifiers:
-        modifiers.append("shift")
-    arguments: list[str] = []
-    for modifier in modifiers:
-        arguments.extend(["keydown", modifier])
-    if "shift" in modifiers:
-        # wayvnc adjusts modifiers to match the supplied keysym. Send the shifted
-        # symbol too, or it clears Shift (and other held modifiers) for this key.
-        symbol = symbol.upper() if symbol in ascii_lowercase else symbol
-        symbol = SHIFTED_KEYS.get(symbol, symbol)
-        if symbol == "tab":
-            # vncdotool has no ISO_Left_Tab name. It sends a single character's
-            # ordinal as the RFB keysym, so encode that keysym directly.
-            symbol = chr(0xFE20)
-    arguments.extend(["key", symbol])
-    for modifier in reversed(modifiers):
-        arguments.extend(["keyup", modifier])
-    return arguments
+    modifiers, symbols = parsed
+    # Shifted punctuation names and literals imply Shift.
+    if "shift" not in modifiers and any(symbol in UNSHIFTED_KEYS for symbol in symbols):
+        modifiers = [*modifiers, "shift"]
+    return [*modifiers, *(UNSHIFTED_KEYS.get(symbol, symbol) for symbol in symbols)]
+
+
+def vnc_keys(chord: str) -> list[str] | None:
+    """Return a chord's VNC symbols in press order, modifiers first."""
+    keys = physical_keys(chord)
+    if keys is None or "shift" not in keys:
+        return keys
+    # wayvnc adjusts modifiers to match the supplied keysym. Send the shifted
+    # symbol too, or it clears Shift (and other held modifiers) for this key.
+    # vncdotool has no ISO_Left_Tab name. It sends a single character's ordinal
+    # as the RFB keysym, so encode that keysym directly.
+    shifted = (
+        SHIFTED_KEYS
+        | {letter: letter.upper() for letter in ascii_lowercase}
+        | {"tab": chr(0xFE20)}
+    )
+    return [shifted.get(key, key) for key in keys]

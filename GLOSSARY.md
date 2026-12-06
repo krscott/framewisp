@@ -89,6 +89,10 @@ One input sent to the display: a pointer move, click, drag, scroll, typed text,
 or key.
 _Avoid_: action (for a check, or for the name of a session command)
 
+**Chord**:
+One or more keys that a key action holds down together, with or without
+modifiers.
+
 **Batch**:
 An ordered list of steps that runs as one unit, with no other input in between.
 

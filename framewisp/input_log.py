@@ -58,10 +58,10 @@ def retained_parameters(
             return p
         parsed = parse_chord(chord)
         assert parsed is not None
-        modifiers, key = parsed
+        modifiers, symbols = parsed
         # Ctrl/Alt chords describe shortcuts. Shift alone can still type text.
-        if {"ctrl", "alt"}.intersection(modifiers) or not (
-            len(key) == 1 or key == "space"
+        if {"ctrl", "alt"}.intersection(modifiers) or not any(
+            len(symbol) == 1 or symbol == "space" for symbol in symbols
         ):
             p["chord"] = chord
         else:

@@ -121,6 +121,18 @@ investigate or ask; never invent a rationale.
   its held keys and buttons.
 - **R-INPUT-6** [test] Clipboard copy and paste in the app work across input
   commands.
+- **R-INPUT-7** [test] A chord can name several keys besides its modifiers. `key`
+  holds them all down together for the `--hold` time. It presses them in the
+  order written and releases them in reverse.
+
+  Rationale: Games and emulators need keys held, often several at once, to move.
+
+- **R-INPUT-8** [test] By default, `key` holds its chord for 0.05 seconds, in
+  headless and attached sessions.
+
+  Rationale: Games and emulators read the keyboard once per frame and miss a tap
+  that ends before they look. The default lasts longer than a frame at 30 fps, so
+  a tap works without a flag.
 
 ## Batches (BATCH)
 
@@ -166,8 +178,8 @@ investigate or ask; never invent a rationale.
   `--pointer-captions all` captions moves, clicks, drags, and scrolls.
   `--pointer-captions modifiers` captions only clicks and drags with a modifier.
   `--key-captions all` captions key and type actions.
-  `--key-captions non-text` captions Ctrl/Alt shortcuts and named non-printing
-  keys. The two options can be combined for a clip.
+  `--key-captions non-text` captions Ctrl/Alt shortcuts and chords of only named
+  non-printing keys. The two options can be combined for a clip.
 - **R-LOG-5** [test] Caption options do not change `inputs.jsonl`.
 - **R-LOG-6** [retired] Framewisp rejects `--captions` combined with `--no-captions`
   before it starts a session or a clip.

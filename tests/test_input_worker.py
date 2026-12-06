@@ -1,5 +1,6 @@
 import json
 import socket
+import time
 from pathlib import Path
 from threading import Event
 from typing import cast
@@ -101,6 +102,83 @@ def test_interrupted_drag_releases_held_input(
         caller.close()
         worker.close()
     assert client.calls[-2:] == [("mouseUp", number), ("keyUp", "ctrl")]
+
+
+class TimedKeys(HoldingClient):
+    """Records when each key goes down and comes up."""
+
+    def __init__(self) -> None:
+        super().__init__(Event())
+        self.times: list[float] = []
+
+    def keyDown(self, key: str) -> None:
+        super().keyDown(key)
+        self.times.append(time.monotonic())
+
+    def keyUp(self, key: str) -> None:
+        self.times.append(time.monotonic())
+        super().keyUp(key)
+
+
+# R-INPUT-7, R-INPUT-8
+@pytest.mark.parametrize(
+    ("parameters", "hold"), [({"hold": 0.2}, 0.2), ({}, 0.05)], ids=["set", "default"]
+)
+def test_every_key_is_down_for_the_hold(
+    tmp_path: Path, parameters: dict[str, object], hold: float
+) -> None:
+    client = TimedKeys()
+    result = perform(tmp_path, action("key", chord="z+Right", **parameters), client)
+    assert result["error"] is None
+    assert client.calls == [
+        ("keyDown", "z"),
+        ("keyDown", "right"),
+        ("keyUp", "right"),
+        ("keyUp", "z"),
+    ]
+    assert client.times[2] - client.times[1] >= hold
+
+
+class HoldingKeys(HoldingClient):
+    """Interrupts the command once it holds Right."""
+
+    def keyDown(self, key: str) -> None:
+        super().keyDown(key)
+        if key == "right":
+            self.interrupt.set()
+
+
+# R-INPUT-5
+@pytest.mark.parametrize("cause", ["stop", "disconnect"])
+def test_interrupted_hold_releases_every_key(tmp_path: Path, cause: str) -> None:
+    stop = Event()
+    interrupted = Event()
+    client = HoldingKeys(stop if cause == "stop" else interrupted)
+    worker = InputWorker(
+        headless_session(tmp_path),
+        client,
+        stop,
+        screenshot=lambda _path, _cancelled: 0,
+    )
+    caller, runner = socket.socketpair()
+    try:
+        assert worker.submit(runner, action("key", chord="z+Right", hold=30))
+        if cause == "disconnect":
+            assert interrupted.wait(timeout=5)
+            caller.close()
+            # Stopping the worker now would hide a missed disconnect.
+            assert client.released.wait(timeout=5)
+        else:
+            assert "cancelled" in json.loads(caller.recv(4096))["error"]
+    finally:
+        caller.close()
+        worker.close()
+    assert client.calls == [
+        ("keyDown", "z"),
+        ("keyDown", "right"),
+        ("keyUp", "right"),
+        ("keyUp", "z"),
+    ]
 
 
 class FailingPress(HoldingClient):
