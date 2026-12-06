@@ -9,7 +9,7 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 
-from gi.repository import GLib, Gtk, Pango  # isort: skip
+from gi.repository import Gio, GLib, Gtk, Pango  # isort: skip
 
 
 def main() -> None:
@@ -133,6 +133,55 @@ def main() -> None:
     reset_button = Gtk.Button(label="Reset demo app")
     reset_button.connect("clicked", reset)
     right.append(reset_button)
+
+    def opened(dialog: Gtk.FileDialog, result: Gio.AsyncResult) -> None:
+        try:
+            file = dialog.open_finish(result)
+            assert file is not None
+            contents = file.load_contents(None)[1]
+        except GLib.Error as error:
+            show_file_result(f"Open failed: {error.message}")
+            return
+        entry.set_text(contents.decode(errors="replace"))
+        show_file_result(f"Opened: {file.get_path()}")
+
+    def saved(dialog: Gtk.FileDialog, result: Gio.AsyncResult) -> None:
+        try:
+            file = dialog.save_finish(result)
+            assert file is not None
+            file.replace_contents(
+                entry.get_text().encode(),
+                None,
+                False,
+                Gio.FileCreateFlags.NONE,
+                None,
+            )
+        except GLib.Error as error:
+            show_file_result(f"Save failed: {error.message}")
+            return
+        show_file_result(f"Saved: {file.get_path()}")
+
+    def show_file_result(message: str) -> None:
+        status.set_text(message)
+        print(message, flush=True)
+
+    files = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=20)
+    files.set_homogeneous(True)
+    open_button = Gtk.Button(label="Open text")
+    open_button.connect(
+        "clicked",
+        lambda *_: Gtk.FileDialog(title="Open text").open(window, None, opened),
+    )
+    files.append(open_button)
+    save_button = Gtk.Button(label="Save text")
+    save_button.connect(
+        "clicked",
+        lambda *_: Gtk.FileDialog(title="Save text", initial_name="text.txt").save(
+            window, None, saved
+        ),
+    )
+    files.append(save_button)
+    right.append(files)
     columns.append(content)
     columns.append(right)
     window.set_child(columns)

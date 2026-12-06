@@ -289,6 +289,7 @@ Capture again when necessary.
 | Key | Space toggles a focused option; arrow keys adjust the focused slider. Tab and Shift+Tab move between controls. |
 | Scroll | At `(700, 250)`, scroll down/up or right/left. Row/column labels and the `Scroll: x=... y=...` label show the position. |
 | Reset | Click `(700, 513)` to clear text, turn the option off, restore the slider to 25, scroll to the origin, and focus the entry. |
+| File dialogs | Click Save text near `(815, 567)` to save the entry's text to a file, or Open text near `(585, 567)` to load a file into the entry. See [File dialogs](#file-dialogs). |
 
 Coordinates apply to the packaged demo app in the default headless session. Inspect a
 screenshot when using a different window size, desktop theme, or display scale.

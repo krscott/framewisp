@@ -3950,6 +3950,59 @@ def exported_tree(headless_session: HeadlessSession) -> None:
     wait_for_control(headless_session, headless_session.control)
 
 
+# R-PORTAL-1
+@pytest.mark.integration
+@pytest.mark.usefixtures("exported_tree")
+@pytest.mark.parametrize("headless_session", [None, "x11"], indirect=True)
+def test_demo_app_saves_and_opens_text(headless_session: HeadlessSession) -> None:
+    directory = headless_session.directory
+
+    def click(name: str) -> None:
+        def targets() -> list[dict[str, int]]:
+            observation = inspect(
+                headless_session,
+                *("--role", "button", "--name", name),
+                *("--max-depth", "64", "--max-nodes", "4096"),
+            )
+            return [
+                match["display_bounds"]
+                for match in observation["matches"]
+                if match["name"] == name and match["display_bounds"]
+            ]
+
+        wait_until(targets, lambda: f"a button named {name!r} with display bounds")
+        bounds = targets()[0]
+        cli(
+            directory,
+            "click",
+            str(bounds["x"] + bounds["width"] // 2),
+            str(bounds["y"] + bounds["height"] // 2),
+        )
+
+    def logged(line: str) -> bool:
+        return line in (directory / "app.log").read_text().splitlines()
+
+    runtime_dir = json.loads((directory / "session.json").read_text())[
+        "runtime_directory"
+    ]
+    path = Path(runtime_dir) / "app" / "home" / "text.txt"
+    cli(directory, "click", "240", "100")
+    cli(directory, "type", "--interval", "0", "Kept in a file")
+    wait_until(lambda: logged("Text: Kept in a file"))
+    click("Save text")
+    click("Save")
+    wait_until(lambda: logged(f"Saved: {path}"))
+    assert path.read_text() == "Kept in a file"
+    path.write_text("Changed on disk")
+    click("Open text")
+    wait_for_control(headless_session, "Cancel")
+    cli(directory, "key", "ctrl+l")
+    cli(directory, "type", path.name)
+    click("Open")
+    wait_until(lambda: logged(f"Opened: {path}"))
+    assert logged("Text: Changed on disk")
+
+
 @pytest.mark.integration
 @pytest.mark.usefixtures("exported_tree")
 @pytest.mark.parametrize("headless_session", [None, "x11"], indirect=True)
