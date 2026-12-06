@@ -3957,21 +3957,28 @@ def exported_tree(headless_session: HeadlessSession) -> None:
 def test_demo_app_saves_and_opens_text(headless_session: HeadlessSession) -> None:
     directory = headless_session.directory
 
-    def click(name: str) -> None:
-        def targets() -> list[dict[str, int]]:
+    def button(name: str) -> dict[str, int]:
+        targets: list[dict[str, int]] = []
+
+        def find() -> bool:
+            nonlocal targets
             observation = inspect(
                 headless_session,
                 *("--role", "button", "--name", name),
                 *("--max-depth", "64", "--max-nodes", "4096"),
             )
-            return [
+            targets = [
                 match["display_bounds"]
                 for match in observation["matches"]
                 if match["name"] == name and match["display_bounds"]
             ]
+            return bool(targets)
 
-        wait_until(targets, lambda: f"a button named {name!r} with display bounds")
-        bounds = targets()[0]
+        wait_until(find, lambda: f"a button named {name!r} with display bounds")
+        return targets[0]
+
+    def click(name: str) -> None:
+        bounds = button(name)
         cli(
             directory,
             "click",
@@ -3982,10 +3989,7 @@ def test_demo_app_saves_and_opens_text(headless_session: HeadlessSession) -> Non
     def logged(line: str) -> bool:
         return line in (directory / "app.log").read_text().splitlines()
 
-    runtime_dir = json.loads((directory / "session.json").read_text())[
-        "runtime_directory"
-    ]
-    path = Path(runtime_dir) / "app" / "home" / "text.txt"
+    path = headless_session.runtime_dir / "app" / "home" / "text.txt"
     cli(directory, "click", "240", "100")
     cli(directory, "type", "--interval", "0", "Kept in a file")
     wait_until(lambda: logged("Text: Kept in a file"))
@@ -3995,7 +3999,8 @@ def test_demo_app_saves_and_opens_text(headless_session: HeadlessSession) -> Non
     assert path.read_text() == "Kept in a file"
     path.write_text("Changed on disk")
     click("Open text")
-    wait_for_control(headless_session, "Cancel")
+    # Display bounds show that the dialog is mapped, so it has the keyboard focus.
+    button("Cancel")
     cli(directory, "key", "ctrl+l")
     cli(directory, "type", path.name)
     click("Open")

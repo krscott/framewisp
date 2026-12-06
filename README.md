@@ -19,7 +19,7 @@ Framewisp's Python CLI manages the session and calls these tools:
 | grim | Captures the Wayland display as a PNG. Screenshots do not use VNC. |
 | wf-recorder | Records the display as silent H.264 MP4 when requested, using its FFmpeg libraries. |
 | xdg-desktop-portal / xdg-desktop-portal-gtk | Open the app's portal file dialogs on the private display. |
-| GTK 4, GLib, and PyGObject | Provide the bundled demo app and test apps, their event loops, and Python bindings. |
+| GTK 4.10 or newer, GLib, and PyGObject | Provide the bundled demo app and test apps, their event loops, and Python bindings. |
 
 The Nix flake pins and packages these dependencies and wraps the installed
 commands with their runtime environment. The apps you run, including Flatpaks,

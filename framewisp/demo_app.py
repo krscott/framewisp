@@ -138,11 +138,14 @@ def main() -> None:
         try:
             file = dialog.open_finish(result)
             assert file is not None
-            contents = file.load_contents(None)[1]
+            text = file.load_contents(None)[1].decode()
         except GLib.Error as error:
-            show_file_result(f"Open failed: {error.message}")
+            show_file_result(f"Not opened: {error.message}")
             return
-        entry.set_text(contents.decode(errors="replace"))
+        except UnicodeDecodeError:
+            show_file_result("Not opened: the file is not UTF-8 text")
+            return
+        entry.set_text(text)
         show_file_result(f"Opened: {file.get_path()}")
 
     def saved(dialog: Gtk.FileDialog, result: Gio.AsyncResult) -> None:
@@ -157,7 +160,7 @@ def main() -> None:
                 None,
             )
         except GLib.Error as error:
-            show_file_result(f"Save failed: {error.message}")
+            show_file_result(f"Not saved: {error.message}")
             return
         show_file_result(f"Saved: {file.get_path()}")
 
