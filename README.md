@@ -18,6 +18,7 @@ Framewisp's Python CLI manages the session and calls these tools:
 | wtype | Types non-ASCII text through a Wayland virtual keyboard with a matching keymap. |
 | grim | Captures the Wayland display as a PNG. Screenshots do not use VNC. |
 | wf-recorder | Records the display as silent H.264 MP4 when requested, using its FFmpeg libraries. |
+| xdg-desktop-portal / xdg-desktop-portal-gtk | Open the app's portal file dialogs on the private display. |
 | GTK 4, GLib, and PyGObject | Provide the bundled demo app and test apps, their event loops, and Python bindings. |
 
 The Nix flake pins and packages these dependencies and wraps the installed
@@ -1024,13 +1025,18 @@ framewisp draws stay fixed. App output can differ between hosts.
 
 ### File dialogs
 
-A file dialog that the app opens through the XDG desktop portal appears on the
+A file dialog that a native app opens through the XDG desktop portal appears on the
 session's display. Drive it with `type`, `key`, `click` and `inspect` like any other
 window. It opens in the app's HOME unless the app names a folder; type an absolute
 path to go elsewhere. Only the FileChooser portal is supported. Opening URIs,
 screenshots, settings and other portals that need a desktop are not available.
 
-The private portal starts when the app first uses it, with the environment
+In a Flatpak app the dialog opens, but the app receives no file, because its sandbox
+needs the document portal.
+
+The private portal starts when the app first contacts it, which GTK 4 apps and some
+others do at launch. GTK 4 then warns in `app.log` that it cannot get the Settings
+and Inhibit portal versions; these warnings are harmless. The portal runs with the environment
 framewisp prepared. Variables set with `env` on the app command do not reach it, so
 after `env HOME=...` the dialog still opens in the session's private HOME. An app
 under its own `dbus-run-session` does not see the private portal. Portal messages
@@ -1364,8 +1370,8 @@ Noto fonts used by the Nix package. Configure these paths for your installation:
 | `FRAMEWISP_TEST_DCONF_MODULES` | GIO module directory containing the dconf backend. |
 | `FRAMEWISP_FONTCONFIG_FILE` | Fontconfig file for apps, captions and console panels. Required by every `run`. |
 | `FRAMEWISP_ATSPI_REGISTRY` | Path to `at-spi2-registryd`, if it is absent from PATH. |
-| `FRAMEWISP_PORTAL` | Path to `xdg-desktop-portal`, if it is absent from PATH. |
-| `FRAMEWISP_PORTAL_GTK` | Path to `xdg-desktop-portal-gtk`, if it is absent from PATH. |
+| `FRAMEWISP_PORTAL` | Path to `xdg-desktop-portal`, if it is absent from PATH. Required by every `run`. |
+| `FRAMEWISP_PORTAL_GTK` | Path to `xdg-desktop-portal-gtk`, if it is absent from PATH. Required by every `run`. |
 
 The font file must load the installed fonts without depending on user settings. GStreamer needs its base, good, and PipeWire plugins. Qt must find its
 QML modules and platform plugins; set `QML_IMPORT_PATH` and `QT_PLUGIN_PATH` if
@@ -1425,7 +1431,7 @@ filters match substrings without regard to case. Add `--limit`, `--max-depth`,
 
 Check `status` in the JSON. Only `ok` exits zero; an empty complete result means
 no match in the exposed tree. `partial`, `timeout`, `unsupported`, and `unavailable`
-exit 1 and include reasons. No registered accessible app can mean either an
+exit 1 and include reasons. No exposed accessible window can mean either an
 unsupported app or an app still starting. Duplicate matches remain separate.
 IDs belong to one observation and cannot be reused as selectors. Bounds are
 window-relative toolkit coordinates, not guaranteed screenshot pixels.

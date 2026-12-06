@@ -8,6 +8,8 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, cast
 
@@ -227,6 +229,62 @@ def test_gtk_app_ignores_conflicting_caller(
     assert host_files(host) == original
 
 
+@contextmanager
+def portal_probe(
+    tmp_path: Path, *arguments: str, options: tuple[str, ...] = (), home: Path
+) -> Generator[tuple[Path, Callable[[str], dict[str, Any]]], None, None]:
+    """Yield the session directory and a function that waits for a probe event."""
+    directory = tmp_path / "session"
+    log = tmp_path / "runner.log"
+    probe = Path(__file__).with_name("file_dialog_probe.py")
+    with log.open("w") as output:
+        process = subprocess.Popen(
+            ["framewisp", str(directory), "run", *options, "--"]
+            + [sys.executable, str(probe), *arguments],
+            env=os.environ
+            | {"HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config")},
+            stdout=output,
+            stderr=subprocess.STDOUT,
+        )
+
+    def ready() -> bool:
+        assert process.poll() is None, log.read_text()
+        return "Session ready:" in log.read_text()
+
+    def event(name: str) -> dict[str, Any]:
+        def events() -> list[dict[str, Any]]:
+            assert process.poll() is None, log.read_text()
+            lines = (directory / "app.log").read_text().splitlines()
+            parsed = [json.loads(line) for line in lines if line.startswith("{")]
+            return [item for item in parsed if item["event"] == name]
+
+        wait_until(events)
+        return events()[0]
+
+    try:
+        wait_until(ready)
+        yield directory, event
+        cli(directory, "stop")
+        assert process.wait(timeout=30) == 0, log.read_text()
+    finally:
+        if process.poll() is None:
+            process.terminate()
+        process.wait(timeout=30)
+
+
+def inspect_buttons(directory: Path) -> dict[str, Any]:
+    # Not cli(): inspect fails while the dialog is still appearing.
+    result = subprocess.run(
+        ["framewisp", str(directory), "inspect", "--json", "--role", "button"]
+        + ["--max-depth", "20", "--max-nodes", "1000"],
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+    assert result.stdout, result.stderr
+    return cast(dict[str, Any], json.loads(result.stdout))
+
+
 # R-PORTAL-1, R-PORTAL-2, R-PORTAL-3, R-INSPECT-2, R-LIFE-1
 @pytest.mark.integration
 @pytest.mark.parametrize("method", ["SaveFile", "OpenFile"])
@@ -238,61 +296,30 @@ def test_gtk_app_ignores_conflicting_caller(
 def test_portal_file_dialog(
     tmp_path: Path, conflicting_home: Path, method: str, options: tuple[str, ...]
 ) -> None:
-    directory = tmp_path / "session"
-    log = tmp_path / "runner.log"
-    probe = Path(__file__).with_name("file_dialog_probe.py")
-    with log.open("w") as output:
-        process = subprocess.Popen(
-            ["framewisp", str(directory), "run", *options, "--"]
-            + [sys.executable, str(probe), method],
-            env=os.environ
-            | {
-                "HOME": str(conflicting_home),
-                "XDG_CONFIG_HOME": str(conflicting_home / ".config"),
-            },
-            stdout=output,
-            stderr=subprocess.STDOUT,
-        )
-
-    def event(name: str) -> dict[str, Any] | None:
-        assert process.poll() is None, log.read_text()
-        for line in (directory / "app.log").read_text().splitlines():
-            if line.startswith("{") and json.loads(line)["event"] == name:
-                return cast(dict[str, Any], json.loads(line))
-        return None
-
-    def button(name: str) -> dict[str, int] | None:
-        # Not cli(): inspect fails while the dialog is still appearing.
-        result = subprocess.run(
-            ["framewisp", str(directory), "inspect", "--json"]
-            + ["--role", "button", "--name", name]
-            + ["--max-depth", "20", "--max-nodes", "1000"],
-            capture_output=True,
-            text=True,
-            timeout=20,
-        )
-        assert result.stdout, result.stderr
-        for match in json.loads(result.stdout)["matches"]:
-            if match["name"] == name and match["display_bounds"]:
-                return cast(dict[str, int], match["display_bounds"])
-        return None
-
-    try:
-        wait_until(lambda: "Session ready:" in log.read_text())
-        wait_until(lambda: event("opened"))
-        opened = event("opened")
-        assert opened is not None
-        assert set(opened["activatable"]) == {
+    accept = "Save" if method == "SaveFile" else "Select"
+    with portal_probe(tmp_path, method, options=options, home=conflicting_home) as (
+        directory,
+        event,
+    ):
+        ready = event("ready")
+        assert set(ready["activatable"]) == {
             "org.freedesktop.DBus",
             "org.freedesktop.portal.Desktop",
             "org.freedesktop.impl.portal.desktop.gtk",
         }
         for excluded in ("OpenURI", "Screenshot", "ScreenCast", "Settings"):
-            assert f"org.freedesktop.portal.{excluded}" not in opened["interfaces"]
-        metadata = json.loads((directory / "session.json").read_text())
-        accept = "Save" if method == "SaveFile" else "Select"
-        wait_until(lambda: button(accept))
+            assert f"org.freedesktop.portal.{excluded}" not in ready["interfaces"]
+
+        def target() -> list[dict[str, int]]:
+            return [
+                match["display_bounds"]
+                for match in inspect_buttons(directory)["matches"]
+                if match["name"] == accept and match["display_bounds"]
+            ]
+
+        wait_until(target)
         # Both dialogs open in the app's home, so a bare name resolves there.
+        metadata = json.loads((directory / "session.json").read_text())
         home = (
             conflicting_home
             if options == ("--real-env",)
@@ -303,25 +330,29 @@ def test_portal_file_dialog(
             expected.touch()
             cli(directory, "key", "ctrl+l")
             cli(directory, "type", expected.name)
-        target = button(accept)
-        assert target is not None
+        bounds = target()[0]
         cli(
             directory,
             "click",
-            str(target["x"] + target["width"] // 2),
-            str(target["y"] + target["height"] // 2),
+            str(bounds["x"] + bounds["width"] // 2),
+            str(bounds["y"] + bounds["height"] // 2),
         )
-        wait_until(lambda: event("response"))
         response = event("response")
-        assert response is not None
         assert (response["code"], response["uris"]) == (0, [expected.as_uri()])
-        cli(directory, "stop")
-        assert process.wait(timeout=30) == 0, log.read_text()
-        assert all(not Path(f"/proc/{pid}").exists() for pid in opened["pids"])
-    finally:
-        if process.poll() is None:
-            process.terminate()
-        process.wait(timeout=30)
+    assert all(not Path(f"/proc/{pid}").exists() for pid in ready["pids"])
+
+
+# R-INSPECT-7
+@pytest.mark.integration
+def test_idle_portal_does_not_hide_an_unsupported_app(
+    tmp_path: Path, conflicting_home: Path
+) -> None:
+    with portal_probe(tmp_path, home=conflicting_home) as (directory, event):
+        event("ready")
+        wait_until(lambda: inspect_buttons(directory)["applications"] == 1)
+        observation = inspect_buttons(directory)
+        assert observation["status"] == "unsupported"
+        assert observation["reasons"] == ["no-accessible-windows"]
 
 
 def session_env(

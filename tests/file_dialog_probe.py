@@ -1,4 +1,4 @@
-"""Open one portal file dialog and print what the session bus offers and the answer."""
+"""Print what the portal offers and, given a method, open a file dialog and print its answer."""
 
 # pyright: reportMissingModuleSource=false
 import json
@@ -10,7 +10,7 @@ from gi.repository import Gio, GLib
 PORTAL = "org.freedesktop.portal.Desktop"
 PATH = "/org/freedesktop/portal/desktop"
 
-method = sys.argv[1]
+method = sys.argv[1] if len(sys.argv) > 1 else None
 bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
 loop = GLib.MainLoop.new(None, False)
 
@@ -65,16 +65,19 @@ activatable = call(
     "ListActivatableNames",
     None,
 )[0]
-options = (
-    {"current_name": GLib.Variant("s", "chosen.txt")} if method == "SaveFile" else {}
-)
-call(
-    PORTAL,
-    PATH,
-    "org.freedesktop.portal.FileChooser",
-    method,
-    GLib.Variant("(ssa{sv})", ("", "Probe dialog", options)),
-)
+if method is not None:
+    options = (
+        {"current_name": GLib.Variant("s", "chosen.txt")}
+        if method == "SaveFile"
+        else {}
+    )
+    call(
+        PORTAL,
+        PATH,
+        "org.freedesktop.portal.FileChooser",
+        method,
+        GLib.Variant("(ssa{sv})", ("", "Probe dialog", options)),
+    )
 introspection = call(
     PORTAL, PATH, "org.freedesktop.DBus.Introspectable", "Introspect", None
 )[0]
@@ -89,5 +92,5 @@ pids = [
     for name in (PORTAL, "org.freedesktop.impl.portal.desktop.gtk")
 ]
 interfaces = re.findall(r'<interface name="([^"]+)"', str(introspection))
-report("opened", activatable=activatable, interfaces=interfaces, pids=pids)
+report("ready", activatable=activatable, interfaces=interfaces, pids=pids)
 loop.run()  # type: ignore[no-untyped-call]

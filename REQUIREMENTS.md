@@ -97,7 +97,7 @@ investigate or ask; never invent a rationale.
 
 ## Private portal (PORTAL)
 
-- **R-PORTAL-1** [test] A file dialog that the app opens through the portal
+- **R-PORTAL-1** [test] A file dialog that a native app opens through the portal
   appears on the headless session's display, on both backends and with
   `--real-env`. The app receives the path chosen in it.
 
@@ -197,6 +197,12 @@ investigate or ask; never invent a rationale.
   `inspect` reports `app-unresponsive`.
 - **R-INSPECT-6** [test] An unresponsive app does not block runner `status` or
   `stop`.
+- **R-INSPECT-7** [test] `inspect` reports `unsupported`, not a complete
+  observation with no match, when neither the app nor a file dialog exposes a
+  window.
+
+  Rationale: An agent told that a control does not exist would not fall back to
+  a screenshot.
 
 ## Input logs and overlays (LOG)
 

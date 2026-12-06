@@ -162,6 +162,48 @@ def app_command(command: list[str], env: dict[str, str]) -> list[str]:
     return command
 
 
+def start_bus(
+    stack: ExitStack,
+    name: str,
+    runtime_dir: Path,
+    session_dir: Path,
+    env: dict[str, str],
+    stop: Event,
+    *,
+    services: str = "",
+    cwd: Path | None = None,
+) -> tuple[ManagedProcess, str] | None:
+    """Return the bus and its address, or None if startup is interrupted."""
+    config = runtime_dir / (name + ".conf")
+    config.write_text(
+        "<busconfig><type>session</type><auth>EXTERNAL</auth><listen>unix:tmpdir=/tmp</listen>"
+        '<policy context="default"><allow send_destination="*"/>'
+        '<allow receive_sender="*"/><allow own="*"/></policy>'
+        f'{services}<limit name="max_message_size">1048576</limit></busconfig>'
+    )
+    address = unix_bus_address(runtime_dir / (name + ".sock"))
+    log = session_dir / (name + ".log")
+    process = stack.enter_context(
+        managed_process(
+            [
+                # Resolved here because the bus runs with the app's
+                # environment, whose PATH need not contain dbus-daemon.
+                shutil.which("dbus-daemon") or "dbus-daemon",
+                "--nofork",
+                f"--config-file={config}",
+                f"--address={address}",
+            ],
+            log=log,
+            env=env,
+            cwd=cwd,
+        )
+    )
+    socket_path = wait_for_socket(
+        runtime_dir, name + ".sock", process=process, log=log, stop=stop
+    )
+    return (process, address) if socket_path is not None else None
+
+
 def start_buses(
     stack: ExitStack,
     runtime_dir: Path,
@@ -174,57 +216,36 @@ def start_buses(
 ) -> dict[str, ManagedProcess] | None:
     """Start and manage both buses and the registry.
 
-    The display must be ready: the session bus hands its own environment to the
-    private portal, the only service it can activate.
+    The session bus hands its own environment to the private portal, so the display
+    must be ready, and the accessibility bus starts first.
     """
-    portal_dir = runtime_dir / "portal"
+    accessibility = start_bus(
+        stack, "accessibility", runtime_dir, session_dir, app_env, stop
+    )
+    if accessibility is None:
+        return None
     for process_env in (env, app_env, portal_env):
-        process_env.update(GTK_A11Y="atspi", QT_LINUX_ACCESSIBILITY_ALWAYS_ON="1")
-    processes: dict[str, ManagedProcess] = {}
-    for name, variable in (
-        ("accessibility", "AT_SPI_BUS_ADDRESS"),
-        ("dbus", "DBUS_SESSION_BUS_ADDRESS"),
-    ):
-        bus_env, cwd, services = app_env, None, ""
-        if name == "dbus":
-            bus_env = write_portal_services(portal_dir, portal, portal_env)
-            cwd = dialog_start_directory(portal_env)
-            # Relative to the configuration file.
-            services = "<servicedir>portal/services</servicedir>"
-        config = runtime_dir / (name + ".conf")
-        config.write_text(
-            "<busconfig><type>session</type><auth>EXTERNAL</auth><listen>unix:tmpdir=/tmp</listen>"
-            '<policy context="default"><allow send_destination="*"/>'
-            '<allow receive_sender="*"/><allow own="*"/></policy>'
-            f'{services}<limit name="max_message_size">1048576</limit></busconfig>'
+        process_env.update(
+            AT_SPI_BUS_ADDRESS=accessibility[1],
+            GTK_A11Y="atspi",
+            QT_LINUX_ACCESSIBILITY_ALWAYS_ON="1",
         )
-        address = unix_bus_address(runtime_dir / (name + ".sock"))
-        log = session_dir / (name + ".log")
-        process = stack.enter_context(
-            managed_process(
-                [
-                    # Resolved here because the bus runs with the app's
-                    # environment, whose PATH need not contain dbus-daemon.
-                    shutil.which("dbus-daemon") or "dbus-daemon",
-                    "--nofork",
-                    f"--config-file={config}",
-                    f"--address={address}",
-                ],
-                log=log,
-                env=bus_env,
-                cwd=cwd,
-            )
-        )
-        processes[name] = process
-        if (
-            wait_for_socket(
-                runtime_dir, name + ".sock", process=process, log=log, stop=stop
-            )
-            is None
-        ):
-            return None
-        for process_env in (env, app_env, portal_env):
-            process_env[variable] = address
+    dbus = start_bus(
+        stack,
+        "dbus",
+        runtime_dir,
+        session_dir,
+        write_portal_services(runtime_dir / "portal", portal, portal_env),
+        stop,
+        # Relative to the configuration file.
+        services="<servicedir>portal/services</servicedir>",
+        cwd=dialog_start_directory(portal_env),
+    )
+    if dbus is None:
+        return None
+    for process_env in (env, app_env):
+        process_env["DBUS_SESSION_BUS_ADDRESS"] = dbus[1]
+    processes = {"accessibility": accessibility[0], "dbus": dbus[0]}
     registry = os.environ.get("FRAMEWISP_ATSPI_REGISTRY", "at-spi2-registryd")
     processes["registry"] = stack.enter_context(
         managed_process([registry], log=session_dir / "registry.log", env=env)
@@ -1072,21 +1093,14 @@ def _run_session(
             )
             # An empty path selects the compositor's built-in cursor, not the caller's.
             env["XCURSOR_PATH"] = ""
-            app_env = caller_environment()
-            if not real_env:
-                app_env = sanitized_environment(runtime_dir, app_env, fonts=fonts)
-            app_env = session_environment_for_run(runtime_dir, app_env)
-            portal_env = app_env.copy()
-            if real_env:
-                # File dialogs keep framewisp's settings, but open in the real home.
-                portal_env = session_environment_for_run(
-                    runtime_dir,
-                    sanitized_environment(
-                        runtime_dir, caller_environment(), fonts=fonts
-                    ),
-                )
-                if home := app_env.get("HOME"):
-                    portal_env["HOME"] = home
+            caller_env = caller_environment()
+            sanitized = sanitized_environment(runtime_dir, caller_env, fonts=fonts)
+            app_env = session_environment_for_run(
+                runtime_dir, caller_env if real_env else sanitized
+            )
+            # File dialogs always keep framewisp's settings, but open in the app's home.
+            portal_env = session_environment_for_run(runtime_dir, sanitized)
+            portal_env["HOME"] = app_env.get("HOME") or sanitized["HOME"]
             for process_env in (env, app_env, portal_env):
                 process_env["FRAMEWISP_SESSION_LOCK_FD"] = str(lock)
                 process_env["FRAMEWISP_RUNTIME_DIRECTORY"] = directory
