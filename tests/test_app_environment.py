@@ -352,7 +352,7 @@ def test_idle_portal_does_not_hide_an_unsupported_app(
         wait_until(lambda: inspect_buttons(directory)["applications"] == 1)
         observation = inspect_buttons(directory)
         assert observation["status"] == "unsupported"
-        assert observation["reasons"] == ["no-accessible-windows"]
+        assert observation["reasons"] == ["no-accessible-controls"]
 
 
 def session_env(

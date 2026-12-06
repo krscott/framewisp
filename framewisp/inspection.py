@@ -261,7 +261,7 @@ def inspect_bus(
     errors: list[str] = []
     visited: set[tuple[str, str]] = set()
     applications = 0
-    exposes_windows = False
+    exposes_controls = False
     status = "ok"
     bus: Bus | None = None
 
@@ -323,7 +323,7 @@ def inspect_bus(
                     roots[ref] = roots[parent]
                 count = cast(int, bus.prop(ref, ACCESSIBLE, "ChildCount"))
                 if count > 0:
-                    exposes_windows = True
+                    exposes_controls = True
                     if depth >= query.max_depth:
                         reasons.add("max-depth")
                     else:
@@ -494,9 +494,9 @@ def inspect_bus(
                     errors.append(message)
         # The private portal registers without a window when an app first contacts
         # it, so a registered application alone does not show the app's tree.
-        if status == "ok" and not reasons and not exposes_windows:
+        if status == "ok" and not reasons and not exposes_controls:
             status = "unsupported"
-            reasons.add("no-accessible-windows")
+            reasons.add("no-accessible-controls")
     except GLib.Error as error:
         status = (
             "timeout" if time.monotonic() - started >= query.timeout else "unavailable"

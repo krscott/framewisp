@@ -1431,8 +1431,8 @@ filters match substrings without regard to case. Add `--limit`, `--max-depth`,
 
 Check `status` in the JSON. Only `ok` exits zero; an empty complete result means
 no match in the exposed tree. `partial`, `timeout`, `unsupported`, and `unavailable`
-exit 1 and include reasons. No exposed accessible window can mean either an
-unsupported app or an app still starting. Duplicate matches remain separate.
+exit 1 and include reasons. No exposed control can mean an
+unsupported app, an app still starting, or one with no open window. Duplicate matches remain separate.
 IDs belong to one observation and cannot be reused as selectors. Bounds are
 window-relative toolkit coordinates, not guaranteed screenshot pixels.
 

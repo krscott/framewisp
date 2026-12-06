@@ -199,7 +199,7 @@ investigate or ask; never invent a rationale.
   `stop`.
 - **R-INSPECT-7** [test] `inspect` reports `unsupported`, not a complete
   observation with no match, when neither the app nor a file dialog exposes a
-  window.
+  control.
 
   Rationale: An agent told that a control does not exist would not fall back to
   a screenshot.

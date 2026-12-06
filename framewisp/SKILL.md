@@ -358,7 +358,7 @@ substrings; filters combine with AND. Demo app roles include `button`, `text box
 Read JSON even when the command exits 1. Only `status: "ok"` exits zero. A complete
 empty result means no match in the exposed tree. `partial` reports traversal or
 text limits and failed objects; `timeout` reports an exhausted budget;
-`unsupported` means no app has exposed a window yet; `unavailable` means the bus or
+`unsupported` means no app currently exposes a control; `unavailable` means the bus or
 registry could not be reached. Startup can temporarily appear unsupported.
 Do not treat incomplete results as proof of absence. Read `reasons`, `hints`,
 `longest_call_ms`, and `errors` before retrying:

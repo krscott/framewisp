@@ -183,12 +183,13 @@ def start_bus(
     )
     address = unix_bus_address(runtime_dir / (name + ".sock"))
     log = session_dir / (name + ".log")
+    # Resolved here because the bus runs with the app's environment, whose PATH need
+    # not contain dbus-daemon, and can run in another directory.
+    daemon = shutil.which("dbus-daemon")
     process = stack.enter_context(
         managed_process(
             [
-                # Resolved here because the bus runs with the app's
-                # environment, whose PATH need not contain dbus-daemon.
-                shutil.which("dbus-daemon") or "dbus-daemon",
+                str(Path(daemon).absolute()) if daemon else "dbus-daemon",
                 "--nofork",
                 f"--config-file={config}",
                 f"--address={address}",
