@@ -1059,7 +1059,7 @@ def test_read_session_metadata_handles_missing_and_malformed_files(
     tmp_path: Path,
 ) -> None:
     missing = read_session_metadata(tmp_path)
-    assert isinstance(missing, str) and "Session is disconnected" in missing
+    assert isinstance(missing, str) and f"Session {tmp_path} is disconnected" in missing
     (tmp_path / "session.json").write_text("{")
     bad_json = read_session_metadata(tmp_path)
     assert isinstance(bad_json, str) and "Cannot read session metadata" in bad_json

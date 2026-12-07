@@ -267,10 +267,11 @@ def parse_session_metadata(raw: object, session_dir: Path) -> SessionMetadata | 
         return f"{error} {remedy}"
 
 
-SESSION_DISCONNECTED = (
-    "Session is disconnected. Start run, or ask the user to run attach "
-    "or teach in another terminal."
-)
+def session_disconnected(session_dir: Path) -> str:
+    return (
+        f"Session {session_dir} is disconnected. Start run, or ask the user to run "
+        "attach or teach in another terminal."
+    )
 
 
 def read_session_metadata(session_dir: Path) -> SessionMetadata | str:
@@ -279,7 +280,7 @@ def read_session_metadata(session_dir: Path) -> SessionMetadata | str:
     try:
         raw: object = json.loads(metadata_path.read_text())
     except FileNotFoundError:
-        return SESSION_DISCONNECTED
+        return session_disconnected(session_dir)
     except (OSError, ValueError, RecursionError) as error:
         return f"Cannot read session metadata: {error}"
     return parse_session_metadata(raw, session_dir)

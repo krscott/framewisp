@@ -192,14 +192,15 @@ these commands inside `nix develop` when working on the source.
 
 Every command takes a session name or the path of a session directory before the subcommand: `framewisp SESSION COMMAND ...`.
 Use a bare name such as `browser` or `demo` by default. Names resolve to
-`<tempdir>/framewisp-project-<hash>/NAME`, where `<tempdir>` is Python's
-`tempfile.gettempdir()` (`TMPDIR` when set to a writable directory, normally
-`/tmp` otherwise) and `<hash>` is the first 24 hexadecimal
-characters of SHA-256 of the canonical project path. Inside Git, the project is
+`.framewisp/NAME` in the project. Inside Git, the project is
 the worktree root, so commands from its subdirectories agree. Separate worktrees
 have separate session directories. Outside Git, the project is the current working directory.
 Symlinked project paths resolve to the same canonical path. Git must be installed
 (it is included in the Nix package).
+
+Starting a named session creates `.framewisp` with a `.gitignore` that hides it from
+Git (R-SESSION-8). `git clean -x` still deletes it, so stop named sessions first. In a
+project you cannot write, give a path instead of a name.
 
 Explicit paths such as `/tmp/framewisp-demo`, `./browser`, and `sessions/browser`
 resolve as ordinary paths; relative ones use the current directory. A bare name
@@ -209,11 +210,10 @@ select those directories. Names over 255 bytes are also invalid (R-SESSION-4).
 
 Agents in the same project must choose distinct names to avoid sharing a session.
 Both `run` and user-started `attach` print the resolved session directory at
-startup. Use that explicit path to send session commands from another project or
-an environment with a different `TMPDIR`. The same bare name resolves to different
-session directories under different temporary directories.
-A headless session's runtime directory, which holds its sockets, is also in this
-temporary directory. Startup checks the
+startup. Use that explicit path to send session commands from another project.
+`TMPDIR` does not affect names (R-SESSION-7), so they work across `nix develop` shells.
+A headless session's runtime directory, which holds its sockets, is under `TMPDIR`
+when that is a writable directory, normally `/tmp` otherwise. Startup checks the
 108-byte Unix socket limit, including the terminating NUL, and asks for a shorter
 `TMPDIR` if needed. Cleanup and recovery use the runtime directory path in the
 recovery journal, even when `TMPDIR` changes. If the journal is unreadable, the manual steps

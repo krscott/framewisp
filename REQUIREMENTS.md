@@ -28,15 +28,30 @@ investigate or ask; never invent a rationale.
   directory from every subdirectory and symlink alias of one Git worktree.
 - **R-SESSION-2** [test] Separate Git worktrees resolve one bare name to
   separate session directories.
-- **R-SESSION-3** [test] A bare name never resolves to a local or legacy
-  session directory.
+- **R-SESSION-3** [test] A bare name never resolves to the directory of that
+  name in the current directory, or to a legacy session directory.
 - **R-SESSION-4** [test] Framewisp rejects a bare name that is empty, contains
   NUL, is `.` or `..`, or is longer than 255 bytes.
-- **R-SESSION-5** [test] When `TMPDIR` names a writable directory, new project
-  session directories and runtime directories are under it.
+- **R-SESSION-5** [test] When `TMPDIR` names a writable directory, new runtime
+  directories are under it.
+
+  Rationale: Some sandboxes make `/tmp` read-only and point `TMPDIR` at a
+  directory that can be written.
+
 - **R-SESSION-6** [test] `run` refuses a session directory that the caller
   does not own or that group or others can write. It creates no file in that
   directory.
+- **R-SESSION-7** [test] `TMPDIR` does not change which session directory a bare
+  name resolves to.
+
+  Rationale: Each `nix develop` sets its own `TMPDIR`, and a sandbox can too.
+  Agents start a session in one shell and send its commands from others.
+
+- **R-SESSION-8** [test] Git ignores the session directories of named sessions,
+  without a change to the project's own files.
+
+  Rationale: They are inside the project, where an agent could otherwise commit
+  logs by accident.
 
 ## App environment (ENV)
 

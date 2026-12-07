@@ -37,14 +37,14 @@ def temp_roots(
         yield first, second
 
 
-# R-SESSION-5
-def test_paths_follow_tmpdir(
+# R-SESSION-5, R-SESSION-7
+def test_runtime_directory_follows_tmpdir_and_names_do_not(
     tmp_path: Path, temp_roots: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     first, second = temp_roots
     monkeypatch.chdir(tmp_path)
     named = resolve_session_dir("demo")
-    assert named.parent.parent == first
+    assert named == tmp_path / ".framewisp" / "demo"
     assert resolve_session_dir("./demo") == tmp_path / "demo"
     with (
         session_lock(tmp_path) as lock,
@@ -56,20 +56,18 @@ def test_paths_follow_tmpdir(
         )
         monkeypatch.setenv("TMPDIR", str(second))
         monkeypatch.setattr(tempfile, "tempdir", None)
-        assert resolve_session_dir("demo") != named
+        assert resolve_session_dir("demo") == named
         assert runtime_dir_path(tmp_path).parent == second
     assert not runtime_dir.exists()
 
 
-def test_default_paths_without_temporary_environment(
+def test_default_runtime_directory_without_temporary_environment(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     for name in ("TMPDIR", "TEMP", "TMP"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(tempfile, "tempdir", None)
-    monkeypatch.chdir(tmp_path)
     assert runtime_dir_path(tmp_path).parent == Path("/tmp")
-    assert resolve_session_dir("demo").parent.parent == Path("/tmp")
 
 
 @pytest.mark.parametrize("size", [107, 108, 109])
@@ -114,6 +112,7 @@ def test_invalid_journal_runtime_directory_path_refused(
     recover_session(tmp_path)
 
 
+# R-SESSION-7
 @pytest.mark.integration
 @pytest.mark.parametrize("named", [False, True])
 @pytest.mark.parametrize("ending", ["stop", "recover"])
@@ -126,13 +125,14 @@ def test_session_commands_with_changed_tmpdir(
 ) -> None:
     first, second = temp_roots
     monkeypatch.chdir(tmp_path)
-    session_dir = resolve_session_dir("demo" if named else str(first / "session"))
+    argument = "demo" if named else str(first / "session")
+    session_dir = resolve_session_dir(argument)
     log = tmp_path / "runner.log"
     with log.open("w") as output:
         runner = subprocess.Popen(
             [
                 "framewisp",
-                "demo" if named else str(session_dir),
+                argument,
                 "run",
                 "--",
                 "framewisp-demo",
@@ -154,7 +154,7 @@ def test_session_commands_with_changed_tmpdir(
 
         def command(*arguments: str) -> subprocess.CompletedProcess[str]:
             return subprocess.run(
-                ["framewisp", str(session_dir), *arguments],
+                ["framewisp", argument, *arguments],
                 capture_output=True,
                 text=True,
                 timeout=20,
