@@ -100,13 +100,13 @@ do not label the task learned merely because capture completed.
 Use `framewisp SESSION COMMAND ...`, where SESSION is normally a bare name such
 as `demo` or `browser`. Names resolve to `.framewisp/NAME` in the
 Git worktree root, or in the current directory outside Git. Git ignores `.framewisp`,
-but `git clean -x` deletes it, so stop named sessions first. In a project you cannot
+but `git clean -dx` deletes it, so stop named sessions first. In a project you cannot
 write, give a path such as `/tmp/browser` instead of a name. Subdirectories of
 one worktree agree; separate worktrees differ. Symlinked project paths agree.
 Git is required for names and included in the Nix package.
 
 Explicit paths such as `/tmp/framewisp-demo`, `./browser`, and `sessions/browser`
-retain their behavior. Bare names never fall back to a legacy directory. Empty
+resolve as ordinary paths. A bare name never resolves to `./NAME`. Empty
 names and `.`/`..` are invalid; names must fit in 255 bytes. Agents in the same
 project must choose distinct names. Keep launch and session commands in the same
 project (the same working directory outside Git). `Session ready:`, `Attached:` and

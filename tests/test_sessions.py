@@ -173,7 +173,7 @@ def test_names_require_git(monkeypatch: pytest.MonkeyPatch) -> None:
 
 # R-SESSION-3
 @pytest.mark.parametrize("attached", [False, True])
-def test_cli_resolves_named_session_without_legacy_fallback(
+def test_cli_resolves_named_session_without_local_fallback(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, attached: bool
 ) -> None:
     monkeypatch.chdir(tmp_path)
@@ -190,9 +190,9 @@ def test_cli_resolves_named_session_without_legacy_fallback(
         else {}
     )
     (session_dir / "session.json").write_text(json.dumps(metadata))
-    legacy = tmp_path / "browser"
-    legacy.mkdir()
-    (legacy / "session.json").write_text("invalid legacy metadata")
+    local = tmp_path / "browser"
+    local.mkdir()
+    (local / "session.json").write_text("invalid local metadata")
     for argument in ["browser", str(session_dir)]:
         result = subprocess.run(
             [sys.executable, "-m", "framewisp", argument, "status"],
@@ -256,8 +256,27 @@ def test_explicit_session_path_gets_no_gitignore(tmp_path: Path) -> None:
     assert [path.name for path in tmp_path.rglob("*")] == ["sessions", "browser"]
 
 
+# R-SESSION-8
+def test_create_session_dir_fills_an_empty_gitignore(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    ignore = tmp_path / ".framewisp" / ".gitignore"
+    ignore.parent.mkdir()
+    ignore.touch()
+    create_session_dir(resolve_session_dir("browser"))
+    assert ignore.read_text() == "*\n"
+
+
 @pytest.mark.skipif(os.getuid() == 0, reason="Root can write to any directory")
-def test_run_in_unwritable_project_suggests_a_path(tmp_path: Path) -> None:
+@pytest.mark.parametrize("used_before", [False, True])
+def test_run_in_unwritable_project_suggests_a_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, used_before: bool
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    if used_before:
+        create_session_dir(resolve_session_dir("browser"))
+        (tmp_path / ".framewisp" / ".gitignore").chmod(0o400)
     tmp_path.chmod(0o500)
     try:
         result = subprocess.run(
@@ -272,4 +291,3 @@ def test_run_in_unwritable_project_suggests_a_path(tmp_path: Path) -> None:
         tmp_path.chmod(0o700)
     assert result.returncode == 1
     assert "Give the path of a session directory you can write" in result.stderr
-    assert list(tmp_path.iterdir()) == []

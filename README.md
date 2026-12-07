@@ -199,12 +199,12 @@ Symlinked project paths resolve to the same canonical path. Git must be installe
 (it is included in the Nix package).
 
 Starting a named session creates `.framewisp` with a `.gitignore` that hides it from
-Git (R-SESSION-8). `git clean -x` still deletes it, so stop named sessions first. In a
+Git (R-SESSION-8). `git clean -dx` still deletes it, so stop named sessions first. In a
 project you cannot write, give a path instead of a name.
 
 Explicit paths such as `/tmp/framewisp-demo`, `./browser`, and `sessions/browser`
 resolve as ordinary paths; relative ones use the current directory. A bare name
-never falls back to a local or legacy session directory (R-SESSION-3). Empty
+never resolves to `./NAME` (R-SESSION-3). Empty
 names and `.`/`..` are invalid (R-SESSION-4); use `./` or `../` to explicitly
 select those directories. Names over 255 bytes are also invalid (R-SESSION-4).
 

@@ -28,8 +28,7 @@ investigate or ask; never invent a rationale.
   directory from every subdirectory and symlink alias of one Git worktree.
 - **R-SESSION-2** [test] Separate Git worktrees resolve one bare name to
   separate session directories.
-- **R-SESSION-3** [test] A bare name never resolves to the directory of that
-  name in the current directory, or to a legacy session directory.
+- **R-SESSION-3** [test] A bare name never resolves to `./NAME`.
 - **R-SESSION-4** [test] Framewisp rejects a bare name that is empty, contains
   NUL, is `.` or `..`, or is longer than 255 bytes.
 - **R-SESSION-5** [test] When `TMPDIR` names a writable directory, new runtime
