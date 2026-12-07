@@ -375,9 +375,8 @@ Do not treat incomplete results as proof of absence. Read `reasons`, `hints`,
 - `unavailable-object` or `stale-object`: retry once after the UI settles. Failed
   calls in `errors` identify the bus name, object path, method, and duration.
   Persistent failures need a screenshot; raising limits does not repair objects.
-- `text-limit` or `action-limit`: fixed caps of 1024 characters and 16 action
-  names per object. There is no flag to raise them. Use screenshots for omitted
-  visual content.
+- `text-limit`: a fixed cap of 1024 characters per object. There is no flag to
+  raise it. Use screenshots for omitted visual content.
 
 Use a screenshot when accessibility is missing.
 Deep accessibility traversals can crash some Qt apps. Raising `--max-nodes` can
@@ -387,8 +386,8 @@ and the path to `app.log`. Start a new headless session with `run` to retry.
 
 Check all matches. A button and its child label can share a name; add a role
 filter instead of choosing the first. IDs are scoped to that observation and cannot
-be reused. Re-query after input. Reads are fresh but not atomic. State flags and
-listed actions are what the app advertises, not proof that an action will succeed.
+be reused. Re-query after input. Reads are fresh but not atomic. State flags
+are what the app advertises, not proof that an action will succeed.
 GTK may expose `sensitive` without `enabled` for an enabled control.
 
 Bounds use window-relative toolkit coordinates. Use a screenshot for pointer

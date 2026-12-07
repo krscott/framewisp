@@ -346,7 +346,6 @@ def inspect_bus(
                     "name": name,
                     "text": None,
                     "states": states,
-                    "actions": [],
                     "bounds": None,
                     "display_bounds": None,
                     "display_bounds_reason": "bounds-unavailable",
@@ -383,21 +382,6 @@ def inspect_bus(
                 node["text"] = text
                 if query.text is not None:
                     matches.append(node)
-                if "org.a11y.atspi.Action" in interfaces:
-                    n = cast(int, bus.prop(ref, "org.a11y.atspi.Action", "NActions"))
-                    node["actions"] = [
-                        clipped(
-                            cast(
-                                str,
-                                bus.call(
-                                    ref, "org.a11y.atspi.Action", "GetName", "(i)", (i,)
-                                ),
-                            )
-                        )
-                        for i in range(min(n, 16))
-                    ]
-                    if n > 16:
-                        reasons.add("action-limit")
                 if "org.a11y.atspi.Value" in interfaces:
                     value = cast(
                         float, bus.prop(ref, "org.a11y.atspi.Value", "CurrentValue")
@@ -527,7 +511,7 @@ def inspect_bus(
     if status == "ok" and reasons:
         status = "partial"
     return {
-        "schema_version": 2,
+        "schema_version": 3,
         "observation_id": observation_id,
         "status": status,
         "matches": matches,
@@ -580,6 +564,4 @@ def retry_hints(query: Query, reasons: set[str]) -> list[str]:
         hints.append(
             f"Accessible text is capped at {limits.MAX_TEXT_LENGTH} characters; use a screenshot for omitted content."
         )
-    if "action-limit" in reasons:
-        hints.append("Action names are capped at 16 per object.")
     return hints

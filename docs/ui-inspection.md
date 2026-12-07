@@ -15,9 +15,9 @@ wlroots 0.20.2 and Pixman at 1280x720, without recording.
 
 | App/toolkit | Wayland | Private Xwayland | Findings and limits |
 | --- | --- | --- | --- |
-| Bundled GTK 4 demo app | Tested | Tested | Entry/button discovery, changed entry/result text, checkbox state, slider value, action names, window-relative bounds, and display bounds. |
+| Bundled GTK 4 demo app | Tested | Tested | Entry/button discovery, changed entry/result text, checkbox state, slider value, window-relative bounds, and display bounds. |
 | Qt Quick QML probe | Tested | Tested | Ordinary button name and state work. The separate `Popup.Window` menu item is absent, even while visible. |
-| KolourPaint 26.04.3, Qt Widgets Flatpak | Tested | Not tested for inspection | Menus expose names, states, actions, and bounds. The default 256-node budget is partial; `--max-nodes 1024 --max-depth 16 --timeout 5` traversed 379 objects. Painting content still needs images. |
+| KolourPaint 26.04.3, Qt Widgets Flatpak | Tested | Not tested for inspection | Menus expose names, states, and bounds. The default 256-node budget is partial; `--max-nodes 1024 --max-depth 16 --timeout 5` traversed 379 objects. Painting content still needs images. |
 | LibreOffice Writer 26.8.1.1, GTK 3 Flatpak | Tested | Tested | Paragraph text verifies an edit with raised traversal budgets. Default queries are partial; display-coordinate conversion is unavailable. See the real-app runs below. |
 | Blender 5.2.0 LTS, custom canvas Flatpak | Tested for images/input | Tested for images/input | No accessible app registers. Checks cannot verify visible geometry or console text. See the real-app runs below. |
 | App without AT-SPI (`sleep` test) | Tested | Not applicable | Explicit `unsupported`, not a successful empty search. |
@@ -31,9 +31,7 @@ an empty complete result while its window remains visible. The prototype must
 not be used to prove that such a popup closed.
 
 State flags remain toolkit-specific. GTK exposes `sensitive` for the tested
-enabled button without setting `enabled`; Qt sets both. Action names are
-advertised capabilities, not performed actions. GTK exposes label copy/edit
-commands even when they are not useful for the current label.
+enabled button without setting `enabled`; Qt sets both.
 
 ## Verification
 
@@ -213,8 +211,8 @@ Wayland and 2,097 on Xwayland; the repeated-run edit checks took about 7 seconds
 on this shared host. This is not a latency distribution or a general Writer
 responsiveness guarantee.
 
-Writer exposes the document paragraph, but the tested paragraph had no actions
-or numeric value. Its window-relative bounds were available; `display_bounds`
+Writer exposes the document paragraph, but the tested paragraph had no
+numeric value. Its window-relative bounds were available; `display_bounds`
 was null with `window-not-found`. Use screenshot coordinates for input rather
 than assuming Flatpak accessibility objects map to compositor windows. Menus,
 formatting controls, file dialogs, multi-paragraph documents, and other
