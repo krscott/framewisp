@@ -6067,6 +6067,18 @@ def test_replaced_lock_refused_and_live_session_still_stops(
     cli(headless_session.directory, "run", "--", sys.executable, "-c", "pass")
 
 
+# R-LIFE-8
+@pytest.mark.integration
+@pytest.mark.parametrize("kind", ["attached", "teaching"])
+def test_run_replaces_leftover_desktop_session_metadata(
+    tmp_path: Path, kind: str
+) -> None:
+    metadata_path = tmp_path / "session.json"
+    metadata_path.write_text(json.dumps({"kind": kind}))
+    cli(tmp_path, "run", "--", sys.executable, "-c", "pass")
+    assert not metadata_path.exists()
+
+
 # R-LIFE-4
 @pytest.mark.integration
 def test_recover_killed_runner_and_reuse_directory(

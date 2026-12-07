@@ -97,7 +97,8 @@ def main() -> None:
         "status", help="report live headless app and recording state as JSON"
     )
     commands.add_parser(
-        "recover", help="recover an abandoned headless session, preserving logs"
+        "recover",
+        help="recover a session directory after its session's runner died, preserving logs",
     )
     commands.add_parser("stop", help="stop a headless session and wait for cleanup")
 

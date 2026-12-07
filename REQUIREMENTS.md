@@ -357,6 +357,13 @@ investigate or ask; never invent a rationale.
   journal, or the runtime directory, or holds the session lock but still cannot
   confirm that every supervisor finished cleanup, it removes nothing and its
   error gives manual cleanup steps.
+- **R-LIFE-8** [test] After the runner of an attached or teaching session is
+  killed, `run` starts in its session directory without manual cleanup, and
+  `recover` removes its session metadata. Such metadata never authorises
+  removing a headless session's runtime directory.
+
+  Rationale: Such a session leaves nothing else in its session directory that
+  needs cleanup, so a refusal would only hand the user a file to delete.
 
 ## Desktop shares (ATTACH)
 

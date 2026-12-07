@@ -1,4 +1,4 @@
-"""The session lock, the recovery journal and recovery of headless sessions."""
+"""The session lock, the recovery journal and recovery of session directories."""
 
 import errno
 import fcntl
@@ -199,11 +199,11 @@ def session_lock(session_dir: Path) -> Generator[int, None, None]:
         except BlockingIOError:
             stop = shlex.join(["framewisp", str(session_dir), "stop"])
             raise SessionError(
-                f"{session_dir} is in use by a live session, or by supervisors "
+                "The session directory is in use by a live session, or by supervisors "
                 "cleaning up after a runner that just died.\n"
                 "To end a live session, press Ctrl+C in its runner's terminal. "
                 f"Once a headless session is ready, `{stop}` also ends it.\n"
-                f"Or use a session directory other than {session_dir}.\n"
+                "Or use another session directory.\n"
                 "If the session is still starting or its runner just died, "
                 "wait a few seconds and retry."
             ) from None
@@ -338,20 +338,6 @@ def records_desktop_session(session_dir: Path) -> bool:
     except (OSError, ValueError, RecursionError):
         return False
     return session_kind(metadata) in DESKTOP_KINDS
-
-
-def stale_desktop_session(session_dir: Path) -> str:
-    metadata = shlex.join(["rm", "-f", "--", str(session_dir / "session.json")])
-    return (
-        f"{session_dir} records an attached or teaching session, which recover does not clean up. "
-        "Nothing was removed.\n"
-        f"If {session_dir / LOCK} was moved or replaced, first confirm that the runner "
-        "of that attached or teaching session has stopped: "
-        "the terminal that ran attach or teach is back at its prompt. "
-        "Then start it again with attach or teach "
-        "(for teach, with a new lesson directory), "
-        f"or delete its metadata:\n  {metadata}"
-    ) + kept_clip_note(session_dir)
 
 
 def verify_lock(
@@ -556,15 +542,20 @@ def remove_runtime_dir(session_dir: Path, lock: int) -> None:
 
 
 def refuse_unrecovered_session(session_dir: Path) -> None:
-    paths = (
+    """Refuse leftovers that a new session must not replace. Needs the session lock."""
+    paths = [
         session_dir / JOURNAL,
         session_dir / JOURNAL_TEMPORARY,
         runtime_dir_path(session_dir),
-    )
+        session_dir / ".session.json",
+    ]
+    if not records_desktop_session(session_dir):
+        paths.append(session_dir / "session.json")
     if any(path_status(path) != "absent" for path in paths):
         recover = shlex.join(["framewisp", str(session_dir), "recover"])
         raise SessionError(
-            "A headless session's recovery journal or runtime directory remains. "
+            "An earlier session's recovery journal, runtime directory or session "
+            "metadata remains. "
             f"Run `{recover}` first, with the framewisp version that started that "
             "session."
         )
@@ -593,15 +584,13 @@ def recover_session(session_dir: Path) -> int:
     with session_lock(session_dir) as lock:
         if path_status(session_dir / JOURNAL) == "absent":
             # Before the first journal commit, no runtime directory or children may
-            # exist. A partial temporary journal is disposable, but stale session
-            # metadata without a recovery journal belongs to an unsupported older session.
-            metadata = (session_dir / "session.json", session_dir / ".session.json")
-            if any(
-                path_status(path) != "absent"
-                for path in (likely_runtime_dir(session_dir), *metadata)
-            ):
-                if records_desktop_session(session_dir):
-                    raise SessionError(stale_desktop_session(session_dir))
+            # exist. A partial temporary journal is disposable, and so is the metadata of
+            # an attached or teaching session, which never has a recovery journal. Other
+            # metadata without one belongs to an unsupported older session.
+            leftovers = [likely_runtime_dir(session_dir), session_dir / ".session.json"]
+            if not records_desktop_session(session_dir):
+                leftovers.append(session_dir / "session.json")
+            if any(path_status(path) != "absent" for path in leftovers):
                 raise SessionError(
                     unreadable_journal(session_dir, "journal is missing")
                 )

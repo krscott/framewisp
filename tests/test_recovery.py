@@ -172,7 +172,8 @@ def test_live_runner_and_copied_or_damaged_metadata(tmp_path: Path) -> None:
         stop = shlex.join(["framewisp", str(session_dir), "stop"])
         message = str(busy.value)
         assert message.index("Ctrl+C") < message.index(f"`{stop}` also ends it")
-        assert f"other than {session_dir}." in message
+        # The CLI prefixes the path, so only the command to copy repeats it.
+        assert message.count(str(session_dir)) == 1
         assert "still starting" in message
         assert "wait a few seconds and retry" in message
         with pytest.raises(SessionError, match="does not belong"):
@@ -709,43 +710,48 @@ def test_null_runtime_directory_identity_steps_use_the_journal_path(
     assert recover_session(session_dir) == 0
 
 
+# R-LIFE-8
 @pytest.mark.parametrize("kind", ["attached", "teaching"])
-def test_stale_desktop_session_gets_desktop_session_steps(
+def test_recover_removes_leftover_desktop_session_metadata(
     tmp_path: Path, kind: str
 ) -> None:
     (tmp_path / "session.json").write_text(json.dumps({"kind": kind}))
-    with pytest.raises(SessionError, match="attach or teach") as refusal:
-        recover_session(tmp_path)
-    message = str(refusal.value)
-    assert " run -- APP" not in message
-    assert "--stop-sharing" not in message
-    assert "attach again" not in message
-    assert "(for teach, with a new lesson directory)" in message
-    assert f"If {tmp_path / '.session.lock'} was moved or replaced" in message
-    assert (tmp_path / "session.json").exists()
-    run_commands(message, "rm ")
+    (tmp_path / "inputs.jsonl").write_text("kept")
     assert recover_session(tmp_path) == 0
+    assert not (tmp_path / "session.json").exists()
+    assert (tmp_path / "inputs.jsonl").read_text() == "kept"
 
 
-@pytest.mark.parametrize("kind", ["attached", "teaching"])
-def test_run_gives_desktop_session_steps_for_stale_desktop_metadata(
-    tmp_path: Path, kind: str
+def test_recover_keeps_temporary_metadata_beside_desktop_session_metadata(
+    tmp_path: Path,
 ) -> None:
-    (tmp_path / "session.json").write_text(json.dumps({"kind": kind}))
+    (tmp_path / "session.json").write_text('{"kind": "attached"}')
+    (tmp_path / ".session.json").write_text("{}")
+    with pytest.raises(SessionError, match="journal is missing"):
+        recover_session(tmp_path)
+    assert (tmp_path / "session.json").exists()
+    assert (tmp_path / ".session.json").exists()
+
+
+# R-LIFE-8
+@pytest.mark.parametrize("command", [["recover"], ["run", "--", "true"]])
+def test_desktop_session_metadata_does_not_hide_a_runtime_directory(
+    abandoned: tuple[Path, Path], command: list[str]
+) -> None:
+    session_dir, runtime_dir = abandoned
+    (session_dir / JOURNAL).unlink()
+    (session_dir / "session.json").write_text('{"kind": "attached"}')
     result = subprocess.run(
-        [sys.executable, "-m", "framewisp", str(tmp_path), "run", "--", "true"],
+        [sys.executable, "-m", "framewisp", str(session_dir), *command],
         capture_output=True,
         text=True,
         check=False,
-        timeout=10,
+        timeout=60,
     )
     assert result.returncode == 1
-    assert "records an attached or teaching session" in result.stderr
-    assert " recover`" not in result.stderr
-    assert result.stderr.index("has stopped") < result.stderr.index("rm -f")
-    assert (tmp_path / "session.json").exists()
-    run_commands(result.stderr, "rm ")
-    assert not (tmp_path / "session.json").exists()
+    assert "journal" in result.stderr
+    assert (session_dir / "session.json").exists()
+    assert (runtime_dir / "kept").read_text() == "preserve"
 
 
 @pytest.mark.parametrize("kind", [[], {}])
@@ -1138,15 +1144,8 @@ def open_session_permissions(session_dir: Path) -> None:
     session_dir.chmod(0o777)
 
 
-def record_stale_desktop_session(session_dir: Path) -> None:
-    (session_dir / JOURNAL).unlink()
-    (session_dir / "session.json").write_text('{"kind": "attached"}')
-
-
 # R-LIFE-7, R-REC-20
-@pytest.mark.parametrize(
-    "refuse", [corrupt_lock, open_session_permissions, record_stale_desktop_session]
-)
+@pytest.mark.parametrize("refuse", [corrupt_lock, open_session_permissions])
 def test_early_refusals_report_interrupted_clip(
     abandoned: tuple[Path, Path],
     refuse: Callable[[Path], object],
@@ -1318,16 +1317,17 @@ def test_runtime_dir_of_another_user_refused(
 
 
 # R-LIFE-5
-@pytest.mark.parametrize("name", [JOURNAL, JOURNAL_TEMPORARY, "runtime-directory"])
+@pytest.mark.parametrize(
+    "name",
+    [JOURNAL, JOURNAL_TEMPORARY, "session.json", ".session.json", "runtime-directory"],
+)
 def test_dangling_symlink_blocks_new_session(tmp_path: Path, name: str) -> None:
     link = (
         runtime_dir_path(tmp_path) if name == "runtime-directory" else tmp_path / name
     )
     link.symlink_to(tmp_path / "missing")
     try:
-        with pytest.raises(
-            SessionError, match="recovery journal or runtime directory remains"
-        ):
+        with pytest.raises(SessionError, match="session metadata remains"):
             with session_lock(tmp_path) as lock, headless_runtime_dir(tmp_path, lock):
                 pytest.fail("A dangling symlink was treated as absent")
         assert link.is_symlink()

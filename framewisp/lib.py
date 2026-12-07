@@ -71,10 +71,8 @@ from framewisp.recovery import (
     PRIVATE_CLIP,
     headless_runtime_dir,
     kept_clip,
-    records_desktop_session,
     refuse_unrecovered_session,
     session_lock,
-    stale_desktop_session,
 )
 
 SWAY_CONFIG = """\
@@ -1059,14 +1057,8 @@ def _run_session(
     real_env: bool,
 ) -> int:
     metadata_path = session_dir / "session.json"
-    if metadata_path.exists():
-        if records_desktop_session(session_dir):
-            raise SessionError(stale_desktop_session(session_dir))
-        raise SessionError(
-            f"{metadata_path} is left over from a session that has exited. Run "
-            f"`{shlex.join(['framewisp', str(session_dir), 'recover'])}` with the "
-            "framewisp version that started that session."
-        )
+    # Only metadata of an attached or teaching session that is over can remain here.
+    metadata_path.unlink(missing_ok=True)
 
     (session_dir / "app-exit.json").unlink(missing_ok=True)
     (session_dir / "inputs.jsonl").write_text("", encoding="utf-8")

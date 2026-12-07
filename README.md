@@ -233,7 +233,7 @@ remains session-independent.
 | `status` | Query the live headless runner and print app, display, and recording state as JSON. |
 | `inspect --json [--role ROLE] [--name TEXT] [--text TEXT]` | Query a bounded set of accessible controls in a headless session. |
 | `stop` | Stop the headless session and wait for cleanup and finalization of any clip. |
-| `recover` | Recover an abandoned headless session after its runner and supervisors exit, preserving logs. |
+| `recover` | Recover a session directory after its session's runner and supervisors exit, preserving logs. |
 | `screenshot [--delay SECONDS] [--region X Y WIDTH HEIGHT] [--json] PATH` | Write a full-resolution PNG. Replaces an ordinary file, but rejects the active recording's clip destination. Headless sessions support crops and JSON origin, dimensions, display size, path, and screenshot time. Default delay: 0. |
 | `batch --file FILE` | Execute a JSON list of steps in a headless session, optionally take a screenshot, and print ordered results and timing. |
 | `move [--move-duration SECONDS] X Y` | Move the pointer without pressing any button. Headless movement takes 0.3 seconds by default. |
@@ -1301,11 +1301,12 @@ remaining supervisor records in the runtime directory. Inspect those records and
 processes manually; their PIDs are diagnostic, not safe signal targets. Resources
 and the recovery journal remain so recovery cannot claim success. Recovery also
 refuses missing or unverifiable journals and replaced runtime directories. It removes nothing
-and prints the steps to stop the session or clean up manually (R-LIFE-7). It does
-not recover attached or teaching sessions: it names the steps to start the session
-again with attach or teach or to delete its metadata. `framewisp --stop-sharing` is the
-emergency stop for whichever session is sharing. Attached and teaching sessions take
-the same session lock as headless sessions and refuse directories that a headless session left unrecovered.
+and prints the steps to stop the session or clean up manually (R-LIFE-7).
+
+An attached or teaching session whose runner was killed leaves only its session
+metadata to clean up. `run`, `attach` and `teach` replace it, and `recover` removes it
+(R-LIFE-8). Attached and teaching sessions take the same session lock as headless
+sessions and refuse directories that a headless session left unrecovered.
 
 Headless sessions start private D-Bus session and accessibility buses plus an
 AT-SPI registry. These buses activate only the

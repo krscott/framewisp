@@ -1316,7 +1316,7 @@ def test_attach_refuses_metadata_of_another_session(
     assert share_desktop(session_dir, None) == 1
     output = capsys.readouterr()
     assert output.err.startswith("Could not share the desktop:")
-    assert "belongs to another session" in output.err
+    assert "session metadata remains" in output.err and " recover`" in output.err
     assert "Stopped sharing" not in output.out
     assert (session_dir / "session.json").read_text() == metadata
 
