@@ -1305,9 +1305,8 @@ and prints the steps to stop the session or clean up manually (R-LIFE-7).
 
 An attached or teaching session whose runner was killed leaves only its session
 metadata to clean up. `run`, `attach` and `teach` replace it, and `recover` removes it
-(R-LIFE-8). `framewisp --stop-sharing` is the
-emergency stop for whichever session is sharing. Attached and teaching sessions take
-the same session lock as headless sessions and refuse directories that a headless session left unrecovered.
+(R-LIFE-8). Attached and teaching sessions take the same session lock as headless
+sessions and refuse directories that a headless session left unrecovered.
 
 Headless sessions start private D-Bus session and accessibility buses plus an
 AT-SPI registry. These buses activate only the

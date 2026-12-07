@@ -1,4 +1,4 @@
-"""The session lock, the recovery journal and recovery of headless sessions."""
+"""The session lock, the recovery journal and recovery of session directories."""
 
 import errno
 import fcntl
@@ -542,15 +542,19 @@ def remove_runtime_dir(session_dir: Path, lock: int) -> None:
 
 
 def refuse_unrecovered_session(session_dir: Path) -> None:
-    paths = (
+    """Refuse leftovers that a new session must not replace. Needs the session lock."""
+    paths = [
         session_dir / JOURNAL,
         session_dir / JOURNAL_TEMPORARY,
         runtime_dir_path(session_dir),
-    )
+    ]
+    if not records_desktop_session(session_dir):
+        paths.append(session_dir / "session.json")
     if any(path_status(path) != "absent" for path in paths):
         recover = shlex.join(["framewisp", str(session_dir), "recover"])
         raise SessionError(
-            "A headless session's recovery journal or runtime directory remains. "
+            "An earlier session's recovery journal, runtime directory or session "
+            "metadata remains. "
             f"Run `{recover}` first, with the framewisp version that started that "
             "session."
         )
@@ -580,14 +584,11 @@ def recover_session(session_dir: Path) -> int:
         if path_status(session_dir / JOURNAL) == "absent":
             # Before the first journal commit, no runtime directory or children may
             # exist. A partial temporary journal is disposable, and so is the metadata of
-            # an attached or teaching session, which has neither. Other metadata without
-            # a recovery journal belongs to an unsupported older session.
-            leftovers = [likely_runtime_dir(session_dir)]
+            # an attached or teaching session, which never has a recovery journal. Other
+            # metadata without one belongs to an unsupported older session.
+            leftovers = [likely_runtime_dir(session_dir), session_dir / ".session.json"]
             if not records_desktop_session(session_dir):
-                leftovers += [
-                    session_dir / "session.json",
-                    session_dir / ".session.json",
-                ]
+                leftovers.append(session_dir / "session.json")
             if any(path_status(path) != "absent" for path in leftovers):
                 raise SessionError(
                     unreadable_journal(session_dir, "journal is missing")

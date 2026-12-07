@@ -98,7 +98,7 @@ def main() -> None:
     )
     commands.add_parser(
         "recover",
-        help="recover a session directory after its runner died, preserving logs",
+        help="recover a session directory after its session's runner died, preserving logs",
     )
     commands.add_parser("stop", help="stop a headless session and wait for cleanup")
 

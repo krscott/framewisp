@@ -31,7 +31,6 @@ from gi.repository import GLib, Gst
 
 from framewisp.actions import InputAction
 from framewisp.connection import (
-    DESKTOP_KINDS,
     TEACHING_COMMANDS,
     DesktopKind,
     DesktopSessionMetadata,
@@ -39,7 +38,6 @@ from framewisp.connection import (
     parse_request_fields,
     receive_request,
     resolved_request_path,
-    session_kind,
     teaching_refusal,
 )
 from framewisp.desktop import STOP_SOCKET, lock_desktop, write_json
@@ -724,15 +722,6 @@ def _share_desktop(
         with lock_desktop() as directory:
             try:
                 session_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-                if metadata_path.exists():
-                    try:
-                        existing: object = json.loads(metadata_path.read_text())
-                    except (ValueError, RecursionError):
-                        existing = None
-                    if session_kind(existing) not in DESKTOP_KINDS:
-                        raise RuntimeError(
-                            f"{metadata_path} belongs to another session. Use a different directory."
-                        )
                 with (
                     socket.socket(socket.AF_UNIX) as listener,
                     socket.socket(socket.AF_UNIX) as emergency,

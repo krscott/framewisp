@@ -723,23 +723,6 @@ def test_recover_removes_leftover_desktop_session_metadata(
 
 
 # R-LIFE-8
-@pytest.mark.parametrize("kind", ["attached", "teaching"])
-def test_run_starts_over_leftover_desktop_session_metadata(
-    tmp_path: Path, kind: str
-) -> None:
-    (tmp_path / "session.json").write_text(json.dumps({"kind": kind}))
-    result = subprocess.run(
-        [sys.executable, "-m", "framewisp", str(tmp_path), "run", "--", "true"],
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=60,
-    )
-    assert result.returncode == 0, result.stderr
-    assert not (tmp_path / "session.json").exists()
-
-
-# R-LIFE-8
 @pytest.mark.parametrize("command", [["recover"], ["run", "--", "true"]])
 def test_desktop_session_metadata_does_not_hide_a_runtime_directory(
     abandoned: tuple[Path, Path], command: list[str]
@@ -1323,16 +1306,16 @@ def test_runtime_dir_of_another_user_refused(
 
 
 # R-LIFE-5
-@pytest.mark.parametrize("name", [JOURNAL, JOURNAL_TEMPORARY, "runtime-directory"])
+@pytest.mark.parametrize(
+    "name", [JOURNAL, JOURNAL_TEMPORARY, "session.json", "runtime-directory"]
+)
 def test_dangling_symlink_blocks_new_session(tmp_path: Path, name: str) -> None:
     link = (
         runtime_dir_path(tmp_path) if name == "runtime-directory" else tmp_path / name
     )
     link.symlink_to(tmp_path / "missing")
     try:
-        with pytest.raises(
-            SessionError, match="recovery journal or runtime directory remains"
-        ):
+        with pytest.raises(SessionError, match="session metadata remains"):
             with session_lock(tmp_path) as lock, headless_runtime_dir(tmp_path, lock):
                 pytest.fail("A dangling symlink was treated as absent")
         assert link.is_symlink()
