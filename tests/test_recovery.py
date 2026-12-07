@@ -722,6 +722,17 @@ def test_recover_removes_leftover_desktop_session_metadata(
     assert (tmp_path / "inputs.jsonl").read_text() == "kept"
 
 
+def test_recover_keeps_temporary_metadata_beside_desktop_session_metadata(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "session.json").write_text('{"kind": "attached"}')
+    (tmp_path / ".session.json").write_text("{}")
+    with pytest.raises(SessionError, match="journal is missing"):
+        recover_session(tmp_path)
+    assert (tmp_path / "session.json").exists()
+    assert (tmp_path / ".session.json").exists()
+
+
 # R-LIFE-8
 @pytest.mark.parametrize("command", [["recover"], ["run", "--", "true"]])
 def test_desktop_session_metadata_does_not_hide_a_runtime_directory(
@@ -1307,7 +1318,8 @@ def test_runtime_dir_of_another_user_refused(
 
 # R-LIFE-5
 @pytest.mark.parametrize(
-    "name", [JOURNAL, JOURNAL_TEMPORARY, "session.json", "runtime-directory"]
+    "name",
+    [JOURNAL, JOURNAL_TEMPORARY, "session.json", ".session.json", "runtime-directory"],
 )
 def test_dangling_symlink_blocks_new_session(tmp_path: Path, name: str) -> None:
     link = (

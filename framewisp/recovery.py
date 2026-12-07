@@ -547,6 +547,7 @@ def refuse_unrecovered_session(session_dir: Path) -> None:
         session_dir / JOURNAL,
         session_dir / JOURNAL_TEMPORARY,
         runtime_dir_path(session_dir),
+        session_dir / ".session.json",
     ]
     if not records_desktop_session(session_dir):
         paths.append(session_dir / "session.json")
