@@ -223,8 +223,7 @@ that outlived one.
 _Avoid_: lease, ownership lock, metadata lock
 
 **Recovery**:
-Making a session directory usable again after the runner of a headless session
-died.
+Making a session directory usable again after its session's runner died.
 
 **Recovery journal**:
 The record a headless session keeps so that recovery can tell which runtime

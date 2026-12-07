@@ -8,6 +8,11 @@ PID read from a file and never uses session metadata to authorise cleanup,
 because PIDs are reused and metadata can be copied into another directory
 (R-LIFE-5, R-LIFE-6).
 
+The one exception is an attached or teaching session, which has no recovery
+journal or runtime directory. With the session lock held and no sign of a
+headless session, `recover` deletes metadata that names such a session, and a new
+session replaces it. Neither removes anything else on its authority (R-LIFE-8).
+
 ## Consequences
 
 When recovery cannot verify what it reads, it removes nothing and prints manual
