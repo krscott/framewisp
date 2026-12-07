@@ -1426,7 +1426,7 @@ Serve your test page on that address first. The environment variable alone has
 not been verified without `--force-renderer-accessibility`.
 
 This is a read-only prototype. It returns roles, names, text, state flags,
-action names, numeric values, and window-relative bounds where the app exposes
+numeric values, and window-relative bounds where the app exposes
 them. Filters combine with AND. Role names come from the toolkit; name/text
 filters match substrings without regard to case. Add `--limit`, `--max-depth`,
 `--max-nodes`, or `--timeout` to change the bounded defaults shown in `inspect --help`.

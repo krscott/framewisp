@@ -601,7 +601,7 @@ def test_disconnected_display_error_has_context(tmp_path: Path) -> None:
             {
                 "kind": "headless",
                 # COMMAND_PROTOCOL; this file cannot import framewisp.
-                "command_protocol": 10,
+                "command_protocol": 11,
                 "accessibility_bus": f"unix:path={tmp_path / 'accessibility.sock'}",
                 "command_socket": str(tmp_path / "command.sock"),
                 "runtime_directory": str(tmp_path),
@@ -4023,7 +4023,6 @@ def test_inspect_reads_demo_app_without_screenshots(
     nodes = button["matches"]
     assert isinstance(nodes, list)
     assert nodes[0]["name"] == "Apply text"
-    assert "click" in nodes[0]["actions"]
     assert nodes[0]["bounds"]["coordinate_space"] == "window"
     assert nodes[0]["bounds"]["width"] == 400
     cli(headless_session.directory, "click", "120", "100")
