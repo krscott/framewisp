@@ -1,10 +1,12 @@
-"""Resolve CLI session names without changing explicit path arguments."""
+"""Resolve CLI session names and create session directories."""
 
-import hashlib
 import os
 import subprocess
-import tempfile
 from pathlib import Path
+
+from framewisp.errors import SessionError
+
+NAMED_SESSIONS = ".framewisp"
 
 
 def project_directory() -> Path:
@@ -49,8 +51,26 @@ def resolve_session_dir(argument: str) -> Path:
         return Path(argument).resolve()
     if len(os.fsencode(argument)) > 255:
         raise ValueError("Session name must fit in 255 bytes.")
-    project = project_directory()
-    digest = hashlib.sha256(os.fsencode(project)).hexdigest()[:24]
-    return (
-        Path(tempfile.gettempdir()) / f"framewisp-project-{digest}" / argument
-    ).resolve()
+    # Not under TMPDIR: each `nix develop` sets its own, so a name would not reach a
+    # session started in another shell.
+    return (project_directory() / NAMED_SESSIONS / argument).resolve()
+
+
+def create_session_dir(session_dir: Path) -> None:
+    """Create the directory if needed, keeping named sessions out of Git's view."""
+    parent = session_dir.parent
+    try:
+        if parent.name == NAMED_SESSIONS:
+            parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            # Appending also repairs a file left empty by an interrupted write, and
+            # fails here if the project has become read-only. Writing it before the
+            # session directory keeps a session from taking its name.
+            with (parent / ".gitignore").open("a") as ignore:
+                if ignore.tell() == 0:
+                    ignore.write("*\n")
+        session_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    except OSError as error:
+        raise SessionError(
+            f"Cannot create the session directory: {error}. Give the path of a "
+            "session directory you can write, such as /tmp/browser."
+        ) from None

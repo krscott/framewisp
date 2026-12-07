@@ -4,7 +4,6 @@ import os
 import re
 import select
 import shlex
-import shutil
 import signal
 import socket
 import struct
@@ -5667,7 +5666,7 @@ def test_normal_stop_clears_previous_app_exit(
         timeout=5,
     )
     assert result.returncode == 1
-    assert "Session is disconnected" in result.stderr
+    assert f"Session {headless_session.directory} is disconnected" in result.stderr
     assert "attach" in result.stderr
 
 
@@ -6163,12 +6162,14 @@ def test_recover_killed_runner_and_reuse_directory(
 
 
 @pytest.mark.integration
-def test_named_session_launch_commands_and_cleanup(tmp_path: Path) -> None:
-    project = tmp_path / "project"
+@pytest.mark.parametrize("project_name", [b"project", b"project-\xff"])
+def test_named_session_launch_commands_and_cleanup(
+    tmp_path: Path, project_name: bytes
+) -> None:
+    project = tmp_path / os.fsdecode(project_name)
     nested = project / "nested"
     nested.mkdir(parents=True)
     subprocess.run(["git", "init", str(project)], check=True, capture_output=True)
-    session_dir: Path | None = None
     runner_log = tmp_path / "named-runner.log"
     with runner_log.open("w") as output:
         process = subprocess.Popen(
@@ -6180,19 +6181,20 @@ def test_named_session_launch_commands_and_cleanup(tmp_path: Path) -> None:
     try:
 
         def ready() -> bool:
-            assert process.poll() is None, runner_log.read_text()
-            return "Session ready: " in runner_log.read_text()
+            assert process.poll() is None, runner_log.read_text(
+                errors="surrogateescape"
+            )
+            return "Session ready: " in runner_log.read_text(errors="surrogateescape")
 
         wait_until(ready)
         session_dir = Path(
             next(
                 line.removeprefix("Session ready: ")
-                for line in runner_log.read_text().splitlines()
+                for line in runner_log.read_text(errors="surrogateescape").splitlines()
                 if line.startswith("Session ready: ")
             )
         )
-        assert session_dir.is_absolute()
-        assert session_dir.name == "browser"
+        assert session_dir == project.resolve() / ".framewisp" / "browser"
         metadata = json.loads((session_dir / "session.json").read_text())
         runtime_dir = Path(metadata["runtime_directory"])
 
@@ -6233,9 +6235,6 @@ def test_named_session_launch_commands_and_cleanup(tmp_path: Path) -> None:
         if process.poll() is None:
             process.terminate()
         process.wait(timeout=20)
-        if session_dir is not None:
-            shutil.rmtree(session_dir)
-            session_dir.parent.rmdir()
 
 
 @pytest.mark.integration

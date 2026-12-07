@@ -13,12 +13,12 @@ from framewisp.batch import Batch
 from framewisp.compact import PADDING_AFTER, PADDING_BEFORE
 from framewisp.connection import (
     MAX_REQUEST_BYTES,
-    SESSION_DISCONNECTED,
     TEACHING_COMMANDS,
     DesktopSessionMetadata,
     SessionMetadata,
     read_session_metadata,
     request_desktop,
+    session_disconnected,
     teaching_refusal,
 )
 from framewisp.desktop import stop_sharing
@@ -397,6 +397,10 @@ def main() -> None:
             help="omit this input's caption and log value",
         )
 
+    # Paths need not be valid text, and printing one must not end a session.
+    reconfigure = getattr(sys.stdout, "reconfigure", None)
+    if reconfigure is not None:
+        reconfigure(errors="surrogateescape")
     args = parser.parse_args()
     if getattr(args, "agent_skill", False):
         parser.error("--agent-skill must be used alone")
@@ -540,7 +544,9 @@ def main() -> None:
         parser.exit(1, exit_message + "\n")
     session = read_session_metadata(session_dir)
     if isinstance(session, str):
-        if session == SESSION_DISCONNECTED and headless_runner_stopped(session_dir):
+        if session == session_disconnected(session_dir) and headless_runner_stopped(
+            session_dir
+        ):
             parser.exit(
                 1, f"Session {session_dir}: {stopped_runner_message(session_dir)}\n"
             )

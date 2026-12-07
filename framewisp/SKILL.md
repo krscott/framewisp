@@ -98,23 +98,22 @@ do not label the task learned merely because capture completed.
 ## Command reference
 
 Use `framewisp SESSION COMMAND ...`, where SESSION is normally a bare name such
-as `demo` or `browser`. Names resolve to `<tempdir>/framewisp-project-<hash>/NAME`,
-where `<tempdir>` is Python's `tempfile.gettempdir()` (`TMPDIR` when writable,
-normally `/tmp` otherwise).
-The hash is the first 24 hexadecimal characters of SHA-256 of the canonical Git
-worktree root, or the canonical current directory outside Git. Subdirectories of
+as `demo` or `browser`. Names resolve to `.framewisp/NAME` in the
+Git worktree root, or in the current directory outside Git. Git ignores `.framewisp`,
+but `git clean -dx` deletes it, so stop named sessions first. In a project you cannot
+write, give a path such as `/tmp/browser` instead of a name. Subdirectories of
 one worktree agree; separate worktrees differ. Symlinked project paths agree.
 Git is required for names and included in the Nix package.
 
 Explicit paths such as `/tmp/framewisp-demo`, `./browser`, and `sessions/browser`
-retain their behavior. Bare names never fall back to a legacy directory. Empty
+resolve as ordinary paths. A bare name never resolves to `./NAME`. Empty
 names and `.`/`..` are invalid; names must fit in 255 bytes. Agents in the same
 project must choose distinct names. Keep launch and session commands in the same
 project (the same working directory outside Git). `Session ready:`, `Attached:` and
-`Teaching session ready:` print the resolved directory; use that explicit path from another project or an
-environment with a different `TMPDIR`. Bare names under different temporary
-directories select different session directories. A headless session's runtime
-directory, which holds its sockets, is also in this temporary directory. If startup
+`Teaching session ready:` print the resolved directory; use that explicit path from another project.
+`TMPDIR` does not affect names, so they work across `nix develop` shells. A headless
+session's runtime directory, which holds its sockets, is under `TMPDIR` when that is
+writable, normally `/tmp` otherwise. If startup
 reports the 108-byte socket path limit, set `TMPDIR` to a shorter writable directory.
 Cleanup and recovery use the runtime directory path saved in the recovery journal
 even if `TMPDIR` changes. If the journal is

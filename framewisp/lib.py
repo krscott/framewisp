@@ -74,6 +74,7 @@ from framewisp.recovery import (
     refuse_unrecovered_session,
     session_lock,
 )
+from framewisp.sessions import create_session_dir
 
 SWAY_CONFIG = """\
 xwayland disable
@@ -1020,7 +1021,7 @@ def run_session(
         error = new_file_error(session_dir, clip_destination, "clip destination")
         if error is not None:
             raise SessionError(error)
-    session_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    create_session_dir(session_dir)
     with session_lock(session_dir) as lock:
         refuse_unrecovered_session(session_dir)
         return _run_session(

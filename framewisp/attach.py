@@ -50,6 +50,7 @@ from framewisp.release_guard import (
     start_release_guard,
     x11_desktop,
 )
+from framewisp.sessions import create_session_dir
 from framewisp.teaching import Teaching
 from framewisp.tray import UNAVAILABLE, SharingIndicator
 
@@ -547,7 +548,7 @@ def share_desktop(
     """Reserve session metadata after the CLI completes interactive consent."""
     session_dir = session_dir.resolve()
     try:
-        session_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        create_session_dir(session_dir)
         with session_lock(session_dir):
             refuse_unrecovered_session(session_dir)
             return _share_desktop(
