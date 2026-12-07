@@ -1,5 +1,4 @@
 import argparse
-import io
 import json
 import math
 import os
@@ -398,10 +397,10 @@ def main() -> None:
             help="omit this input's caption and log value",
         )
 
-    if isinstance(sys.stdout, io.TextIOWrapper):
-        # Paths need not be valid text, and printing one must not end a session.
-        # The cast fills in the type argument that isinstance leaves unknown.
-        cast(io.TextIOWrapper, sys.stdout).reconfigure(errors="surrogateescape")
+    # Paths need not be valid text, and printing one must not end a session.
+    reconfigure = getattr(sys.stdout, "reconfigure", None)
+    if reconfigure is not None:
+        reconfigure(errors="surrogateescape")
     args = parser.parse_args()
     if getattr(args, "agent_skill", False):
         parser.error("--agent-skill must be used alone")
