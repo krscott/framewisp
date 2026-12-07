@@ -511,7 +511,7 @@ def inspect_bus(
     if status == "ok" and reasons:
         status = "partial"
     return {
-        "schema_version": 2,
+        "schema_version": 3,
         "observation_id": observation_id,
         "status": status,
         "matches": matches,
