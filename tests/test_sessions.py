@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from framewisp.connection import COMMAND_PROTOCOL
+from framewisp.errors import SessionError
 from framewisp.sessions import create_session_dir, resolve_session_dir
 
 
@@ -268,6 +269,16 @@ def test_create_session_dir_fills_an_empty_gitignore(
     assert ignore.read_text() == "*\n"
 
 
+def test_session_cannot_replace_the_gitignore(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(SessionError, match="Cannot create the session directory"):
+        create_session_dir(resolve_session_dir(".gitignore"))
+    create_session_dir(resolve_session_dir("browser"))
+    assert (tmp_path / ".framewisp" / ".gitignore").read_text() == "*\n"
+
+
 @pytest.mark.skipif(os.getuid() == 0, reason="Root can write to any directory")
 @pytest.mark.parametrize("used_before", [False, True])
 def test_run_in_unwritable_project_suggests_a_path(
@@ -291,3 +302,5 @@ def test_run_in_unwritable_project_suggests_a_path(
         tmp_path.chmod(0o700)
     assert result.returncode == 1
     assert "Give the path of a session directory you can write" in result.stderr
+    if not used_before:
+        assert list(tmp_path.iterdir()) == []

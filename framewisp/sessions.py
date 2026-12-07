@@ -58,14 +58,17 @@ def resolve_session_dir(argument: str) -> Path:
 
 def create_session_dir(session_dir: Path) -> None:
     """Create the directory if needed, keeping named sessions out of Git's view."""
+    parent = session_dir.parent
     try:
-        session_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-        if session_dir.parent.name == NAMED_SESSIONS:
+        if parent.name == NAMED_SESSIONS:
+            parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             # Appending also repairs a file left empty by an interrupted write, and
-            # fails here if the project has become read-only.
-            with (session_dir.parent / ".gitignore").open("a") as ignore:
+            # fails here if the project has become read-only. Writing it before the
+            # session directory keeps a session from taking its name.
+            with (parent / ".gitignore").open("a") as ignore:
                 if ignore.tell() == 0:
                     ignore.write("*\n")
+        session_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     except OSError as error:
         raise SessionError(
             f"Cannot create the session directory: {error}. Give the path of a "
