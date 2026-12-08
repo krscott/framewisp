@@ -236,6 +236,8 @@ output path, set these with `env` on the app command:
 - GLX: `LIBGL_DRIVERS_PATH="$MESA/lib/dri"` and `LD_LIBRARY_PATH="$MESA/lib"`, plus any
   library paths the app needs
 
+Chromium has no WebGL by default; pass it `--use-angle=swiftshader`.
+
 To change a setting, put `env` on the app command; it always wins. Only do this
 when the task needs it, because the output may then differ between hosts:
 

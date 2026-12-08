@@ -1037,7 +1037,12 @@ with framewisp. The host's GPU and drivers are not used, so output does not depe
 on them. Inherited variables that select a driver or device, such as
 `VK_DRIVER_FILES`, `LIBGL_*`, `MESA_*` and `__GLX_VENDOR_LIBRARY_NAME`, are removed.
 Implicit Vulkan layers, such as the MangoHud overlay, do not load; put
-`env -u VK_IMPLICIT_LAYER_PATH` on the app command to allow them.
+`env -u VK_IMPLICIT_LAYER_PATH` on the app command to allow them. Vulkan loaders from
+before late 2024 ignore that variable; `env VK_LOADER_LAYERS_DISABLE='~implicit~'`
+turns the layers off there.
+
+Chromium has no WebGL by default. Pass it `--use-angle=swiftshader` to draw WebGL on
+the CPU.
 
 The drivers load into the app, so the app's glibc must be recent enough for them. An
 app built against an older glibc reports that it found no Vulkan device or could not
