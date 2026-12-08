@@ -34,6 +34,7 @@ _DRIVER_PREFIXES = (
     "LIBGL_",
     "MESA_",
     "GALLIUM_",
+    "GBM_",
     "__EGL_",
     "__GLX_",
     "__NV_",
@@ -43,9 +44,11 @@ _DRIVER_NAMES = {
     "VK_ICD_FILENAMES",
     "VK_ADD_DRIVER_FILES",
     "VK_LOADER_DEVICE_SELECT",
+    "VK_LOADER_DEVICE_ID_FILTER",
+    "VK_LOADER_DRIVER_ID_FILTER",
+    "VK_LOADER_VENDOR_ID_FILTER",
     "__VK_LAYER_NV_optimus",
     "DRI_PRIME",
-    "GBM_BACKEND",
     "EGL_PLATFORM",
 }
 _DRIVER_FILES = (
@@ -139,6 +142,12 @@ def software_rendering(
         __EGL_VENDOR_LIBRARY_DIRS=str(drivers / "egl"),
         __GLX_VENDOR_LIBRARY_NAME="mesa",
         LIBGL_ALWAYS_SOFTWARE="1",
+        # GBM is for GPUs. A host GBM driver crashes EGL from another Mesa version, as in
+        # Chromium, and Mesa's own would open the GPU, so let GBM find no driver.
+        GBM_BACKENDS_PATH="/dev/null",
+        # The host's implicit layers, such as overlays, also load into the app.
+        # VK_LOADER_LAYERS_DISABLE would send the app a warning for each of them.
+        VK_IMPLICIT_LAYER_PATH="/dev/null",
     )
     if x11:
         # GLX finds its driver only by library name, so a caller's path to the host's
@@ -149,11 +158,9 @@ def software_rendering(
     return result
 
 
-def compositor_rendering(
-    env: dict[str, str], *, drivers: Path, x11: bool
-) -> dict[str, str]:
+def compositor_rendering(env: dict[str, str], *, drivers: Path) -> dict[str, str]:
     """Keep the host's drivers out of the compositor and Xwayland."""
-    result = software_rendering(env, drivers=drivers, x11=x11)
+    result = software_rendering(env, drivers=drivers, x11=False)
     # Xwayland offers GLX only after loading swrast_dri.so itself. The app must not get
     # this path: Flatpak passes it on, and an older Mesa would look only there.
     result["LIBGL_DRIVERS_PATH"] = str(drivers / "dri")

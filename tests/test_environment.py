@@ -223,6 +223,7 @@ def test_run_refuses_a_missing_font_file(tmp_path: Path, value: str | None) -> N
         "VK_DRIVER_FILES",
         "VK_ADD_DRIVER_FILES",
         "VK_LOADER_DRIVERS_DISABLE",
+        "VK_LOADER_VENDOR_ID_FILTER",
         "MESA_LOADER_DRIVER_OVERRIDE",
         "GALLIUM_DRIVER",
         "EGL_PLATFORM",
@@ -235,6 +236,14 @@ def test_run_refuses_a_missing_font_file(tmp_path: Path, value: str | None) -> N
 )
 def test_software_rendering_removes_driver_choices(tmp_path: Path, name: str) -> None:
     assert name not in software_rendering({name: "x"}, drivers=tmp_path, x11=True)
+
+
+# R-ENV-9
+def test_software_rendering_hides_gbm_drivers(tmp_path: Path) -> None:
+    caller = {"GBM_BACKEND": "nvidia-drm", "GBM_BACKENDS_PATH": "/caller/gbm"}
+    env = software_rendering(caller, drivers=tmp_path, x11=False)
+    assert "GBM_BACKEND" not in env
+    assert env["GBM_BACKENDS_PATH"] == "/dev/null"
 
 
 # R-ENV-1, R-ENV-9
@@ -279,6 +288,25 @@ def test_run_refuses_missing_software_drivers(tmp_path: Path, missing: str) -> N
     assert "FRAMEWISP_SOFTWARE_DRIVERS" in result.stderr
     assert "set it to" in result.stderr
     assert not session_dir.exists()
+
+
+# R-ENV-10
+def test_real_environment_needs_no_software_drivers(tmp_path: Path) -> None:
+    env = os.environ.copy()
+    env.pop("FRAMEWISP_SOFTWARE_DRIVERS", None)
+    clip = tmp_path / "clip.mp4"
+    clip.touch()
+    command = [sys.executable, "-m", "framewisp", str(tmp_path / "session"), "run"]
+    result = subprocess.run(
+        # The existing clip stops the run just after the check for drivers.
+        [*command, "--real-env", "--record", str(clip), "--", "unused"],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    assert result.returncode == 1
+    assert "clip destination" in result.stderr
 
 
 # R-PORTAL-4

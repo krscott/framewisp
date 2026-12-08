@@ -1100,19 +1100,15 @@ def _run_session(
             env = fixed_fonts(
                 session_environment_for_run(runtime_dir, dict(os.environ)), fonts=fonts
             )
-            if drivers is not None:
-                env = compositor_rendering(env, drivers=drivers, x11=x11)
             # An empty path selects the compositor's built-in cursor, not the caller's.
             env["XCURSOR_PATH"] = ""
             caller_env = caller_environment()
             sanitized = sanitized_environment(runtime_dir, caller_env, fonts=fonts)
+            if drivers is not None:
+                env = compositor_rendering(env, drivers=drivers)
+                sanitized = software_rendering(sanitized, drivers=drivers, x11=x11)
             app_env = session_environment_for_run(
-                runtime_dir,
-                (
-                    caller_env
-                    if real_env or drivers is None
-                    else software_rendering(sanitized, drivers=drivers, x11=x11)
-                ),
+                runtime_dir, caller_env if real_env else sanitized
             )
             # File dialogs always keep framewisp's settings, but open in the app's home.
             portal_env = session_environment_for_run(runtime_dir, sanitized)

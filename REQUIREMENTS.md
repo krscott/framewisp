@@ -111,8 +111,8 @@ investigate or ask; never invent a rationale.
 
 - **R-ENV-9** [test] By default, a native app draws Vulkan and OpenGL on both
   backends with only the software drivers that framewisp supplies, whatever
-  drivers the host has or the caller selected. The app's own libraries must be
-  able to load them.
+  drivers the host has or the caller selected. The host's implicit Vulkan layers do
+  not load. The app's own libraries must be able to load the software drivers.
 
   Rationale: The host's drivers often cannot load into an app built against other
   libraries, or select a GPU that cannot draw on the headless display. The app then

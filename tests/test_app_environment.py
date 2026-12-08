@@ -685,6 +685,29 @@ def test_graphics_apps_draw_with_software_drivers(
         process.wait(timeout=30)
 
 
+# R-ENV-5, R-ENV-9
+@pytest.mark.integration
+def test_implicit_vulkan_layers_need_the_app_command(tmp_path: Path) -> None:
+    manifest = tmp_path / "share/vulkan/implicit_layer.d/overlay.json"
+    manifest.parent.mkdir(parents=True)
+    layer = {
+        "name": "VK_LAYER_TEST_overlay",
+        "type": "GLOBAL",
+        "library_path": str(tmp_path / "overlay.so"),
+        "api_version": "1.3.0",
+        "implementation_version": "1",
+        "description": "Host overlay",
+        "enable_environment": {"TEST_OVERLAY": "1"},
+        "disable_environment": {"DISABLE_TEST_OVERLAY": "1"},
+    }
+    manifest.write_text(json.dumps({"file_format_version": "1.0.0", "layer": layer}))
+    caller = {"XDG_DATA_DIRS": str(tmp_path / "share")}
+    app = ("vulkaninfo", "--summary")
+    allowed = ("env", "-u", "VK_IMPLICIT_LAYER_PATH", *app)
+    assert "TEST_overlay" not in session_env(tmp_path, "default", caller, *app)
+    assert "TEST_overlay" in session_env(tmp_path, "allowed", caller, *allowed)
+
+
 # R-ENV-5
 @pytest.mark.integration
 @pytest.mark.parametrize("name", ["VK_DRIVER_FILES", "VK_ICD_FILENAMES"])
@@ -762,8 +785,16 @@ print(json.dumps(paths))
 
 # R-ENV-8
 @pytest.mark.integration
+@pytest.mark.parametrize(
+    ("options", "platform"),
+    [((), "wayland"), (("--x11",), "xcb")],
+    ids=["wayland", "x11"],
+)
 def test_real_environment_reaches_app_and_survives_cleanup(
-    tmp_path: Path, request: pytest.FixtureRequest
+    tmp_path: Path,
+    request: pytest.FixtureRequest,
+    options: tuple[str, ...],
+    platform: str,
 ) -> None:
     home = tmp_path / "caller home"
     # The symlink the app leaves in the runtime directory points here; cleanup must not
@@ -794,7 +825,7 @@ def test_real_environment_reaches_app_and_survives_cleanup(
         "VK_DRIVER_FILES": "/caller/vulkan.json",
         "LIBGL_ALWAYS_SOFTWARE": "0",
         # The display backend follows the private display, not the caller.
-        "QT_QPA_PLATFORM": "xcb",
+        "QT_QPA_PLATFORM": "caller",
     }
     script = """
 import json, os
@@ -818,11 +849,11 @@ print(json.dumps(dict(os.environ)))
         "-I",
         "-c",
         script,
-        options=("--real-env",),
+        options=("--real-env", *options),
     )
     seen = json.loads(output.splitlines()[-1] if output.strip() else "{}")
     assert {name: seen.get(name) for name in caller} == caller | {
-        "QT_QPA_PLATFORM": "wayland"
+        "QT_QPA_PLATFORM": platform
     }
     for name in ("VK_ICD_FILENAMES", "LIBGL_DRIVERS_PATH", "LD_LIBRARY_PATH"):
         assert seen.get(name) == os.environ.get(name)
@@ -833,20 +864,6 @@ print(json.dumps(dict(os.environ)))
         assert (path / "read-only").stat().st_mode & 0o777 == 0o555
     assert (target / "file").is_file()
     assert target.stat().st_mode & 0o777 == 0o555
-
-
-# R-ENV-10
-@pytest.mark.integration
-def test_real_environment_needs_no_software_drivers(tmp_path: Path) -> None:
-    output = session_env(
-        tmp_path,
-        "real",
-        {"FRAMEWISP_SOFTWARE_DRIVERS": ""},
-        "echo",
-        "started",
-        options=("--real-env",),
-    )
-    assert "started" in output
 
 
 CAPTION_REGION = (0, 0, 1280, 720)

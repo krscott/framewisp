@@ -1036,6 +1036,8 @@ Vulkan and OpenGL apps draw on the CPU with the Mesa software drivers that come
 with framewisp. The host's GPU and drivers are not used, so output does not depend
 on them. Inherited variables that select a driver or device, such as
 `VK_DRIVER_FILES`, `LIBGL_*`, `MESA_*` and `__GLX_VENDOR_LIBRARY_NAME`, are removed.
+Implicit Vulkan layers, such as the MangoHud overlay, do not load; put
+`env -u VK_IMPLICIT_LAYER_PATH` on the app command to allow them.
 
 The drivers load into the app, so the app's glibc must be recent enough for them. An
 app built against an older glibc reports that it found no Vulkan device or could not
@@ -1058,7 +1060,7 @@ framewisp app run --x11 -- env LIBGL_DRIVERS_PATH="$MESA/lib/dri" \
 ```
 
 Flatpak apps use the drivers in their Flatpak runtime. OpenGL still draws in
-software there, but Vulkan may select the GPU. Flatpak releases before 1.14.10 may
+software there, but Vulkan may select the GPU. Flatpak releases before 1.14.7 may
 pass framewisp's driver paths into the sandbox, where they do not exist; put
 `env -u VK_ICD_FILENAMES -u __EGL_VENDOR_LIBRARY_DIRS` before `flatpak run` there.
 
