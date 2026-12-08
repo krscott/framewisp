@@ -157,7 +157,6 @@ def real_app(tmp_path: Path, request: pytest.FixtureRequest) -> Iterator[RealApp
     else:
         target.extend(
             [
-                "--env=LIBGL_ALWAYS_SOFTWARE=1",
                 f"--env=BLENDER_USER_CONFIG={tmp_path}/profile",
                 app_id,
                 "--factory-startup",

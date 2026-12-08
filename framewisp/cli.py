@@ -180,8 +180,8 @@ def main() -> None:
         "--real-env",
         action="store_true",
         help="give the app the environment framewisp was started with, including "
-        "its home, XDG and temp directories, fonts, theme, locale, time zone and "
-        "desktop identity, instead of a sanitized one; output can then differ "
+        "its home, XDG and temp directories, fonts, theme, graphics drivers, locale, "
+        "time zone and desktop identity, instead of a sanitized one; output can then differ "
         "between hosts",
     )
     run.add_argument(

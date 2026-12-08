@@ -636,6 +636,9 @@ def test_graphics_apps_draw_with_software_drivers(
     directory = tmp_path / "session"
     log = tmp_path / "runner.log"
     missing = str(tmp_path / "missing")
+    libraries = tmp_path / "libraries"
+    libraries.mkdir()
+    (libraries / "libGLX_mesa.so.0").touch()
     with log.open("w") as output:
         process = subprocess.Popen(
             ["framewisp", str(directory), "run", *options, "--", *command],
@@ -646,6 +649,9 @@ def test_graphics_apps_draw_with_software_drivers(
                 "VK_LOADER_DRIVERS_DISABLE": "*",
                 "__EGL_VENDOR_LIBRARY_FILENAMES": missing,
                 "__GLX_VENDOR_LIBRARY_NAME": "missing",
+                "LIBGL_DRIVERS_PATH": missing,
+                "LD_LIBRARY_PATH": str(libraries),
+                "EGL_PLATFORM": "surfaceless",
             },
             stdout=output,
             stderr=subprocess.STDOUT,

@@ -225,7 +225,7 @@ def test_run_refuses_a_missing_font_file(tmp_path: Path, value: str | None) -> N
         "VK_LOADER_DRIVERS_DISABLE",
         "MESA_LOADER_DRIVER_OVERRIDE",
         "GALLIUM_DRIVER",
-        "LIBGL_DRIVERS_PATH",
+        "EGL_PLATFORM",
         "__EGL_VENDOR_LIBRARY_FILENAMES",
         "__NV_PRIME_RENDER_OFFLOAD",
         "DRI_PRIME",
@@ -237,22 +237,27 @@ def test_software_rendering_removes_driver_choices(tmp_path: Path, name: str) ->
 
 # R-ENV-1, R-ENV-9
 @pytest.mark.parametrize("caller", [None, "", "/caller/lib"])
-def test_software_rendering_keeps_caller_libraries_first(
+def test_software_rendering_keeps_caller_libraries(
     tmp_path: Path, caller: str | None
 ) -> None:
     env = {} if caller is None else {"LD_LIBRARY_PATH": caller}
     glx = str(tmp_path / "glx")
     x11 = software_rendering(env, drivers=tmp_path, x11=True)
-    assert x11["LD_LIBRARY_PATH"] == (f"{caller}:{glx}" if caller else glx)
+    assert x11["LD_LIBRARY_PATH"] == (f"{glx}:{caller}" if caller else glx)
     wayland = software_rendering(env, drivers=tmp_path, x11=False)
     assert wayland.get("LD_LIBRARY_PATH") == caller
 
 
 # R-ENV-10
-@pytest.mark.parametrize("missing", ["variable", "vulkan", "egl", "glx"])
+@pytest.mark.parametrize("missing", ["variable", "vulkan", "egl", "glx", "dri"])
 def test_run_refuses_missing_software_drivers(tmp_path: Path, missing: str) -> None:
     drivers = tmp_path / "drivers"
-    for name in ("vulkan/lvp.json", "egl/mesa.json", "glx/libGLX_mesa.so.0"):
+    for name in (
+        "vulkan/lvp_icd.json",
+        "egl/50_mesa.json",
+        "glx/libGLX_mesa.so.0",
+        "dri/swrast_dri.so",
+    ):
         path = drivers / name
         path.parent.mkdir(parents=True)
         if path.parent.name != missing:

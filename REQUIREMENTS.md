@@ -56,7 +56,7 @@ investigate or ask; never invent a rationale.
 
 - **R-ENV-1** [test] The app receives the caller's environment with the
   private session settings applied and, by default, the sanitized settings
-  (R-ENV-4, R-ENV-6). Variables from framewisp's Nix wrapper do not reach the
+  (R-ENV-4, R-ENV-6, R-ENV-9). Variables from framewisp's Nix wrapper do not reach the
   app.
 
   Rationale: Agents in different environments should produce the same screenshots
@@ -120,8 +120,8 @@ investigate or ask; never invent a rationale.
   would let them change the output.
 
 - **R-ENV-10** [test] `run` without `--real-env` fails before it starts a session
-  when `FRAMEWISP_SOFTWARE_DRIVERS` does not name a directory with the Vulkan, EGL
-  and GLX drivers. The error names the variable and how to set it.
+  when `FRAMEWISP_SOFTWARE_DRIVERS` does not name a directory with all the software
+  drivers. The error names the variable and how to set it.
 
   Rationale: Falling back to the host's drivers would silently break R-ENV-9.
 

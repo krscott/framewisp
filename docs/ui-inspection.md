@@ -276,7 +276,6 @@ framewisp /tmp/fw-writer run -- flatpak run \
 
 framewisp /tmp/fw-blender run -- flatpak run \
   --filesystem=/tmp/fw-real-app --socket=wayland --nosocket=x11 \
-  --env=LIBGL_ALWAYS_SOFTWARE=1 \
   --env=BLENDER_USER_CONFIG=/tmp/fw-real-app/blender-profile \
   org.blender.Blender --factory-startup
 ```

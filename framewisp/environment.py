@@ -28,7 +28,7 @@ _SANITIZED_NAMES = {
     "KDE_FULL_SESSION",
     "KDE_SESSION_VERSION",
 }
-# These choose a graphics driver or device.
+# These choose a graphics driver, device or EGL platform.
 _DRIVER_PREFIXES = (
     "VK_LOADER_DRIVERS_",
     "LIBGL_",
@@ -46,7 +46,14 @@ _DRIVER_NAMES = {
     "__VK_LAYER_NV_optimus",
     "DRI_PRIME",
     "GBM_BACKEND",
+    "EGL_PLATFORM",
 }
+_DRIVER_FILES = (
+    "vulkan/lvp_icd.json",
+    "egl/50_mesa.json",
+    "glx/libGLX_mesa.so.0",
+    "dri/swrast_dri.so",
+)
 _FONT_OVERRIDES = ("FONTCONFIG_PATH", "FONTCONFIG_SYSROOT", "FC_LANG")
 GTK_SETTINGS = """\
 [Settings]
@@ -107,12 +114,9 @@ def configured_drivers(env: Mapping[str, str]) -> Path | None:
     if not value:
         return None
     drivers = Path(value).resolve()
-    complete = (
-        any(path.is_file() for path in drivers.glob("vulkan/*.json"))
-        and any(path.is_file() for path in drivers.glob("egl/*.json"))
-        and (drivers / "glx" / "libGLX_mesa.so.0").is_file()
-    )
-    return drivers if complete else None
+    if all((drivers / name).is_file() for name in _DRIVER_FILES):
+        return drivers
+    return None
 
 
 def software_rendering(
@@ -131,15 +135,18 @@ def software_rendering(
     result.update(
         # VK_DRIVER_FILES and __EGL_VENDOR_LIBRARY_FILENAMES override these two, so the
         # app command can use either name (R-ENV-5).
-        VK_ICD_FILENAMES=str(drivers / "vulkan"),
+        VK_ICD_FILENAMES=str(drivers / "vulkan/lvp_icd.json"),
         __EGL_VENDOR_LIBRARY_DIRS=str(drivers / "egl"),
         __GLX_VENDOR_LIBRARY_NAME="mesa",
         LIBGL_ALWAYS_SOFTWARE="1",
+        # Xwayland offers GLX only after loading this driver itself.
+        LIBGL_DRIVERS_PATH=str(drivers / "dri"),
     )
     if x11:
-        # GLX finds its driver only by library name. This directory holds nothing else,
-        # so it cannot replace the app's other libraries.
-        paths = [result.get("LD_LIBRARY_PATH"), str(drivers / "glx")]
+        # GLX finds its driver only by library name, so a caller's path to the host's
+        # drivers must not come first. This directory holds nothing else, so it cannot
+        # replace the app's other libraries.
+        paths = [str(drivers / "glx"), result.get("LD_LIBRARY_PATH")]
         result["LD_LIBRARY_PATH"] = ":".join(path for path in paths if path)
     return result
 

@@ -66,10 +66,11 @@ let
   # One directory per lookup mechanism, so no other Mesa library or driver reaches
   # the app.
   softwareDrivers = runCommand "framewisp-software-drivers" { } ''
-    mkdir -p "$out"/{vulkan,egl,glx}
-    ln -s ${mesa}/share/vulkan/icd.d/lvp_icd.*.json "$out/vulkan/"
+    mkdir -p "$out"/{vulkan,egl,glx,dri}
+    ln -s ${mesa}/share/vulkan/icd.d/lvp_icd.*.json "$out/vulkan/lvp_icd.json"
     ln -s ${mesa}/share/glvnd/egl_vendor.d/50_mesa.json "$out/egl/"
     ln -s ${mesa}/lib/libGLX_mesa.so.0 "$out/glx/"
+    ln -s ${mesa}/lib/dri/swrast_dri.so "$out/dri/"
   '';
   capturePlugins = lib.makeSearchPath "lib/gstreamer-1.0" [
     (lib.getLib gst_all_1.gstreamer)

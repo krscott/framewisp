@@ -1022,9 +1022,9 @@ def run_session(
         raise SessionError(
             "run requires FRAMEWISP_SOFTWARE_DRIVERS, a directory of Mesa software "
             "drivers for Vulkan and OpenGL apps. Use the Nix package or nix develop, "
-            "or set it to a directory with Mesa's lavapipe manifest in vulkan/, its "
-            "EGL vendor manifest in egl/ and libGLX_mesa.so.0 in glx/. --real-env "
-            "uses the host's drivers instead."
+            "or set it to a directory that links to Mesa's vulkan/lvp_icd.json, "
+            "egl/50_mesa.json, glx/libGLX_mesa.so.0 and dri/swrast_dri.so. "
+            "--real-env uses the host's drivers instead."
         )
     session_dir = session_dir.resolve()
     if clip_destination is not None:
@@ -1097,6 +1097,8 @@ def _run_session(
             env = fixed_fonts(
                 session_environment_for_run(runtime_dir, dict(os.environ)), fonts=fonts
             )
+            if drivers is not None:
+                env = software_rendering(env, drivers=drivers, x11=x11)
             # An empty path selects the compositor's built-in cursor, not the caller's.
             env["XCURSOR_PATH"] = ""
             caller_env = caller_environment()

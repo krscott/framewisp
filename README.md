@@ -977,7 +977,8 @@ Vulkan and OpenGL use framewisp's software drivers (see
 
 Everything else stays, including `PATH`, library and plugin paths, XDG data search
 directories, the working directory and app-specific variables. With `--x11`,
-framewisp appends its GLX driver's directory to `LD_LIBRARY_PATH`.
+framewisp puts a directory that holds only its GLX driver first in
+`LD_LIBRARY_PATH`.
 
 ### Change the environment
 
@@ -1032,19 +1033,20 @@ framewisp draws stay fixed. App output can differ between hosts.
 ### Graphics drivers
 
 Vulkan and OpenGL apps draw on the CPU with the Mesa software drivers that come
-with framewisp. The host's GPU and drivers are not used, so the app starts and looks
-the same without them. Inherited variables that select a driver or device, such as
+with framewisp. The host's GPU and drivers are not used, so output does not depend
+on them. Inherited variables that select a driver or device, such as
 `VK_DRIVER_FILES`, `LIBGL_*`, `MESA_*` and `__GLX_VENDOR_LIBRARY_NAME`, are removed.
 
 The drivers load into the app, so the app's glibc must be recent enough for them. An
 app built against an older glibc reports that it found no Vulkan device or could not
 initialize EGL or GLX. `VK_LOADER_DEBUG=error` on the app command shows the reason
-for Vulkan. Give such an app the Mesa from its own nixpkgs. With `MESA` set to that
+for Vulkan. Give such an app a Mesa built for its own libraries: the one from its
+nixpkgs or, for an app from the host's distribution, the host's. With `MESA` set to that
 Mesa's output path (`mesa.drivers` in nixpkgs releases that have that output):
 
 ```sh
 # Vulkan
-framewisp app run -- env VK_DRIVER_FILES="$MESA/share/vulkan/icd.d/lvp_icd.x86_64.json" your-app
+framewisp app run -- env VK_ICD_FILENAMES="$MESA/share/vulkan/icd.d/lvp_icd.x86_64.json" your-app
 
 # OpenGL through EGL
 framewisp app run -- env LIBGL_DRIVERS_PATH="$MESA/lib/dri" \
@@ -1052,10 +1054,15 @@ framewisp app run -- env LIBGL_DRIVERS_PATH="$MESA/lib/dri" \
 
 # OpenGL through GLX
 framewisp app run --x11 -- env LIBGL_DRIVERS_PATH="$MESA/lib/dri" \
-  LD_LIBRARY_PATH="$MESA/lib:$LD_LIBRARY_PATH" your-app
+  LD_LIBRARY_PATH="$MESA/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" your-app
 ```
 
-Flatpak apps use the drivers in their Flatpak runtime. `--real-env` leaves the choice
+Flatpak apps use the drivers in their Flatpak runtime. OpenGL still draws in
+software there, but Vulkan may select the GPU. Flatpak releases before 1.14.10 may
+pass framewisp's driver paths into the sandbox, where they do not exist; put
+`env -u VK_ICD_FILENAMES -u __EGL_VENDOR_LIBRARY_DIRS` before `flatpak run` there.
+
+`--real-env` leaves the choice
 to the host and the caller, so an app may fail to start there.
 
 ### File dialogs
@@ -1136,6 +1143,7 @@ Unless you use `--real-env`, it also needs Mesa's software drivers. Set
 | `vulkan/lvp_icd.json` | Mesa's lavapipe manifest, often in `/usr/share/vulkan/icd.d`. |
 | `egl/50_mesa.json` | Mesa's EGL vendor manifest, often in `/usr/share/glvnd/egl_vendor.d`. |
 | `glx/libGLX_mesa.so.0` | Mesa's GLX library, often in `/usr/lib` or `/usr/lib/x86_64-linux-gnu`. |
+| `dri/swrast_dri.so` | Mesa's software DRI driver for Xwayland, often in `dri` beside the GLX library. |
 
 ## Flatpak game
 
