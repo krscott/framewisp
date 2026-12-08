@@ -13,6 +13,7 @@ Framewisp's Python CLI manages the session and calls these tools:
 | Sway / wlroots | Runs the headless Wayland display with Pixman software rendering. |
 | wayvnc | Provides virtual pointer and keyboard devices through a VNC server on a private Unix socket. |
 | vncdotool API | Sends clicks, drags, scrolling, and keyboard input to wayvnc. |
+| Mesa | Provides the software drivers (lavapipe and llvmpipe) that draw Vulkan and OpenGL apps. |
 | Xwayland | Runs X11 clients inside the private Sway session when `run --x11` is selected. |
 | xmodmap / xdotool | Keep X11 Unicode key mappings and send their key events. |
 | wtype | Types non-ASCII text through a Wayland virtual keyboard with a matching keymap. |
@@ -246,7 +247,8 @@ remains session-independent.
 The automated tests cover the bundled demo app on Wayland and Xwayland. Swell Foop 50.0 and
 KolourPaint 26.04.3 have also been tested manually as Flatpaks (see below).
 Attaching to an X11 desktop without RemoteDesktop and ScreenCast portals, such as
-most standalone window managers, and GPU-dependent apps are outside this MVP.
+most standalone window managers, and apps that need a real GPU are outside this MVP.
+Vulkan and OpenGL apps draw on the CPU (see [Graphics drivers](#graphics-drivers)).
 
 Clipboard forwarding between VNC clients and the session is disabled. The app
 can still use Ctrl+C/Ctrl+V and primary selection. Framewisp's Nix package patches
@@ -970,9 +972,12 @@ settings, Fontconfig overrides, X resources and desktop identity such as
 `XDG_CURRENT_DESKTOP` are removed, except Qt plugin lookup paths and GdkPixbuf
 loader settings. The display uses scale 1 and
 the US keyboard layout. Input methods and non-US shortcuts are unsupported.
+Vulkan and OpenGL use framewisp's software drivers (see
+[Graphics drivers](#graphics-drivers)).
 
 Everything else stays, including `PATH`, library and plugin paths, XDG data search
-directories, the working directory and app-specific variables.
+directories, the working directory and app-specific variables. With `--x11`,
+framewisp appends its GLX driver's directory to `LD_LIBRARY_PATH`.
 
 ### Change the environment
 
@@ -1012,8 +1017,8 @@ framewisp app run --real-env -- your-app
 ```
 
 The app then gets the environment framewisp was started with, including its
-HOME, XDG directories, TMPDIR, fonts, theme, locale, time zone and desktop
-identity. Only the private session settings still apply: the display and its
+HOME, XDG directories, TMPDIR, fonts, theme, graphics drivers, locale, time zone
+and desktop identity. Only the private session settings still apply: the display and its
 backend selection (`GDK_BACKEND`, `QT_QPA_PLATFORM`), the D-Bus and
 accessibility buses, `XDG_RUNTIME_DIR` and `GSK_RENDERER=cairo`. Settings that
 apps read over D-Bus, such as the desktop portal's color scheme, are not
@@ -1023,6 +1028,35 @@ after the session. A copy of the app the user already has open may take over the
 launch or make it refuse to start; ask the user to close it, or point the app at
 a separate profile. Captions, console panels, title bars and the cursor that
 framewisp draws stay fixed. App output can differ between hosts.
+
+### Graphics drivers
+
+Vulkan and OpenGL apps draw on the CPU with the Mesa software drivers that come
+with framewisp. The host's GPU and drivers are not used, so the app starts and looks
+the same without them. Inherited variables that select a driver or device, such as
+`VK_DRIVER_FILES`, `LIBGL_*`, `MESA_*` and `__GLX_VENDOR_LIBRARY_NAME`, are removed.
+
+The drivers load into the app, so the app's glibc must be recent enough for them. An
+app built against an older glibc reports that it found no Vulkan device or could not
+initialize EGL or GLX. `VK_LOADER_DEBUG=error` on the app command shows the reason
+for Vulkan. Give such an app the Mesa from its own nixpkgs. With `MESA` set to that
+Mesa's output path (`mesa.drivers` in nixpkgs releases that have that output):
+
+```sh
+# Vulkan
+framewisp app run -- env VK_DRIVER_FILES="$MESA/share/vulkan/icd.d/lvp_icd.x86_64.json" your-app
+
+# OpenGL through EGL
+framewisp app run -- env LIBGL_DRIVERS_PATH="$MESA/lib/dri" \
+  __EGL_VENDOR_LIBRARY_FILENAMES="$MESA/share/glvnd/egl_vendor.d/50_mesa.json" your-app
+
+# OpenGL through GLX
+framewisp app run --x11 -- env LIBGL_DRIVERS_PATH="$MESA/lib/dri" \
+  LD_LIBRARY_PATH="$MESA/lib:$LD_LIBRARY_PATH" your-app
+```
+
+Flatpak apps use the drivers in their Flatpak runtime. `--real-env` leaves the choice
+to the host and the caller, so an app may fail to start there.
 
 ### File dialogs
 
@@ -1093,6 +1127,15 @@ output can then differ between hosts.
 It also needs `xdg-desktop-portal` and `xdg-desktop-portal-gtk` for file dialogs.
 Set `FRAMEWISP_PORTAL` and `FRAMEWISP_PORTAL_GTK` to the paths of the two programs,
 which are often in `/usr/libexec` or `/usr/lib` and not on PATH.
+
+Unless you use `--real-env`, it also needs Mesa's software drivers. Set
+`FRAMEWISP_SOFTWARE_DRIVERS` to a directory that links to them:
+
+| Path | Links to |
+| --- | --- |
+| `vulkan/lvp_icd.json` | Mesa's lavapipe manifest, often in `/usr/share/vulkan/icd.d`. |
+| `egl/50_mesa.json` | Mesa's EGL vendor manifest, often in `/usr/share/glvnd/egl_vendor.d`. |
+| `glx/libGLX_mesa.so.0` | Mesa's GLX library, often in `/usr/lib` or `/usr/lib/x86_64-linux-gnu`. |
 
 ## Flatpak game
 
@@ -1184,7 +1227,7 @@ The runner discovers Xwayland's allocated display number. It removes the host's
 not a security sandbox for untrusted apps. Sway owns Xwayland and shuts
 it down when the session ends.
 
-The bundled GTK demo app is the tested X11 target. GPU/game support and desktop services
+The bundled GTK demo app is the tested X11 target. Games and desktop services
 are outside this mode's scope; to share an X11 desktop, use `attach` for screenshots and input, or `teach` for a lesson that only watches. X11 Flatpak
 launching has not been verified. The first X11 pointer command primes the virtual
 pointer with a one-pixel motion and a 100 ms pause to avoid losing its first
@@ -1361,7 +1404,7 @@ formatting when Nix is absent and shell formatting when shfmt is absent.
 
 `just test` and `just check` also run the GUI integration suite. For that suite,
 install libadwaita with its introspection data, D-Bus, dconf, AT-SPI, GTK 4's
-`gtk4-demo` and its compiled GSettings schemas, a Qt 6 QML runner, and the DejaVu and
+`gtk4-demo` and its compiled GSettings schemas, a Qt 6 QML runner, `vkcube`, the Mesa demos, and the DejaVu and
 Noto fonts used by the Nix package. Configure these paths for your installation:
 
 | Environment variable | Value |
@@ -1371,6 +1414,7 @@ Noto fonts used by the Nix package. Configure these paths for your installation:
 | `FRAMEWISP_TEST_DCONF_SERVICE` | Absolute path to `ca.desrt.dconf.service`. |
 | `FRAMEWISP_TEST_DCONF_MODULES` | GIO module directory containing the dconf backend. |
 | `FRAMEWISP_FONTCONFIG_FILE` | Fontconfig file for apps, captions and console panels. Required by every `run`. |
+| `FRAMEWISP_SOFTWARE_DRIVERS` | Directory of [software drivers](#limits). Required by every `run` without `--real-env`. |
 | `FRAMEWISP_ATSPI_REGISTRY` | Path to `at-spi2-registryd`, if it is absent from PATH. |
 | `FRAMEWISP_PORTAL` | Path to `xdg-desktop-portal`, if it is absent from PATH. Required by every `run`. |
 | `FRAMEWISP_PORTAL_GTK` | Path to `xdg-desktop-portal-gtk`, if it is absent from PATH. Required by every `run`. |

@@ -617,6 +617,86 @@ def test_app_command_injects_and_removes_variables(tmp_path: Path) -> None:
     assert "INHERITED" not in seen
 
 
+# R-ENV-9
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("options", "command"),
+    [
+        ((), ("vkcube", "--wsi", "wayland")),
+        (("--x11",), ("vkcube", "--wsi", "xcb")),
+        ((), ("es2gears_wayland",)),
+        (("--x11",), ("eglgears_x11",)),
+        (("--x11",), ("glxgears",)),
+    ],
+    ids=["vulkan-wayland", "vulkan-x11", "egl-wayland", "egl-x11", "glx"],
+)
+def test_graphics_apps_draw_with_software_drivers(
+    tmp_path: Path, options: tuple[str, ...], command: tuple[str, ...]
+) -> None:
+    directory = tmp_path / "session"
+    log = tmp_path / "runner.log"
+    missing = str(tmp_path / "missing")
+    with log.open("w") as output:
+        process = subprocess.Popen(
+            ["framewisp", str(directory), "run", *options, "--", *command],
+            # Any of these that reached the app would stop it from finding a driver.
+            env=os.environ
+            | {
+                "VK_DRIVER_FILES": missing,
+                "VK_LOADER_DRIVERS_DISABLE": "*",
+                "__EGL_VENDOR_LIBRARY_FILENAMES": missing,
+                "__GLX_VENDOR_LIBRARY_NAME": "missing",
+            },
+            stdout=output,
+            stderr=subprocess.STDOUT,
+        )
+    try:
+
+        def ready() -> bool:
+            assert process.poll() is None, log.read_text()
+            return "Session ready:" in log.read_text()
+
+        def drawn() -> bool:
+            app_log = directory / "app.log"
+            assert process.poll() is None, log.read_text() + app_log.read_text()
+            screenshot = tmp_path / "screenshot.png"
+            cli(directory, "screenshot", str(screenshot))
+            with Image.open(screenshot) as image:
+                # Shaded 3D content; a blank window or title bar has far fewer colors.
+                colors = image.convert("RGB").getcolors(1280 * 720)
+            screenshot.unlink()
+            return colors is not None and len(colors) > 200
+
+        wait_until(ready)
+        wait_until(drawn)
+        if command[0] == "vkcube":
+            assert "llvmpipe" in (directory / "app.log").read_text()
+        cli(directory, "stop")
+        assert process.wait(timeout=30) == 0, log.read_text()
+    finally:
+        if process.poll() is None:
+            process.terminate()
+        process.wait(timeout=30)
+
+
+# R-ENV-5
+@pytest.mark.integration
+@pytest.mark.parametrize("name", ["VK_DRIVER_FILES", "VK_ICD_FILENAMES"])
+def test_app_command_selects_vulkan_driver(tmp_path: Path, name: str) -> None:
+    output = session_env(
+        tmp_path,
+        "driver",
+        {},
+        "env",
+        f"{name}={tmp_path / 'missing.json'}",
+        sys.executable,
+        "-c",
+        # session_env needs a command that succeeds; vulkaninfo fails here.
+        "import subprocess; subprocess.run(['vulkaninfo', '--summary'])",
+    )
+    assert "ERROR_INCOMPATIBLE_DRIVER" in output
+
+
 # R-ENV-6
 @pytest.mark.integration
 def test_private_directories_hold_no_caller_data_and_are_removed(
@@ -705,6 +785,8 @@ def test_real_environment_reaches_app_and_survives_cleanup(
         "QT_SCALE_FACTOR": "3",
         "XDG_CURRENT_DESKTOP": "GNOME",
         "FONTCONFIG_FILE": str(home / "fonts.conf"),
+        "VK_DRIVER_FILES": "/caller/vulkan.json",
+        "LIBGL_ALWAYS_SOFTWARE": "0",
         # The display backend follows the private display, not the caller.
         "QT_QPA_PLATFORM": "xcb",
     }

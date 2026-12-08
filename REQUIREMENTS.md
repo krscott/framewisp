@@ -102,12 +102,28 @@ investigate or ask; never invent a rationale.
 
 - **R-ENV-8** [test] `run --real-env` gives the app the caller's environment
   with only the private session settings applied. Its home, XDG directories,
-  `TMPDIR`, fonts, toolkit settings, locale, time zone and desktop identity
-  reach the app, and framewisp does not change or remove anything in them.
+  `TMPDIR`, fonts, toolkit settings, graphics driver settings, locale, time zone
+  and desktop identity reach the app, and framewisp does not change or remove anything in them.
 
   Rationale: Debugging issues caused by the user's environment needs that
   environment, which the sanitized default hides. Restoring it one variable at a
   time with `env` is error-prone and may not cover host fonts.
+
+- **R-ENV-9** [test] By default, a native app draws Vulkan and OpenGL on both
+  backends with only the software drivers that framewisp supplies, whatever
+  drivers the host has or the caller selected. The app's own libraries must be
+  able to load them.
+
+  Rationale: The host's drivers often cannot load into an app built against other
+  libraries, or select a GPU that cannot draw on the headless display. The app then
+  fails to start without a clear cause. Using the host's drivers as a fallback
+  would let them change the output.
+
+- **R-ENV-10** [test] `run` without `--real-env` fails before it starts a session
+  when `FRAMEWISP_SOFTWARE_DRIVERS` does not name a directory with the Vulkan, EGL
+  and GLX drivers. The error names the variable and how to set it.
+
+  Rationale: Falling back to the host's drivers would silently break R-ENV-9.
 
 ## Private portal (PORTAL)
 

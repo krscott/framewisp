@@ -224,6 +224,12 @@ when the session stops, plus fixed fonts, theme, scale, `C.UTF-8` locale and
 `TZ=UTC`. Save anything worth keeping to the working directory or another explicit
 path. `PATH`, lookup paths and app-specific variables stay.
 
+Vulkan and OpenGL apps draw on the CPU with framewisp's own Mesa drivers, so they need
+no setup or GPU but run slowly. If a native app still finds no Vulkan device or cannot
+initialize EGL or GLX, its glibc is probably older than those drivers need. Point it at
+the Mesa from its own nixpkgs, for example
+`run -- env VK_DRIVER_FILES=MESA/share/vulkan/icd.d/lvp_icd.x86_64.json your-app`.
+
 To change a setting, put `env` on the app command; it always wins. Only do this
 when the task needs it, because the output may then differ between hosts:
 
@@ -238,7 +244,8 @@ Prefer an app's own option when it has one, such as Chromium's
 `--user-data-dir=PATH`. Tools that keep state under `HOME`, such as `cargo`, `uv`
 and `nix`, may fail or start cold under `run`, so build first and `run` the built
 program, or use a virtual environment. Without Nix,
-`run` fails until `FRAMEWISP_FONTCONFIG_FILE` names a Fontconfig file and
+`run` fails until `FRAMEWISP_FONTCONFIG_FILE` names a Fontconfig file,
+`FRAMEWISP_SOFTWARE_DRIVERS` names a directory of Mesa software drivers, and
 `FRAMEWISP_PORTAL` and `FRAMEWISP_PORTAL_GTK` name the `xdg-desktop-portal` and
 `xdg-desktop-portal-gtk` programs.
 

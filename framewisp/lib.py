@@ -33,9 +33,11 @@ from framewisp.connection import (
 from framewisp.console import ConsoleCapture, app_output
 from framewisp.environment import (
     caller_environment,
+    configured_drivers,
     configured_fonts,
     fixed_fonts,
     sanitized_environment,
+    software_rendering,
     unix_bus_address,
 )
 from framewisp.errors import (
@@ -1015,6 +1017,15 @@ def run_session(
             "both and set FRAMEWISP_PORTAL and FRAMEWISP_PORTAL_GTK to the paths of "
             "the programs, which are often in /usr/libexec or /usr/lib."
         )
+    drivers = None if real_env else configured_drivers(os.environ)
+    if drivers is None and not real_env:
+        raise SessionError(
+            "run requires FRAMEWISP_SOFTWARE_DRIVERS, a directory of Mesa software "
+            "drivers for Vulkan and OpenGL apps. Use the Nix package or nix develop, "
+            "or set it to a directory with Mesa's lavapipe manifest in vulkan/, its "
+            "EGL vendor manifest in egl/ and libGLX_mesa.so.0 in glx/. --real-env "
+            "uses the host's drivers instead."
+        )
     session_dir = session_dir.resolve()
     if clip_destination is not None:
         clip_destination = clip_destination.resolve()
@@ -1037,7 +1048,7 @@ def run_session(
             x11=x11,
             fonts=fonts,
             portal=portal,
-            real_env=real_env,
+            drivers=drivers,
         )
 
 
@@ -1055,8 +1066,9 @@ def _run_session(
     x11: bool,
     fonts: str,
     portal: PortalPrograms,
-    real_env: bool,
+    drivers: Path | None,
 ) -> int:
+    """Give the app the caller's real environment when drivers is None."""
     metadata_path = session_dir / "session.json"
     # Only metadata of an attached or teaching session that is over can remain here.
     metadata_path.unlink(missing_ok=True)
@@ -1090,7 +1102,12 @@ def _run_session(
             caller_env = caller_environment()
             sanitized = sanitized_environment(runtime_dir, caller_env, fonts=fonts)
             app_env = session_environment_for_run(
-                runtime_dir, caller_env if real_env else sanitized
+                runtime_dir,
+                (
+                    caller_env
+                    if drivers is None
+                    else software_rendering(sanitized, drivers=drivers, x11=x11)
+                ),
             )
             # File dialogs always keep framewisp's settings, but open in the app's home.
             portal_env = session_environment_for_run(runtime_dir, sanitized)

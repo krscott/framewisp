@@ -28,6 +28,25 @@ _SANITIZED_NAMES = {
     "KDE_FULL_SESSION",
     "KDE_SESSION_VERSION",
 }
+# These choose a graphics driver or device.
+_DRIVER_PREFIXES = (
+    "VK_LOADER_DRIVERS_",
+    "LIBGL_",
+    "MESA_",
+    "GALLIUM_",
+    "__EGL_",
+    "__GLX_",
+    "__NV_",
+)
+_DRIVER_NAMES = {
+    "VK_DRIVER_FILES",
+    "VK_ICD_FILENAMES",
+    "VK_ADD_DRIVER_FILES",
+    "VK_LOADER_DEVICE_SELECT",
+    "__VK_LAYER_NV_optimus",
+    "DRI_PRIME",
+    "GBM_BACKEND",
+}
 _FONT_OVERRIDES = ("FONTCONFIG_PATH", "FONTCONFIG_SYSROOT", "FC_LANG")
 GTK_SETTINGS = """\
 [Settings]
@@ -79,6 +98,49 @@ def fixed_fonts(env: dict[str, str], *, fonts: str) -> dict[str, str]:
     """Make Fontconfig read only this file, whatever else the caller set."""
     result = {key: value for key, value in env.items() if key not in _FONT_OVERRIDES}
     result["FONTCONFIG_FILE"] = fonts
+    return result
+
+
+def configured_drivers(env: Mapping[str, str]) -> Path | None:
+    """Return the absolute software driver directory, or None if it is incomplete."""
+    value = env.get("FRAMEWISP_SOFTWARE_DRIVERS")
+    if not value:
+        return None
+    drivers = Path(value).resolve()
+    complete = (
+        any(path.is_file() for path in drivers.glob("vulkan/*.json"))
+        and any(path.is_file() for path in drivers.glob("egl/*.json"))
+        and (drivers / "glx" / "libGLX_mesa.so.0").is_file()
+    )
+    return drivers if complete else None
+
+
+def software_rendering(
+    env: dict[str, str], *, drivers: Path, x11: bool
+) -> dict[str, str]:
+    """Make Vulkan and OpenGL use only these drivers, whatever the caller set.
+
+    The host's drivers are not a fallback. When two Vulkan drivers load, their order
+    decides which one the app draws with, so output would depend on the host.
+    """
+    result = {
+        key: value
+        for key, value in env.items()
+        if not (key.startswith(_DRIVER_PREFIXES) or key in _DRIVER_NAMES)
+    }
+    result.update(
+        # VK_DRIVER_FILES and __EGL_VENDOR_LIBRARY_FILENAMES override these two, so the
+        # app command can use either name (R-ENV-5).
+        VK_ICD_FILENAMES=str(drivers / "vulkan"),
+        __EGL_VENDOR_LIBRARY_DIRS=str(drivers / "egl"),
+        __GLX_VENDOR_LIBRARY_NAME="mesa",
+        LIBGL_ALWAYS_SOFTWARE="1",
+    )
+    if x11:
+        # GLX finds its driver only by library name. This directory holds nothing else,
+        # so it cannot replace the app's other libraries.
+        paths = [result.get("LD_LIBRARY_PATH"), str(drivers / "glx")]
+        result["LD_LIBRARY_PATH"] = ":".join(path for path in paths if path)
     return result
 
 
