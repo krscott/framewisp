@@ -71,6 +71,11 @@ let
     ln -s ${mesa}/share/glvnd/egl_vendor.d/50_mesa.json "$out/egl/"
     ln -s ${mesa}/lib/libGLX_mesa.so.0 "$out/glx/"
     ln -s ${mesa}/lib/dri/swrast_dri.so "$out/dri/"
+    broken=$(find -L "$out" -type l)
+    if [[ -n $broken ]]; then
+      echo "Mesa no longer has the files these link to: $broken" >&2
+      exit 1
+    fi
   '';
   capturePlugins = lib.makeSearchPath "lib/gstreamer-1.0" [
     (lib.getLib gst_all_1.gstreamer)

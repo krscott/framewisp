@@ -139,8 +139,6 @@ def software_rendering(
         __EGL_VENDOR_LIBRARY_DIRS=str(drivers / "egl"),
         __GLX_VENDOR_LIBRARY_NAME="mesa",
         LIBGL_ALWAYS_SOFTWARE="1",
-        # Xwayland offers GLX only after loading this driver itself.
-        LIBGL_DRIVERS_PATH=str(drivers / "dri"),
     )
     if x11:
         # GLX finds its driver only by library name, so a caller's path to the host's
@@ -148,6 +146,17 @@ def software_rendering(
         # replace the app's other libraries.
         paths = [str(drivers / "glx"), result.get("LD_LIBRARY_PATH")]
         result["LD_LIBRARY_PATH"] = ":".join(path for path in paths if path)
+    return result
+
+
+def compositor_rendering(
+    env: dict[str, str], *, drivers: Path, x11: bool
+) -> dict[str, str]:
+    """Keep the host's drivers out of the compositor and Xwayland."""
+    result = software_rendering(env, drivers=drivers, x11=x11)
+    # Xwayland offers GLX only after loading swrast_dri.so itself. The app must not get
+    # this path: Flatpak passes it on, and an older Mesa would look only there.
+    result["LIBGL_DRIVERS_PATH"] = str(drivers / "dri")
     return result
 
 

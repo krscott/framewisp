@@ -33,6 +33,7 @@ from framewisp.connection import (
 from framewisp.console import ConsoleCapture, app_output
 from framewisp.environment import (
     caller_environment,
+    compositor_rendering,
     configured_drivers,
     configured_fonts,
     fixed_fonts,
@@ -1017,7 +1018,7 @@ def run_session(
             "both and set FRAMEWISP_PORTAL and FRAMEWISP_PORTAL_GTK to the paths of "
             "the programs, which are often in /usr/libexec or /usr/lib."
         )
-    drivers = None if real_env else configured_drivers(os.environ)
+    drivers = configured_drivers(os.environ)
     if drivers is None and not real_env:
         raise SessionError(
             "run requires FRAMEWISP_SOFTWARE_DRIVERS, a directory of Mesa software "
@@ -1049,6 +1050,7 @@ def run_session(
             fonts=fonts,
             portal=portal,
             drivers=drivers,
+            real_env=real_env,
         )
 
 
@@ -1067,8 +1069,9 @@ def _run_session(
     fonts: str,
     portal: PortalPrograms,
     drivers: Path | None,
+    real_env: bool,
 ) -> int:
-    """Give the app the caller's real environment when drivers is None."""
+    """Run the session. Only the real environment works without drivers."""
     metadata_path = session_dir / "session.json"
     # Only metadata of an attached or teaching session that is over can remain here.
     metadata_path.unlink(missing_ok=True)
@@ -1098,7 +1101,7 @@ def _run_session(
                 session_environment_for_run(runtime_dir, dict(os.environ)), fonts=fonts
             )
             if drivers is not None:
-                env = software_rendering(env, drivers=drivers, x11=x11)
+                env = compositor_rendering(env, drivers=drivers, x11=x11)
             # An empty path selects the compositor's built-in cursor, not the caller's.
             env["XCURSOR_PATH"] = ""
             caller_env = caller_environment()
@@ -1107,7 +1110,7 @@ def _run_session(
                 runtime_dir,
                 (
                     caller_env
-                    if drivers is None
+                    if real_env or drivers is None
                     else software_rendering(sanitized, drivers=drivers, x11=x11)
                 ),
             )

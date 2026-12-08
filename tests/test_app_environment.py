@@ -824,6 +824,8 @@ print(json.dumps(dict(os.environ)))
     assert {name: seen.get(name) for name in caller} == caller | {
         "QT_QPA_PLATFORM": "wayland"
     }
+    for name in ("VK_ICD_FILENAMES", "LIBGL_DRIVERS_PATH", "LD_LIBRARY_PATH"):
+        assert seen.get(name) == os.environ.get(name)
     assert not Path(seen["XDG_RUNTIME_DIR"]).exists()
     for path in (home, temporary):
         assert (path / "app-file").is_file()
@@ -831,6 +833,20 @@ print(json.dumps(dict(os.environ)))
         assert (path / "read-only").stat().st_mode & 0o777 == 0o555
     assert (target / "file").is_file()
     assert target.stat().st_mode & 0o777 == 0o555
+
+
+# R-ENV-10
+@pytest.mark.integration
+def test_real_environment_needs_no_software_drivers(tmp_path: Path) -> None:
+    output = session_env(
+        tmp_path,
+        "real",
+        {"FRAMEWISP_SOFTWARE_DRIVERS": ""},
+        "echo",
+        "started",
+        options=("--real-env",),
+    )
+    assert "started" in output
 
 
 CAPTION_REGION = (0, 0, 1280, 720)

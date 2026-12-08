@@ -1062,8 +1062,8 @@ software there, but Vulkan may select the GPU. Flatpak releases before 1.14.10 m
 pass framewisp's driver paths into the sandbox, where they do not exist; put
 `env -u VK_ICD_FILENAMES -u __EGL_VENDOR_LIBRARY_DIRS` before `flatpak run` there.
 
-`--real-env` leaves the choice
-to the host and the caller, so an app may fail to start there.
+`--real-env` leaves the choice to the host and the caller, so an app may fail to
+start there.
 
 ### File dialogs
 

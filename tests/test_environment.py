@@ -229,6 +229,8 @@ def test_run_refuses_a_missing_font_file(tmp_path: Path, value: str | None) -> N
         "__EGL_VENDOR_LIBRARY_FILENAMES",
         "__NV_PRIME_RENDER_OFFLOAD",
         "DRI_PRIME",
+        # Flatpak passes this one on to the sandbox.
+        "LIBGL_DRIVERS_PATH",
     ],
 )
 def test_software_rendering_removes_driver_choices(tmp_path: Path, name: str) -> None:
