@@ -26,6 +26,8 @@ in
       framewisp = prev.python3.pkgs.callPackage ./default.nix {
         inherit (final) wayvnc;
         inherit sway-unwrapped;
+        # Python's package set has an unrelated mesa.
+        inherit (final) mesa;
       };
     };
   };

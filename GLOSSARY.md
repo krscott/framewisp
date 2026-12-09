@@ -62,6 +62,11 @@ A headless session's own service that opens file dialogs for the app on the
 session's display.
 _Avoid_: desktop portal (for a headless session's)
 
+**Software driver**:
+A graphics driver that draws an app's Vulkan or OpenGL content on the CPU. A
+headless session supplies its own to the app.
+_Avoid_: software renderer, GPU driver
+
 **Session command**:
 A CLI command that asks something of the live session in the session directory
 it names, such as a click, a screenshot, or a stop.

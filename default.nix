@@ -31,6 +31,7 @@
   gst_all_1,
   pipewire,
   fontconfig,
+  mesa,
   runCommand,
   writeText,
   dejavu_fonts,
@@ -61,6 +62,20 @@ let
       <cachedir prefix="xdg">fontconfig</cachedir>
       <include>${fontRules}</include>
     </fontconfig>
+  '';
+  # One directory per lookup mechanism, so no other Mesa library or driver reaches
+  # the app.
+  softwareDrivers = runCommand "framewisp-software-drivers" { } ''
+    mkdir -p "$out"/{vulkan,egl,glx,dri}
+    ln -s ${mesa}/share/vulkan/icd.d/lvp_icd.*.json "$out/vulkan/lvp_icd.json"
+    ln -s ${mesa}/share/glvnd/egl_vendor.d/50_mesa.json "$out/egl/"
+    ln -s ${mesa}/lib/libGLX_mesa.so.0 "$out/glx/"
+    ln -s ${mesa}/lib/dri/swrast_dri.so "$out/dri/"
+    broken=$(find -L "$out" -type l)
+    if [[ -n $broken ]]; then
+      echo "Mesa no longer has the files these link to: $broken" >&2
+      exit 1
+    fi
   '';
   capturePlugins = lib.makeSearchPath "lib/gstreamer-1.0" [
     (lib.getLib gst_all_1.gstreamer)
@@ -96,6 +111,7 @@ buildPythonPackage {
     makeWrapperArgs+=(
       "''${gappsWrapperArgs[@]}"
       --set FRAMEWISP_FONTCONFIG_FILE "${fontsConf}"
+      --set FRAMEWISP_SOFTWARE_DRIVERS "${softwareDrivers}"
       --set FRAMEWISP_ATSPI_REGISTRY "${at-spi2-core}/libexec/at-spi2-registryd"
       --set FRAMEWISP_PORTAL "${portal}"
       --set FRAMEWISP_PORTAL_GTK "${portalGtk}"
@@ -138,6 +154,7 @@ buildPythonPackage {
   passthru = {
     inherit
       fontsConf
+      softwareDrivers
       capturePlugins
       portal
       portalGtk
@@ -170,6 +187,7 @@ buildPythonPackage {
     export FRAMEWISP_PORTAL="${portal}"
     export FRAMEWISP_PORTAL_GTK="${portalGtk}"
     export FRAMEWISP_FONTCONFIG_FILE="${fontsConf}"
+    export FRAMEWISP_SOFTWARE_DRIVERS="${softwareDrivers}"
     export GST_PLUGIN_SYSTEM_PATH_1_0="${capturePlugins}"
   '';
 

@@ -224,6 +224,20 @@ when the session stops, plus fixed fonts, theme, scale, `C.UTF-8` locale and
 `TZ=UTC`. Save anything worth keeping to the working directory or another explicit
 path. `PATH`, lookup paths and app-specific variables stay.
 
+Vulkan and OpenGL apps draw on the CPU with framewisp's own Mesa drivers, so they need
+no setup or GPU but run slowly. If a native app still finds no Vulkan device or cannot
+initialize EGL or GLX, its glibc is probably older than those drivers need. Use a Mesa
+built for the app's libraries, such as the one from its nixpkgs. With `MESA` set to its
+output path, set these with `env` on the app command:
+
+- Vulkan: `VK_ICD_FILENAMES="$MESA/share/vulkan/icd.d/lvp_icd.x86_64.json"`
+- EGL: `LIBGL_DRIVERS_PATH="$MESA/lib/dri"` and
+  `__EGL_VENDOR_LIBRARY_FILENAMES="$MESA/share/glvnd/egl_vendor.d/50_mesa.json"`
+- GLX: `LIBGL_DRIVERS_PATH="$MESA/lib/dri"` and `LD_LIBRARY_PATH="$MESA/lib"`, plus any
+  library paths the app needs
+
+Chromium has no WebGL by default; pass it `--use-angle=swiftshader`.
+
 To change a setting, put `env` on the app command; it always wins. Only do this
 when the task needs it, because the output may then differ between hosts:
 
@@ -238,7 +252,8 @@ Prefer an app's own option when it has one, such as Chromium's
 `--user-data-dir=PATH`. Tools that keep state under `HOME`, such as `cargo`, `uv`
 and `nix`, may fail or start cold under `run`, so build first and `run` the built
 program, or use a virtual environment. Without Nix,
-`run` fails until `FRAMEWISP_FONTCONFIG_FILE` names a Fontconfig file and
+`run` fails until `FRAMEWISP_FONTCONFIG_FILE` names a Fontconfig file,
+`FRAMEWISP_SOFTWARE_DRIVERS` names a directory of Mesa software drivers, and
 `FRAMEWISP_PORTAL` and `FRAMEWISP_PORTAL_GTK` name the `xdg-desktop-portal` and
 `xdg-desktop-portal-gtk` programs.
 
@@ -260,7 +275,8 @@ its writes and any settings or data you change there remain after the session;
 ask before changing them. If the user already has the app open, that copy may
 take over the launch or the app may refuse to start; ask the user to close it,
 or point the app at a separate profile. Use it only for that kind of debugging,
-because its screenshots and clips can differ between hosts. To show a difference,
+because its screenshots and clips can differ between hosts, and Vulkan or OpenGL apps
+may not start with the host's drivers. To show a difference,
 compare it with a default session of the same app.
 
 Start the demo app on a private display in a terminal or background tool session.

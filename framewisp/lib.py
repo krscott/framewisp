@@ -33,9 +33,12 @@ from framewisp.connection import (
 from framewisp.console import ConsoleCapture, app_output
 from framewisp.environment import (
     caller_environment,
+    compositor_rendering,
+    configured_drivers,
     configured_fonts,
     fixed_fonts,
     sanitized_environment,
+    software_rendering,
     unix_bus_address,
 )
 from framewisp.errors import (
@@ -1015,6 +1018,15 @@ def run_session(
             "both and set FRAMEWISP_PORTAL and FRAMEWISP_PORTAL_GTK to the paths of "
             "the programs, which are often in /usr/libexec or /usr/lib."
         )
+    drivers = configured_drivers(os.environ)
+    if drivers is None and not real_env:
+        raise SessionError(
+            "run requires FRAMEWISP_SOFTWARE_DRIVERS, a directory of Mesa software "
+            "drivers for Vulkan and OpenGL apps. Use the Nix package or nix develop, "
+            "or set it to a directory that links to Mesa's vulkan/lvp_icd.json, "
+            "egl/50_mesa.json, glx/libGLX_mesa.so.0 and dri/swrast_dri.so. "
+            "--real-env uses the host's drivers instead."
+        )
     session_dir = session_dir.resolve()
     if clip_destination is not None:
         clip_destination = clip_destination.resolve()
@@ -1037,6 +1049,7 @@ def run_session(
             x11=x11,
             fonts=fonts,
             portal=portal,
+            drivers=drivers,
             real_env=real_env,
         )
 
@@ -1055,8 +1068,10 @@ def _run_session(
     x11: bool,
     fonts: str,
     portal: PortalPrograms,
+    drivers: Path | None,
     real_env: bool,
 ) -> int:
+    """Run the session. Only the real environment works without drivers."""
     metadata_path = session_dir / "session.json"
     # Only metadata of an attached or teaching session that is over can remain here.
     metadata_path.unlink(missing_ok=True)
@@ -1089,6 +1104,9 @@ def _run_session(
             env["XCURSOR_PATH"] = ""
             caller_env = caller_environment()
             sanitized = sanitized_environment(runtime_dir, caller_env, fonts=fonts)
+            if drivers is not None:
+                env = compositor_rendering(env, drivers=drivers)
+                sanitized = software_rendering(sanitized, drivers=drivers, x11=x11)
             app_env = session_environment_for_run(
                 runtime_dir, caller_env if real_env else sanitized
             )

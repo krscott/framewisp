@@ -12,6 +12,7 @@ from framewisp.environment import (
     caller_environment,
     configured_fonts,
     sanitized_environment,
+    software_rendering,
 )
 from framewisp.lib import app_command, session_environment_for_run
 
@@ -213,6 +214,99 @@ def test_run_refuses_a_missing_font_file(tmp_path: Path, value: str | None) -> N
     assert "FRAMEWISP_FONTCONFIG_FILE" in result.stderr
     assert "set it to" in result.stderr
     assert not session_dir.exists()
+
+
+# R-ENV-9
+@pytest.mark.parametrize(
+    "name",
+    [
+        "VK_DRIVER_FILES",
+        "VK_ADD_DRIVER_FILES",
+        "VK_LOADER_DRIVERS_DISABLE",
+        "VK_LOADER_VENDOR_ID_FILTER",
+        "MESA_LOADER_DRIVER_OVERRIDE",
+        "GALLIUM_DRIVER",
+        "EGL_PLATFORM",
+        "__EGL_VENDOR_LIBRARY_FILENAMES",
+        "__NV_PRIME_RENDER_OFFLOAD",
+        "DRI_PRIME",
+        # Flatpak passes this one on to the sandbox.
+        "LIBGL_DRIVERS_PATH",
+    ],
+)
+def test_software_rendering_removes_driver_choices(tmp_path: Path, name: str) -> None:
+    assert name not in software_rendering({name: "x"}, drivers=tmp_path, x11=True)
+
+
+# R-ENV-9
+def test_software_rendering_hides_gbm_drivers(tmp_path: Path) -> None:
+    caller = {"GBM_BACKEND": "nvidia-drm", "GBM_BACKENDS_PATH": "/caller/gbm"}
+    env = software_rendering(caller, drivers=tmp_path, x11=False)
+    assert "GBM_BACKEND" not in env
+    assert env["GBM_BACKENDS_PATH"] == "/dev/null"
+
+
+# R-ENV-1, R-ENV-9
+@pytest.mark.parametrize("caller", [None, "", "/caller/lib"])
+def test_software_rendering_keeps_caller_libraries(
+    tmp_path: Path, caller: str | None
+) -> None:
+    env = {} if caller is None else {"LD_LIBRARY_PATH": caller}
+    glx = str(tmp_path / "glx")
+    x11 = software_rendering(env, drivers=tmp_path, x11=True)
+    assert x11["LD_LIBRARY_PATH"] == (f"{glx}:{caller}" if caller else glx)
+    wayland = software_rendering(env, drivers=tmp_path, x11=False)
+    assert wayland.get("LD_LIBRARY_PATH") == caller
+
+
+# R-ENV-10
+@pytest.mark.parametrize("missing", ["variable", "vulkan", "egl", "glx", "dri"])
+def test_run_refuses_missing_software_drivers(tmp_path: Path, missing: str) -> None:
+    drivers = tmp_path / "drivers"
+    for name in (
+        "vulkan/lvp_icd.json",
+        "egl/50_mesa.json",
+        "glx/libGLX_mesa.so.0",
+        "dri/swrast_dri.so",
+    ):
+        path = drivers / name
+        path.parent.mkdir(parents=True)
+        if path.parent.name != missing:
+            path.touch()
+    env = os.environ | {"FRAMEWISP_SOFTWARE_DRIVERS": str(drivers)}
+    if missing == "variable":
+        del env["FRAMEWISP_SOFTWARE_DRIVERS"]
+    session_dir = tmp_path / "session"
+    result = subprocess.run(
+        [sys.executable, "-m", "framewisp", str(session_dir), "run", "--", "unused"],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    assert result.returncode == 1
+    assert "FRAMEWISP_SOFTWARE_DRIVERS" in result.stderr
+    assert "set it to" in result.stderr
+    assert not session_dir.exists()
+
+
+# R-ENV-10
+def test_real_environment_needs_no_software_drivers(tmp_path: Path) -> None:
+    env = os.environ.copy()
+    env.pop("FRAMEWISP_SOFTWARE_DRIVERS", None)
+    clip = tmp_path / "clip.mp4"
+    clip.touch()
+    command = [sys.executable, "-m", "framewisp", str(tmp_path / "session"), "run"]
+    result = subprocess.run(
+        # The existing clip stops the run just after the check for drivers.
+        [*command, "--real-env", "--record", str(clip), "--", "unused"],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    assert result.returncode == 1
+    assert "clip destination" in result.stderr
 
 
 # R-PORTAL-4
