@@ -26,6 +26,7 @@ import pytest
 from gi.repository import GLib
 
 from framewisp import attach
+from framewisp.actions import InputAction
 from framewisp.attach import (
     BUTTONS,
     COMMAND_CANCELLED,
@@ -83,6 +84,12 @@ def portal_calls(
     return calls
 
 
+def request(action: str, parameters: dict[str, object]) -> InputAction:
+    """Parse an attached input request with the runner's defaults."""
+    defaults: dict[str, object] = {"modifier": []}
+    return InputAction.parse(action, defaults | parameters)
+
+
 def input_without_bus(stop: Event) -> AttachedInput:
     portal = object.__new__(DesktopPortal)
     portal.size = (800, 600)
@@ -117,7 +124,7 @@ def test_attached_key_codes_and_release(
     modifiers: tuple[int, ...],
 ) -> None:
     inputs = input_without_bus(Event())
-    inputs.perform("key", {"chord": chord, "hold": 0})
+    inputs.perform(request("key", {"chord": chord, "hold": 0, "modifier_lead": 0}))
     expected = [
         *((modifier, 1) for modifier in modifiers),
         (code, 1),
@@ -150,7 +157,7 @@ def test_attached_chord_holds_keys_together(
 
     monkeypatch.setattr(inputs, "wait", wait)
     with pytest.raises(InterruptedError) if interrupted else nullcontext():
-        inputs.perform("key", {"chord": "z+Right", "hold": 0.2})
+        inputs.perform(request("key", {"chord": "z+Right", "hold": 0.2}))
     z, right = KEYCODES["z"], KEYCODES["right"]
     assert held == [[z, right]]
     assert [values for _, values in portal_calls] == [
@@ -159,6 +166,51 @@ def test_attached_chord_holds_keys_together(
         (right, 0),
         (z, 0),
     ]
+
+
+# R-INPUT-9
+@pytest.mark.parametrize(
+    ("action", "parameters"),
+    [
+        ("key", {"chord": "Shift+F8", "hold": 0, "modifier_lead": 0.2}),
+        (
+            "click",
+            {
+                "x": 10,
+                "y": 20,
+                "button": "left",
+                "count": 1,
+                "modifier": ["shift"],
+                "modifier_lead": 0.2,
+            },
+        ),
+    ],
+)
+def test_attached_modifiers_lead_what_they_modify(
+    portal_calls: list[tuple[str, tuple[object, ...]]],
+    monkeypatch: pytest.MonkeyPatch,
+    action: str,
+    parameters: dict[str, object],
+) -> None:
+    inputs = input_without_bus(Event())
+    original_wait = inputs.wait
+    waits: list[tuple[float, list[int]]] = []
+    calls: list[int] = []
+
+    def wait(seconds: float = 0) -> None:
+        if seconds:
+            waits.append((seconds, list(inputs.keys)))
+            calls.append(len(portal_calls))
+        original_wait(seconds)
+
+    monkeypatch.setattr(inputs, "wait", wait)
+    inputs.perform(request(action, parameters))
+    shift = KEYCODES["shift"]
+    # The lead starts once Shift is the only input sent, and ends with Shift
+    # the only input still to release.
+    assert waits[0] == waits[-1] == (0.2, [shift])
+    assert portal_calls[: calls[0]] == [("NotifyKeyboardKeycode", (shift, 1))]
+    assert portal_calls[calls[-1] :] == [("NotifyKeyboardKeycode", (shift, 0))]
 
 
 # R-INPUT-5
@@ -179,16 +231,8 @@ def test_failed_release_after_caller_is_gone_is_reported(
     inputs.gone = lambda: inputs.keys == [z, right]
     # The runner ends the share for this error, unlike for a cancelled command.
     with pytest.raises(GLib.Error, match="release refused"):
-        inputs.perform("key", {"chord": "z+Right", "hold": 60})
+        inputs.perform(request("key", {"chord": "z+Right", "hold": 60}))
     assert released == [right, z]
-
-
-def test_invalid_attached_chord_sends_no_keys(
-    portal_calls: list[tuple[str, tuple[object, ...]]],
-) -> None:
-    with pytest.raises(ValueError, match="Unsupported key combination"):
-        input_without_bus(Event()).perform("key", {"chord": "Ctrl+unknown"})
-    assert portal_calls == []
 
 
 def test_attached_buttons_cover_all_click_buttons(
@@ -196,7 +240,7 @@ def test_attached_buttons_cover_all_click_buttons(
 ) -> None:
     assert BUTTONS.keys() == CLICK_BUTTONS.keys()
     inputs = input_without_bus(Event())
-    inputs.perform("click", {"x": 10, "y": 20, "button": "middle", "count": 1})
+    inputs.perform(request("click", {"x": 10, "y": 20, "button": "middle", "count": 1}))
     assert [call for call in portal_calls if call[0] == "NotifyPointerButton"] == [
         ("NotifyPointerButton", (274, 1)),
         ("NotifyPointerButton", (274, 0)),
@@ -223,16 +267,19 @@ def test_stop_releases_drag_and_modifiers(
     monkeypatch.setattr(inputs, "move", move_and_stop)
     with pytest.raises(InterruptedError, match=COMMAND_CANCELLED):
         inputs.perform(
-            "drag",
-            {
-                "x1": 10,
-                "y1": 10,
-                "x2": 100,
-                "y2": 100,
-                "button": button,
-                "modifier": ["ctrl", "shift"],
-                "duration": 0,
-            },
+            request(
+                "drag",
+                {
+                    "x1": 10,
+                    "y1": 10,
+                    "x2": 100,
+                    "y2": 100,
+                    "button": button,
+                    "modifier": ["ctrl", "shift"],
+                    "modifier_lead": 0,
+                    "duration": 0,
+                },
+            )
         )
     assert portal_calls[-3:] == [
         ("NotifyPointerButton", (code, 0)),
@@ -242,29 +289,30 @@ def test_stop_releases_drag_and_modifiers(
     assert not inputs.keys and not inputs.buttons
     before = list(portal_calls)
     with pytest.raises(InterruptedError):
-        inputs.perform("type", {"text": "never sent", "interval": 0})
+        inputs.perform(request("type", {"text": "never sent", "interval": 0}))
     assert portal_calls == before
 
 
-def test_invalid_drag_does_not_press_button(
+@pytest.mark.parametrize(
+    ("action", "target"),
+    [
+        ("click", {"x": 900, "y": 100, "button": "left", "count": 1}),
+        ("drag", {"x1": 10, "y1": 10, "x2": 900, "y2": 100, "duration": 1}),
+        ("drag", {"x1": 900, "y1": 10, "x2": 10, "y2": 100, "duration": 1}),
+        ("move", {"x": 900, "y": 100}),
+        ("scroll", {"x": 10, "y": 700, "direction": "up", "ticks": 1}),
+    ],
+)
+def test_target_outside_monitor_sends_no_input(
     portal_calls: list[tuple[str, tuple[object, ...]]],
+    action: str,
+    target: dict[str, object],
 ) -> None:
     inputs = input_without_bus(Event())
-    with pytest.raises(ValueError, match="outside"):
-        inputs.perform(
-            "drag",
-            {
-                "x1": 10,
-                "y1": 10,
-                "x2": 900,
-                "y2": 100,
-                "button": "left",
-                "modifier": ["ctrl"],
-                "duration": 1,
-            },
-        )
-    assert all(method != "NotifyPointerButton" for method, _ in portal_calls)
-    assert portal_calls[-1] == ("NotifyKeyboardKeycode", (KEYCODES["ctrl"], 0))
+    parameters = {"button": "left", "modifier": ["ctrl"], "modifier_lead": 0.01}
+    with pytest.raises(ValueError, match="inside the shared"):
+        inputs.perform(request(action, parameters | target))
+    assert portal_calls == []
 
 
 @pytest.mark.parametrize("arguments", [["key", "a"], ["screenshot", "/tmp/unused.png"]])
@@ -677,7 +725,11 @@ def test_attached_cli_input_retention(
     assert "café 日本語 😀" not in raw
     assert "Shift+a" not in raw
     assert "Ctrl+Shift+a" not in raw
-    assert events[-1]["parameters"] == {"private": True, "hold": 0.05}
+    assert events[-1]["parameters"] == {
+        "private": True,
+        "hold": 0.05,
+        "modifier_lead": 0.05,
+    }
     assert "Ctrl+a" in raw
     assert all(event["returncode"] == 0 for event in events if event["event"] == "end")
     (tmp_path / "fail").touch()

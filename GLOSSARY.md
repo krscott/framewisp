@@ -103,6 +103,10 @@ _Avoid_: action (for a check, or for the name of a session command)
 One or more keys that a key action holds down together, with or without
 modifiers.
 
+**Modifier lead**:
+The time a key or pointer action holds its modifiers before pressing anything
+else, and after releasing everything else.
+
 **Batch**:
 An ordered list of steps that runs as one unit, with no other input in between.
 

@@ -13,6 +13,7 @@ from threading import Event, Thread
 
 import pytest
 from gi.repository import Gio, GLib
+from test_attach import request
 
 from framewisp.attach import AttachedInput
 from framewisp.desktop import stop_sharing
@@ -354,16 +355,19 @@ def test_menu_cancels_held_input(
     def drag() -> None:
         try:
             inputs.perform(
-                "drag",
-                {
-                    "x1": 10,
-                    "y1": 10,
-                    "x2": 100,
-                    "y2": 100,
-                    "modifier": ["ctrl", "shift"],
-                    "button": "left",
-                    "duration": 60,
-                },
+                request(
+                    "drag",
+                    {
+                        "x1": 10,
+                        "y1": 10,
+                        "x2": 100,
+                        "y2": 100,
+                        "modifier": ["ctrl", "shift"],
+                        "modifier_lead": 0,
+                        "button": "left",
+                        "duration": 60,
+                    },
+                )
             )
         except InterruptedError as failure:
             failures.append(failure)
@@ -392,7 +396,7 @@ def test_menu_cancels_held_input(
         assert not inputs.keys and not inputs.buttons
         before = list(calls)
         with pytest.raises(InterruptedError):
-            inputs.perform("key", {"chord": "a", "hold": 0})
+            inputs.perform(request("key", {"chord": "a", "hold": 0}))
         assert calls == before
     finally:
         indicator.stop.set()

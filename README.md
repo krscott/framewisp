@@ -239,10 +239,10 @@ remains session-independent.
 | `batch --file FILE` | Execute a JSON list of steps in a headless session, optionally take a screenshot, and print ordered results and timing. |
 | `move [--move-duration SECONDS] X Y` | Move the pointer without pressing any button. Headless movement takes 0.3 seconds by default. |
 | `scroll [--move-duration SECONDS] X Y DIRECTION [--ticks N]` | Move to the pane, then send wheel ticks; directions: up, down, left, right. |
-| `click [--move-duration SECONDS] [--button left\|middle\|right] [--count 1\|2] [--modifier NAME] X Y` | Move the pointer and click (default: one left click). Coordinates start at the top left. |
-| `drag [--move-duration SECONDS] [--button left\|middle\|right] [--modifier NAME] [--duration SECONDS] X1 Y1 X2 Y2` | Move to the start, then hold the chosen button while moving along a straight path (default: left, 0.4 seconds). |
+| `click [--move-duration SECONDS] [--button left\|middle\|right] [--count 1\|2] [--modifier NAME] [--modifier-lead SECONDS] X Y` | Move the pointer and click (default: one left click). Coordinates start at the top left. |
+| `drag [--move-duration SECONDS] [--button left\|middle\|right] [--modifier NAME] [--modifier-lead SECONDS] [--duration SECONDS] X1 Y1 X2 Y2` | Move to the start, then hold the chosen button while moving along a straight path (default: left, 0.4 seconds). |
 | `type [--private] [--interval SECONDS] TEXT` | Send printable Unicode with a pause between characters (default: 0.08 seconds). |
-| `key [--private] [--hold SECONDS] CHORD` | Press one or more keys, with optional Ctrl, Shift, and Alt modifiers, hold them (default: 0.05 seconds), then release them. |
+| `key [--private] [--hold SECONDS] [--modifier-lead SECONDS] CHORD` | Press one or more keys, with optional Ctrl, Shift, and Alt modifiers, hold them (default: 0.05 seconds), then release them. |
 
 The automated tests cover the bundled demo app on Wayland and Xwayland. Swell Foop 50.0 and
 KolourPaint 26.04.3 have also been tested manually as Flatpaks (see below).
@@ -681,12 +681,26 @@ framewisp game key --hold 0 Return
 
 `--hold 0` releases immediately. Use it for a shortcut that quits the app,
 because an app that exits during the hold can make the command or batch step
-fail. The maximum is 300 seconds. In a batch, set
+fail. Add `--modifier-lead 0` when the shortcut has modifiers, such as
+`key --hold 0 --modifier-lead 0 Ctrl+q`, since the lead also waits after the
+keys come up. The modifier then goes down with the key, which an app that reads
+input once per frame can miss. The maximum is 300 seconds. In a batch, set
 `"hold"` on the `key` step; it counts toward the batch's 300-second pacing limit.
 A chord names each physical key once, so `a+a` and `1+exclam` are rejected. Keys
 held longer than the keyboard's repeat delay can repeat, as on a real keyboard.
 No other input runs during a hold, so one key cannot be tapped while another
 stays held. Attached sessions accept the same options.
+
+### Modifier lead
+
+`key`, `click`, and `drag` press their modifiers 0.05 seconds before the rest of
+the input and release them 0.05 seconds after it (R-INPUT-9). An app that reads
+input once per frame then sees the modifier already held, as when a person
+presses Shift first. Without the lead, Dolphin reads `Shift+F8` as F8 (load
+state) as well as Shift+F8 (save state). Use `--modifier-lead SECONDS` for an app
+with a slower frame, or `--modifier-lead 0` to send everything together. In a
+batch, set `"modifier_lead"` on the step; with modifiers, twice the lead counts
+toward the pacing limit. The maximum is 300 seconds.
 
 ## Record a session
 

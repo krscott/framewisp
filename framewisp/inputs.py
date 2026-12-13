@@ -307,9 +307,11 @@ class InputWorker:
                 logged.release(*self.pointer_position)
 
             try:
-                modifiers = cast(list[str], p.get("modifier", []))
+                modifiers = action.modifiers
                 for modifier in modifiers:
                     key(modifier, True)
+                if modifiers:
+                    wait(cast(float, p["modifier_lead"]))
                 if action.action in {"move", "click", "scroll", "drag"}:
                     start = self.pointer_position
                     x, y = bounded(
@@ -380,6 +382,8 @@ class InputWorker:
                     wait(cast(float, p["hold"]))
                     for symbol in reversed(symbols):
                         key(symbol, False)
+                if modifiers:
+                    wait(cast(float, p["modifier_lead"]))
                 for modifier in reversed(modifiers):
                     key(modifier, False)
             finally:

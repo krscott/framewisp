@@ -1,11 +1,12 @@
 import pytest
 
 from framewisp.actions import InputAction
-from framewisp.keys import physical_keys, vnc_keys
+from framewisp.keys import UNSHIFTED_KEYS, physical_keys, vnc_keys
 
 
-def test_shortcut_presses_modifiers_first() -> None:
-    assert vnc_keys("CTRL+Shift+Z") == ["ctrl", "shift", "Z"]
+def test_shortcut_separates_modifiers() -> None:
+    assert physical_keys("CTRL+Shift+Z") == (["ctrl", "shift"], ["z"])
+    assert vnc_keys("CTRL+Shift+Z") == ["Z"]
 
 
 # R-INPUT-2
@@ -26,12 +27,8 @@ def test_shortcut_presses_modifiers_first() -> None:
     ],
 )
 def test_punctuation_aliases_and_shift(name: str, literal: str, shifted: str) -> None:
-    assert (
-        vnc_keys(f"CTRL+{name.upper()}")
-        == vnc_keys(f"Ctrl+{literal}")
-        == ["ctrl", literal]
-    )
-    assert vnc_keys(f"Ctrl+Shift+{name}") == ["ctrl", "shift", shifted]
+    assert vnc_keys(f"CTRL+{name.upper()}") == vnc_keys(f"Ctrl+{literal}") == [literal]
+    assert vnc_keys(f"Ctrl+Shift+{name}") == [shifted]
     assert InputAction.parse("key", {"chord": f"Ctrl+{name}"}).action == "key"
 
 
@@ -63,11 +60,11 @@ def test_punctuation_aliases_and_shift(name: str, literal: str, shifted: str) ->
     ],
 )
 def test_shifted_punctuation_aliases(name: str, literal: str) -> None:
-    assert vnc_keys(name) == vnc_keys(literal) == ["shift", literal]
-    assert (
-        vnc_keys(f"Ctrl+{name}")
-        == vnc_keys(f"Ctrl+{literal}")
-        == ["ctrl", "shift", literal]
+    assert vnc_keys(name) == vnc_keys(literal) == [literal]
+    assert physical_keys(name) == physical_keys(literal)
+    assert physical_keys(f"Ctrl+{name}") == (
+        ["ctrl", "shift"],
+        [UNSHIFTED_KEYS[literal]],
     )
 
 
@@ -77,23 +74,28 @@ def test_shifted_punctuation_aliases(name: str, literal: str) -> None:
     + [(f"F{number}", f"f{number}") for number in range(1, 13)],
 )
 def test_navigation_and_function_keys(name: str, symbol: str) -> None:
-    assert vnc_keys(f"Shift+{name}") == ["shift", symbol]
+    assert vnc_keys(f"Shift+{name}") == [symbol]
+
+
+NONE: list[str] = []
 
 
 # R-INPUT-7
 @pytest.mark.parametrize(
     "chord,vnc,physical",
     [
-        ("z+Right", ["z", "right"], ["z", "right"]),
-        ("Right+Z", ["right", "z"], ["right", "z"]),
-        ("a++", ["shift", "A", "+"], ["shift", "a", "="]),
-        ("Ctrl+a+b", ["ctrl", "a", "b"], ["ctrl", "a", "b"]),
-        ("Shift+a+1+Up", ["shift", "A", "!", "up"], ["shift", "a", "1", "up"]),
-        ("a+exclam", ["shift", "A", "!"], ["shift", "a", "1"]),
+        ("z+Right", ["z", "right"], (NONE, ["z", "right"])),
+        ("Right+Z", ["right", "z"], (NONE, ["right", "z"])),
+        ("a++", ["A", "+"], (["shift"], ["a", "="])),
+        ("Ctrl+a+b", ["a", "b"], (["ctrl"], ["a", "b"])),
+        ("Shift+a+1+Up", ["A", "!", "up"], (["shift"], ["a", "1", "up"])),
+        ("a+exclam", ["A", "!"], (["shift"], ["a", "1"])),
     ],
 )
 def test_chord_holds_several_keys(
-    chord: str, vnc: list[str], physical: list[str]
+    chord: str,
+    vnc: list[str],
+    physical: tuple[list[str], list[str]],
 ) -> None:
     assert vnc_keys(chord) == vnc
     assert physical_keys(chord) == physical

@@ -600,7 +600,7 @@ def test_disconnected_display_error_has_context(tmp_path: Path) -> None:
             {
                 "kind": "headless",
                 # COMMAND_PROTOCOL; this file cannot import framewisp.
-                "command_protocol": 11,
+                "command_protocol": 12,
                 "accessibility_bus": f"unix:path={tmp_path / 'accessibility.sock'}",
                 "command_socket": str(tmp_path / "command.sock"),
                 "runtime_directory": str(tmp_path),
@@ -1687,6 +1687,64 @@ def test_key_hold(headless_session: HeadlessSession, tmp_path: Path) -> None:
         )
         assert started["parameters"]["hold"] == hold
         assert ended["time"] - started["time"] >= hold
+
+
+# R-INPUT-9
+@pytest.mark.integration
+@pytest.mark.parametrize("headless_session", ["keys", "x11-keys"], indirect=True)
+def test_modifier_lead(headless_session: HeadlessSession, tmp_path: Path) -> None:
+    wait_until(
+        lambda: any(
+            event["event"] == "ready" for event in input_events(headless_session)
+        )
+    )
+    cli(headless_session.directory, "click", "100", "200")
+    plan = tmp_path / "lead.json"
+    plan.write_text(
+        json.dumps(
+            {
+                "steps": [
+                    {
+                        "action": "key",
+                        "chord": "Shift+F8",
+                        "hold": 0,
+                        "modifier_lead": 0.3,
+                    }
+                ]
+            }
+        )
+    )
+    for arguments, lead in [
+        (("key", "--hold", "0", "Shift+F8"), 0.05),
+        (("key", "--hold", "0", "--modifier-lead", "0.3", "Shift+F8"), 0.3),
+        (("batch", "--file", str(plan)), 0.3),
+    ]:
+        start = len(input_events(headless_session))
+        cli(headless_session.directory, *arguments)
+
+        def keyboard_events() -> list[dict[str, str | float | bool]]:
+            return [
+                event
+                for event in input_events(headless_session)[start:]
+                if str(event["event"]).startswith("key-")
+            ]
+
+        wait_until(lambda: len(keyboard_events()) >= 4)
+        events = keyboard_events()
+        assert [(event["event"], event["key"]) for event in events] == [
+            ("key-press", "Shift_L"),
+            ("key-press", "F8"),
+            ("key-release", "F8"),
+            ("key-release", "Shift_L"),
+        ]
+        assert events[1]["shift"] and events[2]["shift"]
+        # A busy app or display server can shorten the gaps it observes, so
+        # time the lead in the runner; unit tests time each gap.
+        log = headless_session.directory / "inputs.jsonl"
+        started, ended = (
+            json.loads(line) for line in log.read_text().splitlines()[-2:]
+        )
+        assert ended["time"] - started["time"] >= 2 * lead
 
 
 # R-INPUT-2
@@ -2954,7 +3012,7 @@ def test_captioned_clips_and_opt_out(
         if private:
             assert [event["parameters"] for event in events[-4:]] == [
                 {"interval": 0.12, "private": True}
-            ] * 2 + [{"private": True, "hold": 0.05}] * 2
+            ] * 2 + [{"private": True, "hold": 0.05, "modifier_lead": 0.05}] * 2
         assert all(event["parameters"]["interval"] >= 0 for event in typed_events)
         assert all(
             event["returncode"] == 0 for event in events if event["event"] == "end"
