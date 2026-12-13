@@ -69,6 +69,7 @@ from framewisp.release_guard import (
     finish_release_guard,
     start_release_guard,
 )
+from framewisp.teaching import Teaching
 
 
 @pytest.fixture
@@ -556,7 +557,7 @@ attach.save_screenshot = save_screenshot
 if len(sys.argv) > 2:
     import fcntl, termios
     fcntl.ioctl(0, termios.TIOCSCTTY, 0)
-    raise SystemExit(attach.attach_session(root / 'session'))
+    raise SystemExit(attach.attach_session(root / 'session', teaching=lesson))
 raise SystemExit(attach.share_desktop(root / 'session', None, teaching=lesson))
 """
 
@@ -615,9 +616,13 @@ def wait_releases(log: Path, count: int) -> list[str]:
     return releases(log)
 
 
-# R-ATTACH-1
+# R-ATTACH-1, R-TEACH-5
+@pytest.mark.parametrize("teach", [False, True])
 def test_background_process_group_cannot_attach(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    teach: bool,
 ) -> None:
     # Stubs model a background job; no terminal is allocated.
     def background_group(_descriptor: int) -> int:
@@ -631,9 +636,11 @@ def test_background_process_group_cannot_attach(
     monkeypatch.setattr(sys, "stdin", Mock(isatty=lambda: True, fileno=lambda: 0))
     monkeypatch.setattr(sys, "stdout", Mock(isatty=lambda: True))
     monkeypatch.setattr("builtins.input", Mock(side_effect=AssertionError))
-    assert attach_session(tmp_path / "session") == 1
+    teaching = Teaching(tmp_path / "lesson", "Show task") if teach else None
+    assert attach_session(tmp_path / "session", teaching=teaching) == 1
     assert "foreground interactive terminal" in capsys.readouterr().err
     assert not (tmp_path / "session").exists()
+    assert not (tmp_path / "lesson").exists()
 
 
 # R-ATTACH-2
@@ -1930,11 +1937,18 @@ def test_lost_bus_while_waiting_for_permission_fails(
     assert "Stopped sharing" not in stdout + stderr
 
 
-@pytest.fixture
+@pytest.fixture(params=["ATTACH"])
 def terminal_prompt(
+    request: pytest.FixtureRequest,
     tmp_path: Path,
 ) -> Iterator[tuple[subprocess.Popen[bytes], int, bytes]]:
-    """Yield a runner waiting at the confirmation prompt and all it printed."""
+    """Yield a runner waiting at the confirmation prompt and all it printed.
+
+    Parametrize indirectly with "TEACH" to start a teaching session instead.
+    """
+    word: str = request.param
+    if word == "TEACH":
+        (tmp_path / "teach").touch()
     master, slave = pty.openpty()
     process = subprocess.Popen(
         [sys.executable, "-c", _SERVER, str(tmp_path), "terminal"],
@@ -1945,7 +1959,7 @@ def terminal_prompt(
     )
     os.close(slave)
     try:
-        yield process, master, read_terminal(master, b"Type ATTACH")
+        yield process, master, read_terminal(master, f"Type {word}".encode())
     finally:
         if process.poll() is None:
             process.kill()
@@ -1986,8 +2000,22 @@ def test_terminal_names_stop_methods_before_confirmation(
     assert not (tmp_path / "waiting").exists()
 
 
-# R-ATTACH-1
-@pytest.mark.parametrize("confirmation", [b"yes\n", b"\x04"])
+# R-ATTACH-1, R-TEACH-5
+@pytest.mark.parametrize(
+    ("terminal_prompt", "confirmation"),
+    [
+        ("ATTACH", b"yes\n"),
+        ("ATTACH", b"\x04"),
+        ("ATTACH", b"attach\n"),
+        ("ATTACH", b"TEACH\n"),
+        ("TEACH", b"yes\n"),
+        ("TEACH", b"\x04"),
+        ("TEACH", b"teach\n"),
+        ("TEACH", b"TEACH \n"),
+        ("TEACH", b"ATTACH\n"),
+    ],
+    indirect=["terminal_prompt"],
+)
 def test_terminal_requires_exact_confirmation(
     tmp_path: Path,
     terminal_process: tuple[subprocess.Popen[bytes], int],
@@ -1998,6 +2026,19 @@ def test_terminal_requires_exact_confirmation(
     assert process.wait(timeout=5) == 1
     assert not (tmp_path / "waiting").exists()
     assert not (tmp_path / "session").exists()
+    assert not (tmp_path / "lesson").exists()
+
+
+# R-TEACH-5
+@pytest.mark.parametrize("terminal_prompt", ["TEACH"], indirect=True)
+def test_teaching_terminal_starts_after_teach(
+    tmp_path: Path,
+    terminal_process: tuple[subprocess.Popen[bytes], int],
+) -> None:
+    process, master = terminal_process
+    os.write(master, b"TEACH\n")
+    wait_file(tmp_path / "waiting")
+    assert process.poll() is None
 
 
 @pytest.mark.parametrize(
