@@ -12,6 +12,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, TypeGuard, TypeVar, cast, get_args
 
+from framewisp.errors import SOCKET_ACCESS_HINT, SessionError
+from framewisp.finalization import CaptionOptions
+from framewisp.layout import ConsolePanel
+
 # The version of what a session command and a runner exchange: session metadata,
 # requests and replies. A session command refuses a session that publishes
 # another value, so bump it in any change to their fields or meaning.
@@ -433,3 +437,66 @@ def receive_request(
             # A closed stderr must not turn a rejected request into a failure.
             pass
     return None
+
+
+def session_command(
+    session: HeadlessSessionMetadata,
+    command: str,
+    clip_destination: Path | None = None,
+    *,
+    captions: CaptionOptions = CaptionOptions(),
+    click_pings: bool = True,
+    console_panel: ConsolePanel | None = None,
+    compact: bool = False,
+    parameters: dict[str, object] | None = None,
+) -> int:
+    session_dir = session.session_directory
+    request: dict[str, object] = {
+        "command": command,
+        "session_directory": str(session_dir),
+        "clip_destination": (
+            str(clip_destination.resolve()) if clip_destination else None
+        ),
+        "click_pings": click_pings,
+        "compact": compact,
+        "console_panel": (
+            console_panel.parameters() if console_panel is not None else None
+        ),
+        "parameters": parameters,
+    }
+    if command == "record-start":
+        request.update(pointer_captions=captions.pointer, key_captions=captions.key)
+    message = (json.dumps(request) + "\n").encode()
+    if len(message) > MAX_REQUEST_BYTES:
+        raise SessionError("Session request exceeds the 1 MiB limit.")
+    endpoint = session.command_socket
+    try:
+        with socket.socket(socket.AF_UNIX) as connection:
+            connection.connect(str(endpoint))
+            connection.sendall(message)
+            with connection.makefile("r") as response:
+                line = response.readline()
+    except OSError as connection_error:
+        hint = SOCKET_ACCESS_HINT
+        if isinstance(connection_error, ConnectionRefusedError):
+            hint = (
+                "The session may be stopping, or supervisors may still be cleaning up "
+                "after its runner died; wait a few seconds and retry.\n"
+                + SOCKET_ACCESS_HINT
+            )
+        raise SessionError(
+            f"Cannot reach session {session_dir} at {endpoint}: {connection_error}\n{hint}",
+            unreachable=True,
+        ) from None
+    if not line.endswith("\n"):
+        raise SessionError(
+            f"Disconnected before {command} completed.", unreachable=True
+        )
+    result = json.loads(line)
+    error = result["error"]
+    if result["data"] is not None and (error is None or command == "batch"):
+        print(json.dumps(result["data"]))
+    if error is not None:
+        print(error, file=sys.stderr)
+        return 1
+    return 0

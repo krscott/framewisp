@@ -18,6 +18,7 @@ from framewisp.connection import (
     SessionMetadata,
     read_session_metadata,
     request_desktop,
+    session_command,
     session_disconnected,
     teaching_refusal,
 )
@@ -41,7 +42,7 @@ from framewisp.layout import (
     ConsolePanel,
     clip_layout,
 )
-from framewisp.lib import run_session, session_command
+from framewisp.lib import run_session
 from framewisp.pointer import DEFAULT_MOVE_DURATION
 from framewisp.recovery import (
     headless_runner_stopped,

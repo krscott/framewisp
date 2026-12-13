@@ -22,10 +22,10 @@ from framewisp.connection import (
     HeadlessSessionMetadata,
     parse_session_metadata,
     read_session_metadata,
+    session_command,
 )
 from framewisp.input_log import log_input as original_log_input
 from framewisp.layout import ConsolePanel
-from framewisp.lib import session_command
 
 
 def headless_metadata(session_dir: Path, **overrides: object) -> dict[str, object]:
