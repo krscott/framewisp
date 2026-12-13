@@ -17,13 +17,8 @@ from framewisp.actions import InputAction
 from framewisp.console import ConsoleCapture
 from framewisp.errors import SessionError, display_command
 from framewisp.inputs import InputWorker
-from framewisp.lib import (
-    Recording,
-    RecordStart,
-    clip_summary,
-    handle_session_command,
-    parse_batch,
-)
+from framewisp.lib import RecordStart, handle_session_command, parse_batch
+from framewisp.recording import Recording, clip_summary
 
 SECRET = "typed secret"
 

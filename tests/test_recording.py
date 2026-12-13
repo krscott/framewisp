@@ -14,8 +14,12 @@ from framewisp.console import ConsoleCapture
 from framewisp.errors import SessionError
 from framewisp.finalization import capture_origin
 from framewisp.layout import ConsolePanel
-from framewisp.lib import ClipProbe, Recording
-from framewisp.recorder import filter_recorder_output, recorder_output
+from framewisp.recording import (
+    ClipProbe,
+    Recording,
+    filter_recorder_output,
+    recorder_output,
+)
 from framewisp.recovery import PRIVATE_CLIP, interrupted_clip
 
 # wf-recorder wrote this shape for a clip stopped right after record-start under
@@ -207,7 +211,7 @@ def test_unreadable_remux_keeps_and_publishes_the_raw_clip(
 def test_failed_restore_publishes_the_raw_clip(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, click_pings: bool
 ) -> None:
-    monkeypatch.setattr("framewisp.lib.restore_hidden_frames", fail_restore)
+    monkeypatch.setattr("framewisp.recording.restore_hidden_frames", fail_restore)
     recording = started_by_fake_recorder(
         tmp_path, ZERO_DURATION_CLIP, click_pings=click_pings
     )

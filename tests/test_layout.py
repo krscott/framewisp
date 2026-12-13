@@ -23,7 +23,7 @@ from framewisp.layout import (
     text_columns,
     text_rows,
 )
-from framewisp.lib import clip_summary
+from framewisp.recording import clip_summary
 
 GUI_SIZE = (640, 480)
 GUI_COLOUR = 0x2060A0

@@ -3,8 +3,10 @@
 import os
 import subprocess
 from pathlib import Path
+from typing import Literal
 
 from framewisp.errors import SessionError
+from framewisp.recovery import JOURNAL, JOURNAL_TEMPORARY, LOCK, PRIVATE_CLIP
 
 NAMED_SESSIONS = ".framewisp"
 
@@ -74,3 +76,40 @@ def create_session_dir(session_dir: Path) -> None:
             f"Cannot create the session directory: {error}. Give the path of a "
             "session directory you can write, such as /tmp/browser."
         ) from None
+
+
+def new_file_error(
+    session_dir: Path,
+    path: Path,
+    kind: Literal["clip destination", "screenshot path"],
+) -> str | None:
+    """Refuse a path for a new file that exists or that the session uses."""
+    reserved = {
+        (session_dir / name).resolve()
+        for name in (
+            LOCK,
+            JOURNAL,
+            JOURNAL_TEMPORARY,
+            PRIVATE_CLIP,
+            "session.json",
+            ".session.json",
+            "app-exit.json",
+            ".app-exit.json",
+            "sway.log",
+            "wayvnc.log",
+            "recorder.log",
+            "app.log",
+            "console.jsonl",
+            "inputs.jsonl",
+            "activity.jsonl",
+            "finalization.log",
+            "dbus.log",
+            "accessibility.log",
+            "registry.log",
+        )
+    }
+    if path in reserved:
+        return f"{path} is reserved for session files. Choose a new {kind}."
+    if path.exists():
+        return f"{path} already exists. Choose a new {kind}."
+    return None
