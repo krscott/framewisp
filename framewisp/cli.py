@@ -41,17 +41,14 @@ from framewisp.layout import (
     ConsolePanel,
     clip_layout,
 )
-from framewisp.lib import (
-    run_session,
-    screenshot,
-    session_command,
-)
+from framewisp.lib import run_session, session_command
 from framewisp.pointer import DEFAULT_MOVE_DURATION
 from framewisp.recovery import (
     headless_runner_stopped,
     recover_session,
     stopped_runner_message,
 )
+from framewisp.screenshots import screenshot
 from framewisp.sessions import resolve_session_dir
 
 

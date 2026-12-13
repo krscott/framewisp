@@ -1345,7 +1345,7 @@ def test_screenshot_reads_session_metadata_once_after_delay(
 
     monkeypatch.setattr(Path, "read_text", counted_read_text)
     monkeypatch.setattr(time, "sleep", record_sleep)
-    monkeypatch.setattr("framewisp.lib.display_command", fake_display_command)
+    monkeypatch.setattr("framewisp.screenshots.display_command", fake_display_command)
     monkeypatch.setattr(
         sys,
         "argv",
