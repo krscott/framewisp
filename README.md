@@ -681,7 +681,9 @@ framewisp game key --hold 0 Return
 
 `--hold 0` releases immediately. Use it for a shortcut that quits the app,
 because an app that exits during the hold can make the command or batch step
-fail. The maximum is 300 seconds. In a batch, set
+fail. Add `--modifier-lead 0` when the shortcut has modifiers, such as
+`key --hold 0 --modifier-lead 0 Ctrl+q`, since the lead also waits after the
+keys come up. The maximum is 300 seconds. In a batch, set
 `"hold"` on the `key` step; it counts toward the batch's 300-second pacing limit.
 A chord names each physical key once, so `a+a` and `1+exclam` are rejected. Keys
 held longer than the keyboard's repeat delay can repeat, as on a real keyboard.

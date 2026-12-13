@@ -375,9 +375,8 @@ class InputWorker:
                             cancelled=lambda: self.cancelled(connection),
                         )
                 elif action.action == "key":
-                    chord = vnc_keys(cast(str, p["chord"]))
-                    assert chord is not None
-                    symbols = chord[1]
+                    symbols = vnc_keys(cast(str, p["chord"]))
+                    assert symbols is not None
                     for symbol in symbols:
                         key(symbol, True)
                     wait(cast(float, p["hold"]))

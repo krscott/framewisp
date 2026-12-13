@@ -106,12 +106,14 @@ def physical_keys(chord: str) -> tuple[list[str], list[str]] | None:
     return modifiers, [UNSHIFTED_KEYS.get(symbol, symbol) for symbol in symbols]
 
 
-def vnc_keys(chord: str) -> tuple[list[str], list[str]] | None:
-    """Return a chord's modifiers and VNC key symbols, each in press order."""
+def vnc_keys(chord: str) -> list[str] | None:
+    """Return a chord's VNC key symbols, without its modifiers, in press order."""
     physical = physical_keys(chord)
-    if physical is None or "shift" not in physical[0]:
-        return physical
+    if physical is None:
+        return None
     modifiers, keys = physical
+    if "shift" not in modifiers:
+        return keys
     # wayvnc adjusts modifiers to match the supplied keysym. Send the shifted
     # symbol too, or it clears Shift (and other held modifiers) for this key.
     # vncdotool has no ISO_Left_Tab name. It sends a single character's ordinal
@@ -121,4 +123,4 @@ def vnc_keys(chord: str) -> tuple[list[str], list[str]] | None:
         | {letter: letter.upper() for letter in ascii_lowercase}
         | {"tab": chr(0xFE20)}
     )
-    return modifiers, [shifted.get(key, key) for key in keys]
+    return [shifted.get(key, key) for key in keys]

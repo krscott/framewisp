@@ -52,7 +52,7 @@ def main() -> None:
 
     def on_key(
         event: str,
-        controller: Gtk.EventControllerKey,
+        _controller: Gtk.EventControllerKey,
         keyval: int,
         _keycode: int,
         state: Gdk.ModifierType,
@@ -60,8 +60,6 @@ def main() -> None:
         log(
             event,
             key=Gdk.keyval_name(keyval) or "unknown",
-            # The display server's milliseconds, unaffected by a slow probe.
-            event_time=controller.get_current_event_time(),
             **modifier_state(state),
         )
         return False

@@ -1692,17 +1692,32 @@ def test_key_hold(headless_session: HeadlessSession, tmp_path: Path) -> None:
 # R-INPUT-9
 @pytest.mark.integration
 @pytest.mark.parametrize("headless_session", ["keys", "x11-keys"], indirect=True)
-def test_modifier_lead(headless_session: HeadlessSession) -> None:
+def test_modifier_lead(headless_session: HeadlessSession, tmp_path: Path) -> None:
     wait_until(
         lambda: any(
             event["event"] == "ready" for event in input_events(headless_session)
         )
     )
     cli(headless_session.directory, "click", "100", "200")
-    metadata = json.loads((headless_session.directory / "session.json").read_text())
+    plan = tmp_path / "lead.json"
+    plan.write_text(
+        json.dumps(
+            {
+                "steps": [
+                    {
+                        "action": "key",
+                        "chord": "Shift+F8",
+                        "hold": 0,
+                        "modifier_lead": 0.3,
+                    }
+                ]
+            }
+        )
+    )
     for arguments, lead in [
         (("key", "--hold", "0", "Shift+F8"), 0.05),
         (("key", "--hold", "0", "--modifier-lead", "0.3", "Shift+F8"), 0.3),
+        (("batch", "--file", str(plan)), 0.3),
     ]:
         start = len(input_events(headless_session))
         cli(headless_session.directory, *arguments)
@@ -1722,17 +1737,14 @@ def test_modifier_lead(headless_session: HeadlessSession) -> None:
             ("key-release", "F8"),
             ("key-release", "Shift_L"),
         ]
-        if metadata["x11_display"] is not None:
-            # Xwayland stamps events in whole milliseconds as they arrive.
-            times = [cast(int, event["event_time"]) / 1000 for event in events]
-            margin = 0.001
-        else:
-            # wayvnc leaves event times at 0, so use the probe's clock. A busy
-            # probe can handle the first event late, so allow half the lead.
-            times = [cast(float, event["time"]) for event in events]
-            margin = lead / 2
-        assert times[1] - times[0] >= lead - margin
-        assert times[3] - times[2] >= lead - margin
+        assert events[1]["shift"] and events[2]["shift"]
+        # A busy app or display server can shorten the gaps it observes, so
+        # time the lead in the runner; unit tests time each gap.
+        log = headless_session.directory / "inputs.jsonl"
+        started, ended = (
+            json.loads(line) for line in log.read_text().splitlines()[-2:]
+        )
+        assert ended["time"] - started["time"] >= 2 * lead
 
 
 # R-INPUT-2

@@ -166,12 +166,15 @@ class AttachedInput:
         self.portal.input("NotifyPointerButton", "iu", number, int(pressed))
         (self.buttons.add if pressed else self.buttons.discard)(number)
 
-    def move(self, x: int, y: int) -> None:
-        self.wait()
+    def check(self, x: int, y: int) -> None:
         if not (0 <= x < self.portal.size[0] and 0 <= y < self.portal.size[1]):
             raise ValueError(
                 f"Coordinates must be inside the shared {self.portal.size[0]}x{self.portal.size[1]} monitor."
             )
+
+    def move(self, x: int, y: int) -> None:
+        self.wait()
+        self.check(x, y)
         self.portal.input(
             "NotifyPointerMotionAbsolute", "udd", self.portal.node, float(x), float(y)
         )
@@ -197,15 +200,16 @@ class AttachedInput:
         if failure is not None:
             raise failure
 
-    def perform(self, action: str, p: InputParameters) -> None:
+    def perform(self, request: InputAction) -> None:
+        action, p = request.action, cast(InputParameters, request.parameters)
+        modifiers = request.modifiers
+        # Reject a target outside the monitor before holding any modifier.
+        if action == "click":
+            self.check(p["x"], p["y"])
+        elif action == "drag":
+            self.check(p["x1"], p["y1"])
+            self.check(p["x2"], p["y2"])
         try:
-            modifiers = p.get("modifier", [])
-            keys: list[str] = []
-            if action == "key":
-                chord = physical_keys(p["chord"])
-                if chord is None:
-                    raise ValueError("Unsupported key combination.")
-                modifiers, keys = chord
             for modifier in modifiers:
                 self.key(KEYCODES[modifier], True)
             if modifiers:
@@ -224,12 +228,6 @@ class AttachedInput:
             elif action == "drag":
                 self.move(p["x1"], p["y1"])
                 self.wait(0.05)
-                # Validate the endpoint before holding a button.
-                if not (
-                    0 <= p["x2"] < self.portal.size[0]
-                    and 0 <= p["y2"] < self.portal.size[1]
-                ):
-                    raise ValueError("Drag endpoint is outside the shared monitor.")
                 self.button(p["button"], True)
                 self.wait(0.05)
                 count = max(1, math.ceil(p["duration"] * 60))
@@ -260,6 +258,9 @@ class AttachedInput:
                     self.portal.input("NotifyKeyboardKeysym", "iu", symbol, 1)
                     self.portal.input("NotifyKeyboardKeysym", "iu", symbol, 0)
             elif action == "key":
+                chord = physical_keys(p["chord"])
+                assert chord is not None
+                keys = chord[1]
                 for key in keys:
                     self.key(KEYCODES[key], True)
                 self.wait(p["hold"])
@@ -702,7 +703,7 @@ def _share_desktop(
                 elif isinstance(request, Path):
                     save_screenshot(portal, request, stop, session_dir / "capture.log")
                 else:
-                    inputs.perform(command, cast(InputParameters, request.parameters))
+                    inputs.perform(request)
             except BaseException as failure:
                 status, error = 1, failed(failure)
             finally:

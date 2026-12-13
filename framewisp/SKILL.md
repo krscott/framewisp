@@ -198,7 +198,8 @@ per frame at 30 fps or more. Hold keys longer for movement or a charged action:
 `{"action": "key", "chord": "z+Right", "hold": 2}`. Keys go down in the order
 written and come up in reverse. Long holds can repeat keys, so keep the default in
 text fields and menus. For a shortcut that quits the app, use `--hold 0`, or
-`"hold": 0` in a batch; an app that exits during the hold can make the command or
+`"hold": 0` in a batch, plus `--modifier-lead 0` or `"modifier_lead": 0` if it has
+modifiers; an app that exits during the hold can make the command or
 step fail. One key cannot be tapped while another stays held.
 
 `key`, `click`, and `drag` hold modifiers for 0.05 seconds before the rest of
@@ -445,7 +446,7 @@ individual commands. Set `interval: 0` for unpaced typing; omit it for the usual
 
 The whole request is validated before input. Unknown fields are errors. Limits
 per batch are 256 steps, 16,384 typed characters, 10,000 scroll ticks, and 300
-seconds of requested pointer/typing/key-hold/drag/screenshot pacing and check deadlines. The file and serialized request
+seconds of requested pointer/typing/key-hold/modifier-lead/drag/screenshot pacing and check deadlines. The file and serialized request
 must each fit in 1 MiB. At least one step is required. The screenshot is optional;
 its delay defaults to zero. Relative screenshot paths use the CLI's working directory.
 Use a new PNG filename in an existing directory; session files and existing files
