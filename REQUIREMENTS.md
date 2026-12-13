@@ -194,6 +194,14 @@ investigate or ask; never invent a rationale.
   that ends before they look. The default lasts longer than a frame at 30 fps, so
   a tap works without a flag.
 
+- **R-INPUT-9** [test] By default, a modifier goes down 0.05 seconds before the
+  keys or button it modifies and comes up 0.05 seconds after them, in headless
+  and attached sessions. `--modifier-lead` changes that time, and 0 removes it.
+
+  Rationale: Apps that poll input once per frame must see the modifier already
+  held. Otherwise Dolphin reads Shift+F8 as both F8 (load state) and Shift+F8
+  (save state).
+
 ## Batches (BATCH)
 
 - **R-BATCH-1** [test] A batch validates all its steps and its screenshot

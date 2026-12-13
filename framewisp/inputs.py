@@ -307,9 +307,11 @@ class InputWorker:
                 logged.release(*self.pointer_position)
 
             try:
-                modifiers = cast(list[str], p.get("modifier", []))
+                modifiers = action.modifiers
                 for modifier in modifiers:
                     key(modifier, True)
+                if modifiers:
+                    wait(cast(float, p["modifier_lead"]))
                 if action.action in {"move", "click", "scroll", "drag"}:
                     start = self.pointer_position
                     x, y = bounded(
@@ -373,13 +375,16 @@ class InputWorker:
                             cancelled=lambda: self.cancelled(connection),
                         )
                 elif action.action == "key":
-                    symbols = vnc_keys(cast(str, p["chord"]))
-                    assert symbols is not None
+                    chord = vnc_keys(cast(str, p["chord"]))
+                    assert chord is not None
+                    symbols = chord[1]
                     for symbol in symbols:
                         key(symbol, True)
                     wait(cast(float, p["hold"]))
                     for symbol in reversed(symbols):
                         key(symbol, False)
+                if modifiers:
+                    wait(cast(float, p["modifier_lead"]))
                 for modifier in reversed(modifiers):
                     key(modifier, False)
             finally:

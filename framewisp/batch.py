@@ -13,7 +13,7 @@ MAX_TEXT = 16384
 MAX_SCROLL_TICKS = 10000
 MAX_PACING_SECONDS = 300
 
-# InputAction.parse supplies move_duration and hold.
+# InputAction.parse supplies move_duration, modifier_lead and hold.
 DEFAULTS: dict[str, dict[str, object]] = {
     "move": {},
     "click": {"button": "left", "count": 1, "modifier": []},
@@ -99,6 +99,8 @@ class Batch:
                 steps.append(action)
                 if name in {"move", "click", "drag", "scroll"}:
                     pacing += cast(float, parameters["move_duration"])
+                if action.modifiers:
+                    pacing += 2 * cast(float, parameters["modifier_lead"])
                 if name == "type":
                     length = len(cast(str, parameters["text"]))
                     characters += length

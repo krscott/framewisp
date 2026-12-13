@@ -132,11 +132,11 @@ uppercase names are placeholders. Put all `run` options before `-- APP ...`.
 | `inspect --json [--role ROLE] [--name TEXT] [--text TEXT] [--max-depth N] [--limit N] [--max-nodes N] [--timeout SECONDS]` | Read accessible controls in a headless session. Defaults/maxima: depth 8/64, results 20/100, nodes 256/4096, duration 5/10 seconds. All limits must be positive. |
 | `batch --file FILE` | Execute a JSON list of steps in a headless session, optionally take a screenshot, and print ordered results and timing. |
 | `move X Y [--move-duration SECONDS]` | Move without pressing a button; useful for hover tooltips. |
-| `click X Y [--button BUTTON] [--count N] [--modifier MOD]...` | Move and click. BUTTON: `left` (default), `middle`, or `right`. N: `1` (default) or `2`, with 0.1 seconds between clicks. |
-| `drag X1 Y1 X2 Y2 [--button BUTTON] [--duration SECONDS] [--modifier MOD]...` | Move to the start, then drag along a straight line. BUTTON: `left` (default), `middle`, or `right`. Default duration while holding the button: 0.4 seconds. |
+| `click X Y [--button BUTTON] [--count N] [--modifier MOD]... [--modifier-lead SECONDS]` | Move and click. BUTTON: `left` (default), `middle`, or `right`. N: `1` (default) or `2`, with 0.1 seconds between clicks. |
+| `drag X1 Y1 X2 Y2 [--button BUTTON] [--duration SECONDS] [--modifier MOD]... [--modifier-lead SECONDS]` | Move to the start, then drag along a straight line. BUTTON: `left` (default), `middle`, or `right`. Default duration while holding the button: 0.4 seconds. |
 | `scroll X Y DIRECTION [--ticks N]` | Send wheel ticks to the pane under X,Y. DIRECTION: `up`, `down`, `left`, or `right`. N is a positive integer, default 1; ticks are not pixels. |
 | `type [--private] [--interval SECONDS] TEXT` | Type printable Unicode into the focused control. Default interval: 0.08 seconds between characters. Quote TEXT as one shell argument; use `type -- '-text'` for text starting with a hyphen. |
-| `key [--private] [--hold SECONDS] CHORD` | Press, hold, and release a key or shortcut, such as `Return`, `Ctrl+a`, or `Ctrl+Shift+z`, or several keys together, such as `z+Right`. Default hold: 0.05 seconds; maximum: 300. Supported keys and modifiers are listed below. |
+| `key [--private] [--hold SECONDS] [--modifier-lead SECONDS] CHORD` | Press, hold, and release a key or shortcut, such as `Return`, `Ctrl+a`, or `Ctrl+Shift+z`, or several keys together, such as `z+Right`. Default hold: 0.05 seconds; maximum: 300. Supported keys and modifiers are listed below. |
 | `record-start [--console] [--console-position POSITION] [--console-size PIXELS] [--console-cell-scale FACTOR] [--pointer-captions all\|modifiers] [--key-captions all\|non-text] [--compact] [--no-click-pings] FILE` | Start one MP4 clip in an existing headless session; return when capture is ready. Use a new filename. |
 | `record-stop` | Finalize the active clip, including one started with `run --record`, and leave the app running. Wait for this command to finish before using the MP4. |
 | `status` | Query the live headless runner. Print JSON with backend, display dimensions, app PID/running state, and the active recording's `clip_destination`, PID and running state (or null). |
@@ -200,6 +200,11 @@ written and come up in reverse. Long holds can repeat keys, so keep the default 
 text fields and menus. For a shortcut that quits the app, use `--hold 0`, or
 `"hold": 0` in a batch; an app that exits during the hold can make the command or
 step fail. One key cannot be tapped while another stays held.
+
+`key`, `click`, and `drag` hold modifiers for 0.05 seconds before the rest of
+the input and after it, so apps that poll once per frame, such as emulators,
+see the modifier held first. Change it with `--modifier-lead SECONDS`, or
+`"modifier_lead"` in a batch step; 0 sends everything together.
 
 `type` rejects newlines, tabs, and other nonprintable characters; send `key Return`
 or `key Tab` separately. X11 sessions support 128 distinct non-ASCII characters

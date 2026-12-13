@@ -7,15 +7,25 @@ from typing import cast
 from framewisp.keys import (
     CLICK_BUTTONS,
     DEFAULT_KEY_HOLD,
+    DEFAULT_MODIFIER_LEAD,
     MODIFIERS,
     SCROLL_BUTTONS,
     parse_chord,
+    physical_keys,
 )
 from framewisp.pointer import DEFAULT_MOVE_DURATION
 
 ACTION_FIELDS = {
     "move": ("x", "y", "move_duration"),
-    "click": ("x", "y", "button", "count", "modifier", "move_duration"),
+    "click": (
+        "x",
+        "y",
+        "button",
+        "count",
+        "modifier",
+        "modifier_lead",
+        "move_duration",
+    ),
     "drag": (
         "x1",
         "y1",
@@ -24,11 +34,12 @@ ACTION_FIELDS = {
         "duration",
         "button",
         "modifier",
+        "modifier_lead",
         "move_duration",
     ),
     "scroll": ("x", "y", "direction", "ticks", "move_duration"),
     "type": ("text", "interval"),
-    "key": ("chord", "hold"),
+    "key": ("chord", "hold", "modifier_lead"),
 }
 
 
@@ -36,6 +47,15 @@ ACTION_FIELDS = {
 class InputAction:
     action: str
     parameters: dict[str, object]
+
+    @property
+    def modifiers(self) -> list[str]:
+        """Return the modifiers held around this action, in press order."""
+        if self.action == "key":
+            chord = physical_keys(cast(str, self.parameters["chord"]))
+            assert chord is not None
+            return chord[0]
+        return cast(list[str], self.parameters.get("modifier", []))
 
     @staticmethod
     def parse(action: object, raw: object) -> "InputAction":
@@ -45,7 +65,9 @@ class InputAction:
         p = supplied
         if action in {"move", "click", "drag", "scroll"}:
             p = {"move_duration": DEFAULT_MOVE_DURATION} | p
-        elif action == "key":
+        if action in {"click", "drag", "key"}:
+            p = {"modifier_lead": DEFAULT_MODIFIER_LEAD} | p
+        if action == "key":
             p = {"hold": DEFAULT_KEY_HOLD} | p
         if action not in ACTION_FIELDS or any(
             name not in p for name in ACTION_FIELDS[action]
@@ -61,7 +83,13 @@ class InputAction:
                     and not 0 <= value <= 65535
                 ):
                     raise ValueError("Coordinates must be between 0 and 65535.")
-            elif name in {"duration", "hold", "interval", "move_duration"}:
+            elif name in {
+                "duration",
+                "hold",
+                "interval",
+                "modifier_lead",
+                "move_duration",
+            }:
                 if (
                     type(value) not in {int, float}
                     or not isinstance(value, (int, float))
@@ -69,7 +97,7 @@ class InputAction:
                     or value < 0
                 ):
                     raise ValueError(f"{name} must be finite and nonnegative.")
-                if name in {"hold", "move_duration"} and value > 300:
+                if name in {"hold", "modifier_lead", "move_duration"} and value > 300:
                     raise ValueError(f"{name} must not exceed 300 seconds.")
             elif name == "modifier":
                 if not isinstance(value, list):

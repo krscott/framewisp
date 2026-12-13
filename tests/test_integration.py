@@ -1689,6 +1689,52 @@ def test_key_hold(headless_session: HeadlessSession, tmp_path: Path) -> None:
         assert ended["time"] - started["time"] >= hold
 
 
+# R-INPUT-9
+@pytest.mark.integration
+@pytest.mark.parametrize("headless_session", ["keys", "x11-keys"], indirect=True)
+def test_modifier_lead(headless_session: HeadlessSession) -> None:
+    wait_until(
+        lambda: any(
+            event["event"] == "ready" for event in input_events(headless_session)
+        )
+    )
+    cli(headless_session.directory, "click", "100", "200")
+    metadata = json.loads((headless_session.directory / "session.json").read_text())
+    for arguments, lead in [
+        (("key", "--hold", "0", "Shift+F8"), 0.05),
+        (("key", "--hold", "0", "--modifier-lead", "0.3", "Shift+F8"), 0.3),
+    ]:
+        start = len(input_events(headless_session))
+        cli(headless_session.directory, *arguments)
+
+        def keyboard_events() -> list[dict[str, str | float | bool]]:
+            return [
+                event
+                for event in input_events(headless_session)[start:]
+                if str(event["event"]).startswith("key-")
+            ]
+
+        wait_until(lambda: len(keyboard_events()) >= 4)
+        events = keyboard_events()
+        assert [(event["event"], event["key"]) for event in events] == [
+            ("key-press", "Shift_L"),
+            ("key-press", "F8"),
+            ("key-release", "F8"),
+            ("key-release", "Shift_L"),
+        ]
+        if metadata["x11_display"] is not None:
+            # Xwayland stamps events in whole milliseconds as they arrive.
+            times = [cast(int, event["event_time"]) / 1000 for event in events]
+            margin = 0.001
+        else:
+            # wayvnc leaves event times at 0, so use the probe's clock. A busy
+            # probe can handle the first event late, so allow half the lead.
+            times = [cast(float, event["time"]) for event in events]
+            margin = lead / 2
+        assert times[1] - times[0] >= lead - margin
+        assert times[3] - times[2] >= lead - margin
+
+
 # R-INPUT-2
 @pytest.mark.integration
 @pytest.mark.parametrize("headless_session", ["keys", "x11-keys"], indirect=True)
@@ -2954,7 +3000,7 @@ def test_captioned_clips_and_opt_out(
         if private:
             assert [event["parameters"] for event in events[-4:]] == [
                 {"interval": 0.12, "private": True}
-            ] * 2 + [{"private": True, "hold": 0.05}] * 2
+            ] * 2 + [{"private": True, "hold": 0.05, "modifier_lead": 0.05}] * 2
         assert all(event["parameters"]["interval"] >= 0 for event in typed_events)
         assert all(
             event["returncode"] == 0 for event in events if event["event"] == "end"

@@ -726,17 +726,28 @@ def test_invalid_key_combination(chord: str, tmp_path: Path) -> None:
 
 
 # R-INPUT-3
-@pytest.mark.parametrize("hold", ["-1", "nan", "inf", "301", "long"])
-def test_invalid_hold(hold: str, tmp_path: Path) -> None:
+@pytest.mark.parametrize("value", ["-1", "nan", "inf", "301", "long"])
+@pytest.mark.parametrize(
+    ("option", "command"),
+    [
+        ("--hold", ["key", "a"]),
+        ("--modifier-lead", ["key", "a"]),
+        ("--modifier-lead", ["click", "1", "1"]),
+        ("--modifier-lead", ["drag", "1", "1", "2", "2"]),
+    ],
+)
+def test_invalid_key_timing(
+    option: str, command: list[str], value: str, tmp_path: Path
+) -> None:
     result = subprocess.run(
         [
             sys.executable,
             "-m",
             "framewisp",
             str(tmp_path / "missing"),
-            "key",
-            f"--hold={hold}",
-            "a",
+            command[0],
+            f"{option}={value}",
+            *command[1:],
         ],
         capture_output=True,
         text=True,
@@ -744,7 +755,7 @@ def test_invalid_hold(hold: str, tmp_path: Path) -> None:
         timeout=5,
     )
     assert result.returncode == 2
-    assert "--hold" in result.stderr
+    assert option in result.stderr
     assert "session.json" not in result.stderr
 
 

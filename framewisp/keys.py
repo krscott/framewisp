@@ -67,6 +67,10 @@ MODIFIERS = {"ctrl", "shift", "alt"}
 # Apps that poll the keyboard once per frame miss a shorter tap. This covers a
 # frame at 30 fps and stays well below the key repeat delay.
 DEFAULT_KEY_HOLD = 0.05
+# Apps that poll once per frame must see modifiers held before the keys or
+# button they modify, or they read both as new in one frame. Dolphin then fires
+# the plain-key hotkey too. This covers a frame at 30 fps.
+DEFAULT_MODIFIER_LEAD = 0.05
 CLICK_BUTTONS = {"left": 1, "middle": 2, "right": 3}
 SCROLL_BUTTONS = {"up": 4, "down": 5, "left": 6, "right": 7}
 
@@ -90,8 +94,8 @@ def parse_chord(chord: str) -> tuple[list[str], list[str]] | None:
     return modifiers, symbols
 
 
-def physical_keys(chord: str) -> list[str] | None:
-    """Return a chord's keys on a US layout in press order, modifiers first."""
+def physical_keys(chord: str) -> tuple[list[str], list[str]] | None:
+    """Return a chord's modifiers and keys on a US layout, each in press order."""
     parsed = parse_chord(chord)
     if parsed is None:
         return None
@@ -99,14 +103,15 @@ def physical_keys(chord: str) -> list[str] | None:
     # Shifted punctuation names and literals imply Shift.
     if "shift" not in modifiers and any(symbol in UNSHIFTED_KEYS for symbol in symbols):
         modifiers = [*modifiers, "shift"]
-    return [*modifiers, *(UNSHIFTED_KEYS.get(symbol, symbol) for symbol in symbols)]
+    return modifiers, [UNSHIFTED_KEYS.get(symbol, symbol) for symbol in symbols]
 
 
-def vnc_keys(chord: str) -> list[str] | None:
-    """Return a chord's VNC symbols in press order, modifiers first."""
-    keys = physical_keys(chord)
-    if keys is None or "shift" not in keys:
-        return keys
+def vnc_keys(chord: str) -> tuple[list[str], list[str]] | None:
+    """Return a chord's modifiers and VNC key symbols, each in press order."""
+    physical = physical_keys(chord)
+    if physical is None or "shift" not in physical[0]:
+        return physical
+    modifiers, keys = physical
     # wayvnc adjusts modifiers to match the supplied keysym. Send the shifted
     # symbol too, or it clears Shift (and other held modifiers) for this key.
     # vncdotool has no ISO_Left_Tab name. It sends a single character's ordinal
@@ -116,4 +121,4 @@ def vnc_keys(chord: str) -> list[str] | None:
         | {letter: letter.upper() for letter in ascii_lowercase}
         | {"tab": chr(0xFE20)}
     )
-    return [shifted.get(key, key) for key in keys]
+    return modifiers, [shifted.get(key, key) for key in keys]

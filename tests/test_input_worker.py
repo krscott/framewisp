@@ -104,8 +104,8 @@ def test_interrupted_drag_releases_held_input(
     assert client.calls[-2:] == [("mouseUp", number), ("keyUp", "ctrl")]
 
 
-class TimedKeys(HoldingClient):
-    """Records when each key goes down and comes up."""
+class TimedInput(HoldingClient):
+    """Records when each key and button goes down and comes up."""
 
     def __init__(self) -> None:
         super().__init__(Event())
@@ -119,6 +119,17 @@ class TimedKeys(HoldingClient):
         self.times.append(time.monotonic())
         super().keyUp(key)
 
+    def mouseDown(self, button: int) -> None:
+        super().mouseDown(button)
+        self.times.append(time.monotonic())
+
+    def mouseUp(self, button: int) -> None:
+        super().mouseUp(button)
+        self.times.append(time.monotonic())
+
+    def mouseMove(self, x: int, y: int) -> None:
+        pass
+
 
 # R-INPUT-7, R-INPUT-8
 @pytest.mark.parametrize(
@@ -127,7 +138,7 @@ class TimedKeys(HoldingClient):
 def test_every_key_is_down_for_the_hold(
     tmp_path: Path, parameters: dict[str, object], hold: float
 ) -> None:
-    client = TimedKeys()
+    client = TimedInput()
     result = perform(tmp_path, action("key", chord="z+Right", **parameters), client)
     assert result["error"] is None
     assert client.calls == [
@@ -137,6 +148,43 @@ def test_every_key_is_down_for_the_hold(
         ("keyUp", "z"),
     ]
     assert client.times[2] - client.times[1] >= hold
+
+
+# R-INPUT-9
+@pytest.mark.parametrize(
+    ("parameters", "lead"),
+    [({"modifier_lead": 0.2}, 0.2), ({}, 0.05)],
+    ids=["set", "default"],
+)
+@pytest.mark.parametrize(
+    ("gesture", "expected"),
+    [
+        (
+            {"name": "key", "chord": "Shift+F8", "hold": 0},
+            [("keyDown", "shift"), ("keyDown", "f8"), ("keyUp", "f8")],
+        ),
+        (
+            {"name": "click", "x": 10, "y": 20, "modifier": ["shift"]},
+            [("keyDown", "shift"), ("mouseDown", 1), ("mouseUp", 1)],
+        ),
+    ],
+    ids=["key", "click"],
+)
+def test_modifiers_lead_what_they_modify(
+    tmp_path: Path,
+    gesture: dict[str, object],
+    expected: list[tuple[str, object]],
+    parameters: dict[str, object],
+    lead: float,
+) -> None:
+    client = TimedInput()
+    name, *_ = gesture.values()
+    fields = {key: value for key, value in gesture.items() if key != "name"}
+    result = perform(tmp_path, action(cast(str, name), **fields, **parameters), client)
+    assert result["error"] is None
+    assert client.calls == [*expected, ("keyUp", "shift")]
+    assert client.times[1] - client.times[0] >= lead
+    assert client.times[3] - client.times[2] >= lead
 
 
 class HoldingKeys(HoldingClient):

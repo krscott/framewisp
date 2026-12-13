@@ -65,6 +65,7 @@ class InputParameters(TypedDict, total=False):
     button: str
     count: int
     modifier: list[str]
+    modifier_lead: float
     duration: float
     direction: str
     ticks: int
@@ -198,8 +199,17 @@ class AttachedInput:
 
     def perform(self, action: str, p: InputParameters) -> None:
         try:
-            for modifier in p.get("modifier", []):
+            modifiers = p.get("modifier", [])
+            keys: list[str] = []
+            if action == "key":
+                chord = physical_keys(p["chord"])
+                if chord is None:
+                    raise ValueError("Unsupported key combination.")
+                modifiers, keys = chord
+            for modifier in modifiers:
                 self.key(KEYCODES[modifier], True)
+            if modifiers:
+                self.wait(p["modifier_lead"])
             if action == "move":
                 self.move(p["x"], p["y"])
             elif action == "click":
@@ -250,9 +260,6 @@ class AttachedInput:
                     self.portal.input("NotifyKeyboardKeysym", "iu", symbol, 1)
                     self.portal.input("NotifyKeyboardKeysym", "iu", symbol, 0)
             elif action == "key":
-                keys = physical_keys(p["chord"])
-                if keys is None:
-                    raise ValueError("Unsupported key combination.")
                 for key in keys:
                     self.key(KEYCODES[key], True)
                 self.wait(p["hold"])
@@ -260,6 +267,10 @@ class AttachedInput:
                     self.key(KEYCODES[key], False)
             else:
                 raise ValueError(f"Unsupported attached action: {action}")
+            if modifiers:
+                self.wait(p["modifier_lead"])
+            for modifier in reversed(modifiers):
+                self.key(KEYCODES[modifier], False)
         finally:
             self.release()
 

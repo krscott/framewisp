@@ -28,6 +28,7 @@ from framewisp.input_log import log_input
 from framewisp.keys import (
     CLICK_BUTTONS,
     DEFAULT_KEY_HOLD,
+    DEFAULT_MODIFIER_LEAD,
     MODIFIERS,
     SCROLL_BUTTONS,
     parse_chord,
@@ -389,6 +390,14 @@ def main() -> None:
         metavar="SECONDS",
         help=f"time to hold the keys down (default: {DEFAULT_KEY_HOLD}; 0 releases immediately; maximum: 300)",
     )
+    for modified in (click, drag, key):
+        modified.add_argument(
+            "--modifier-lead",
+            type=seconds,
+            default=DEFAULT_MODIFIER_LEAD,
+            metavar="SECONDS",
+            help=f"time modifiers are held before the rest of the input goes down and after it comes up (default: {DEFAULT_MODIFIER_LEAD}; 0 sends them together; maximum: 300)",
+        )
     for keyboard_parser in (typing, key):
         keyboard_parser.add_argument(
             "--private",
@@ -456,6 +465,8 @@ def main() -> None:
         parser.error(
             "type supports printable characters only; use key for Return or Tab"
         )
+    if args.command in {"click", "drag", "key"} and args.modifier_lead > 300:
+        parser.error("--modifier-lead must not exceed 300 seconds")
     if args.command == "key" and args.hold > 300:
         parser.error("--hold must not exceed 300 seconds")
     if args.command == "key" and parse_chord(args.chord) is None:

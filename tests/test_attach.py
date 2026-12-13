@@ -32,6 +32,7 @@ from framewisp.attach import (
     KEYCODES,
     AttachedInput,
     CaptureError,
+    InputParameters,
     attach_session,
     newest_frame,
     open_destination,
@@ -117,7 +118,7 @@ def test_attached_key_codes_and_release(
     modifiers: tuple[int, ...],
 ) -> None:
     inputs = input_without_bus(Event())
-    inputs.perform("key", {"chord": chord, "hold": 0})
+    inputs.perform("key", {"chord": chord, "hold": 0, "modifier_lead": 0})
     expected = [
         *((modifier, 1) for modifier in modifiers),
         (code, 1),
@@ -159,6 +160,51 @@ def test_attached_chord_holds_keys_together(
         (right, 0),
         (z, 0),
     ]
+
+
+# R-INPUT-9
+@pytest.mark.parametrize(
+    ("action", "parameters"),
+    [
+        ("key", {"chord": "Shift+F8", "hold": 0, "modifier_lead": 0.2}),
+        (
+            "click",
+            {
+                "x": 10,
+                "y": 20,
+                "button": "left",
+                "count": 1,
+                "modifier": ["shift"],
+                "modifier_lead": 0.2,
+            },
+        ),
+    ],
+)
+def test_attached_modifiers_lead_what_they_modify(
+    portal_calls: list[tuple[str, tuple[object, ...]]],
+    monkeypatch: pytest.MonkeyPatch,
+    action: str,
+    parameters: dict[str, object],
+) -> None:
+    inputs = input_without_bus(Event())
+    original_wait = inputs.wait
+    waits: list[tuple[float, list[int]]] = []
+    calls: list[int] = []
+
+    def wait(seconds: float = 0) -> None:
+        if seconds:
+            waits.append((seconds, list(inputs.keys)))
+            calls.append(len(portal_calls))
+        original_wait(seconds)
+
+    monkeypatch.setattr(inputs, "wait", wait)
+    inputs.perform(action, cast(InputParameters, parameters))
+    shift = KEYCODES["shift"]
+    # The lead starts once Shift is the only input sent, and ends with Shift
+    # the only input still to release.
+    assert waits[0] == waits[-1] == (0.2, [shift])
+    assert portal_calls[: calls[0]] == [("NotifyKeyboardKeycode", (shift, 1))]
+    assert portal_calls[calls[-1] :] == [("NotifyKeyboardKeycode", (shift, 0))]
 
 
 # R-INPUT-5
@@ -231,6 +277,7 @@ def test_stop_releases_drag_and_modifiers(
                 "y2": 100,
                 "button": button,
                 "modifier": ["ctrl", "shift"],
+                "modifier_lead": 0,
                 "duration": 0,
             },
         )
@@ -260,6 +307,7 @@ def test_invalid_drag_does_not_press_button(
                 "y2": 100,
                 "button": "left",
                 "modifier": ["ctrl"],
+                "modifier_lead": 0,
                 "duration": 1,
             },
         )
@@ -677,7 +725,11 @@ def test_attached_cli_input_retention(
     assert "café 日本語 😀" not in raw
     assert "Shift+a" not in raw
     assert "Ctrl+Shift+a" not in raw
-    assert events[-1]["parameters"] == {"private": True, "hold": 0.05}
+    assert events[-1]["parameters"] == {
+        "private": True,
+        "hold": 0.05,
+        "modifier_lead": 0.05,
+    }
     assert "Ctrl+a" in raw
     assert all(event["returncode"] == 0 for event in events if event["event"] == "end")
     (tmp_path / "fail").touch()

@@ -361,6 +361,7 @@ def test_menu_cancels_held_input(
                     "x2": 100,
                     "y2": 100,
                     "modifier": ["ctrl", "shift"],
+                    "modifier_lead": 0,
                     "button": "left",
                     "duration": 60,
                 },

@@ -76,6 +76,7 @@ def test_defaults_and_screenshot_path_resolution(tmp_path: Path) -> None:
         "button": "left",
         "count": 1,
         "modifier": [],
+        "modifier_lead": 0.05,
         "move_duration": 0.3,
     }
     assert batch.steps[1].parameters["interval"] == 0.08
@@ -155,10 +156,32 @@ def test_invalid_hold(value: object) -> None:
 
 def test_hold_defaults_and_counts_toward_batch_budget() -> None:
     batch = Batch.parse({"steps": [{"action": "key", "chord": "z+Right"}]})
-    assert batch.steps[0].parameters == {"chord": "z+Right", "hold": 0.05}
+    assert batch.steps[0].parameters == {
+        "chord": "z+Right",
+        "hold": 0.05,
+        "modifier_lead": 0.05,
+    }
     assert Batch.parse(batch.parameters()) == batch
     with pytest.raises(ValueError, match="300 seconds"):
         Batch.parse({"steps": [{"action": "key", "chord": "a", "hold": 151}] * 2})
+
+
+# R-INPUT-9
+@pytest.mark.parametrize(
+    "step",
+    [
+        {"action": "key", "chord": "Shift+a", "hold": 0},
+        {"action": "key", "chord": "exclam", "hold": 0},
+        {"action": "click", "x": 1, "y": 1, "modifier": ["ctrl"], "move_duration": 0},
+    ],
+)
+def test_modifier_lead_counts_twice_toward_batch_budget(
+    step: dict[str, object],
+) -> None:
+    with pytest.raises(ValueError, match="300 seconds"):
+        Batch.parse({"steps": [step | {"modifier_lead": 75.1}] * 2})
+    # Without modifiers, the lead adds no pacing.
+    Batch.parse({"steps": [{"action": "key", "chord": "a", "modifier_lead": 300}]})
 
 
 def test_move_duration_counts_toward_batch_budget() -> None:
