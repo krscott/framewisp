@@ -25,6 +25,7 @@ from framewisp.connection import (
 from framewisp.desktop import stop_sharing
 from framewisp.errors import SessionError, recorded_app_exit
 from framewisp.finalization import KEY_CAPTIONS, POINTER_CAPTIONS, CaptionOptions
+from framewisp.headless import run_session
 from framewisp.input_log import log_input
 from framewisp.keys import (
     CLICK_BUTTONS,
@@ -42,7 +43,6 @@ from framewisp.layout import (
     ConsolePanel,
     clip_layout,
 )
-from framewisp.lib import run_session
 from framewisp.pointer import DEFAULT_MOVE_DURATION
 from framewisp.recovery import (
     headless_runner_stopped,

@@ -15,7 +15,7 @@ from framewisp.environment import (
     session_environment_for_run,
     software_rendering,
 )
-from framewisp.lib import app_command
+from framewisp.headless import app_command
 
 
 def test_unwrapped_environment(monkeypatch: pytest.MonkeyPatch) -> None:

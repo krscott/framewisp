@@ -1,4 +1,4 @@
-"""Run one headless app and control it with existing command-line tools."""
+"""The runner of a headless session, which starts its app and serves its requests."""
 
 import json
 import os
