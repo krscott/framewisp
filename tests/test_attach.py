@@ -299,6 +299,8 @@ def test_stop_releases_drag_and_modifiers(
         ("click", {"x": 900, "y": 100, "button": "left", "count": 1}),
         ("drag", {"x1": 10, "y1": 10, "x2": 900, "y2": 100, "duration": 1}),
         ("drag", {"x1": 900, "y1": 10, "x2": 10, "y2": 100, "duration": 1}),
+        ("move", {"x": 900, "y": 100}),
+        ("scroll", {"x": 10, "y": 700, "direction": "up", "ticks": 1}),
     ],
 )
 def test_target_outside_monitor_sends_no_input(

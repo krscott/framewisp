@@ -196,15 +196,15 @@ class AttachedInput:
     def perform(self, request: InputAction) -> None:
         action, p = request.action, cast(InputParameters, request.parameters)
         modifiers = request.modifiers
-        # Reject a target outside the monitor before sending any input. A drag
-        # stays between its endpoints.
+        # Reject a target outside the monitor before sending any input. Drag
+        # steps stay between its endpoints, so checking both covers every step.
         width, height = self.portal.size
-        if action == "drag":
-            targets = [(p["x1"], p["y1"]), (p["x2"], p["y2"])]
-        elif action in {"move", "click", "scroll"}:
-            targets = [(p["x"], p["y"])]
-        else:
-            targets = []
+        parameters = cast(dict[str, int], request.parameters)
+        targets = [
+            (parameters[x], parameters[y])
+            for x, y in (("x", "y"), ("x1", "y1"), ("x2", "y2"))
+            if x in parameters
+        ]
         if any(not (0 <= x < width and 0 <= y < height) for x, y in targets):
             raise ValueError(
                 f"Coordinates must be inside the shared {width}x{height} monitor."
