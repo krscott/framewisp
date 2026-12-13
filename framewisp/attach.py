@@ -500,7 +500,10 @@ def attach_session(
             file=sys.stderr,
         )
         return 1
+    # A word per kind keeps a user used to one share from granting the other.
     if teaching is not None:
+        word, declined = "TEACH", "Teaching not started."
+        prompt = "you understand and want to capture this lesson"
         print(
             "Teaching captures your selected monitor and cursor, without keyboard or pointer control.\n"
             "Video, sampled frames, and notes are saved unredacted, including any visible secrets.\n"
@@ -510,6 +513,8 @@ def attach_session(
             flush=True,
         )
     else:
+        word, declined = "ATTACH", "Not attached."
+        prompt = "the bindings are configured and you understand this access"
         print(
             "This shares a monitor and gives agent commands keyboard and pointer control of your live desktop.\n"
             "Input can reach any focused app. Keep this terminal open; do not background or suspend this command.\n"
@@ -525,20 +530,6 @@ def attach_session(
             "and send input without the desktop dialog. Approving it does not limit them.",
             flush=True,
         )
-    # A word per kind keeps a user used to one share from granting the other.
-    word, declined, prompt = (
-        (
-            "TEACH",
-            "Teaching not started.",
-            "you understand and want to capture this lesson",
-        )
-        if teaching is not None
-        else (
-            "ATTACH",
-            "Not attached.",
-            "the bindings are configured and you understand this access",
-        )
-    )
     try:
         confirmation = input(f"Type {word} to confirm {prompt}: ")
     except (EOFError, KeyboardInterrupt):

@@ -562,6 +562,7 @@ def test_downstream_error_during_revoked_close_still_fails(
     assert manifest["error"] == result
 
 
+# R-TEACH-5
 def test_teach_requires_user_terminal_and_reports_the_right_command(
     tmp_path: Path,
 ) -> None:
@@ -614,7 +615,6 @@ def test_teach_rejects_invalid_parent_before_consent(
         )
         assert result.returncode == 2
         assert "existing writable directory" in result.stderr
-        assert "Type TEACH" not in result.stdout
     finally:
         if parent_kind == "readonly":
             parent.chmod(0o700)

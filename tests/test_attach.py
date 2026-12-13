@@ -69,6 +69,7 @@ from framewisp.release_guard import (
     finish_release_guard,
     start_release_guard,
 )
+from framewisp.teaching import Teaching
 
 
 @pytest.fixture
@@ -615,9 +616,13 @@ def wait_releases(log: Path, count: int) -> list[str]:
     return releases(log)
 
 
-# R-ATTACH-1
+# R-ATTACH-1, R-TEACH-5
+@pytest.mark.parametrize("teach", [False, True])
 def test_background_process_group_cannot_attach(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    teach: bool,
 ) -> None:
     # Stubs model a background job; no terminal is allocated.
     def background_group(_descriptor: int) -> int:
@@ -631,9 +636,11 @@ def test_background_process_group_cannot_attach(
     monkeypatch.setattr(sys, "stdin", Mock(isatty=lambda: True, fileno=lambda: 0))
     monkeypatch.setattr(sys, "stdout", Mock(isatty=lambda: True))
     monkeypatch.setattr("builtins.input", Mock(side_effect=AssertionError))
-    assert attach_session(tmp_path / "session") == 1
+    teaching = Teaching(tmp_path / "lesson", "Show task") if teach else None
+    assert attach_session(tmp_path / "session", teaching=teaching) == 1
     assert "foreground interactive terminal" in capsys.readouterr().err
     assert not (tmp_path / "session").exists()
+    assert not (tmp_path / "lesson").exists()
 
 
 # R-ATTACH-2
@@ -1999,9 +2006,12 @@ def test_terminal_names_stop_methods_before_confirmation(
     [
         ("ATTACH", b"yes\n"),
         ("ATTACH", b"\x04"),
+        ("ATTACH", b"attach\n"),
         ("ATTACH", b"TEACH\n"),
         ("TEACH", b"yes\n"),
         ("TEACH", b"\x04"),
+        ("TEACH", b"teach\n"),
+        ("TEACH", b"TEACH \n"),
         ("TEACH", b"ATTACH\n"),
     ],
     indirect=["terminal_prompt"],
