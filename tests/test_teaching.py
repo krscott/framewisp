@@ -614,7 +614,7 @@ def test_teach_rejects_invalid_parent_before_consent(
         )
         assert result.returncode == 2
         assert "existing writable directory" in result.stderr
-        assert "ATTACH" not in result.stdout
+        assert "Type TEACH" not in result.stdout
     finally:
         if parent_kind == "readonly":
             parent.chmod(0o700)

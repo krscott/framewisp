@@ -52,7 +52,7 @@ speed guarantee.
 
 Ask the user to run `framewisp SESSION teach DIRECTORY --goal 'TASK'` in a
 foreground desktop terminal. DIRECTORY must be new and its parent must exist.
-The user reads the capture notice, types `ATTACH`, and approves one monitor in
+The user reads the capture notice, types `TEACH`, and approves one monitor in
 the screen-sharing dialog. Do not allocate a PTY or bypass interactive consent.
 Teaching requests no keyboard or pointer access. A teaching session refuses every
 command except `screenshot` and `teach-note`; normal control requires a separate

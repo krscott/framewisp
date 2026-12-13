@@ -309,7 +309,7 @@ desktop terminal:
 framewisp teaching teach ./customer-lesson --goal 'Update a customer and verify the saved changes'
 ```
 
-Choose a new lesson directory. Read the instructions, type `ATTACH`, and select
+Choose a new lesson directory. Read the instructions, type `TEACH`, and select
 one monitor in the desktop's screen sharing dialog. Teaching requests no keyboard or
 pointer access; the teaching session refuses agent mouse and keyboard commands.
 It prints `Teaching session ready:` once it saves its first frame. Perform the task normally, then

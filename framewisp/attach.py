@@ -525,17 +525,26 @@ def attach_session(
             "and send input without the desktop dialog. Approving it does not limit them.",
             flush=True,
         )
-    declined = "Teaching not started." if teaching is not None else "Not attached."
-    try:
-        confirmation = input(
-            "Type ATTACH to confirm you understand and want to capture this lesson: "
-            if teaching is not None
-            else "Type ATTACH to confirm the bindings are configured and you understand this access: "
+    # A word per kind keeps a user used to one share from granting the other.
+    word, declined, prompt = (
+        (
+            "TEACH",
+            "Teaching not started.",
+            "you understand and want to capture this lesson",
         )
+        if teaching is not None
+        else (
+            "ATTACH",
+            "Not attached.",
+            "the bindings are configured and you understand this access",
+        )
+    )
+    try:
+        confirmation = input(f"Type {word} to confirm {prompt}: ")
     except (EOFError, KeyboardInterrupt):
         print(f"\n{declined}")
         return 1
-    if confirmation != "ATTACH":
+    if confirmation != word:
         print(declined)
         return 1
     if not foreground_terminal(sys.stdin.fileno()):

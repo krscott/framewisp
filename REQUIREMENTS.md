@@ -469,6 +469,12 @@ investigate or ask; never invent a rationale.
 
   Rationale: A partial lesson can still help, but must not look complete.
 
+- **R-TEACH-5** [test] Teaching starts only from a foreground interactive
+  terminal after the user types `TEACH` exactly.
+
+  Rationale: A word that differs from attach's keeps a user who is used to
+  starting one kind of desktop share from granting the other out of habit.
+
 ## Session requests (CONTROL)
 
 - **R-CONTROL-1** [test] A malformed request on the command socket gets an
