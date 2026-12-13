@@ -195,8 +195,9 @@ investigate or ask; never invent a rationale.
   a tap works without a flag.
 
 - **R-INPUT-9** [test] By default, a modifier goes down at least 0.05 seconds
-  before the keys or button it modifies and comes up at least 0.05 seconds after
-  them, in headless and attached sessions. `--modifier-lead` changes that time, and 0 removes it.
+  before the keys or button it modifies and comes up at least 0.05 seconds
+  after them, in headless and attached sessions. `--modifier-lead` changes that
+  time, and 0 removes it.
 
   Rationale: Apps that poll input once per frame must see the modifier already
   held. Otherwise Dolphin reads Shift+F8 as both F8 (load state) and Shift+F8

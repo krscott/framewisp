@@ -166,15 +166,8 @@ class AttachedInput:
         self.portal.input("NotifyPointerButton", "iu", number, int(pressed))
         (self.buttons.add if pressed else self.buttons.discard)(number)
 
-    def check(self, x: int, y: int) -> None:
-        if not (0 <= x < self.portal.size[0] and 0 <= y < self.portal.size[1]):
-            raise ValueError(
-                f"Coordinates must be inside the shared {self.portal.size[0]}x{self.portal.size[1]} monitor."
-            )
-
     def move(self, x: int, y: int) -> None:
         self.wait()
-        self.check(x, y)
         self.portal.input(
             "NotifyPointerMotionAbsolute", "udd", self.portal.node, float(x), float(y)
         )
@@ -203,12 +196,19 @@ class AttachedInput:
     def perform(self, request: InputAction) -> None:
         action, p = request.action, cast(InputParameters, request.parameters)
         modifiers = request.modifiers
-        # Reject a target outside the monitor before holding any modifier.
-        if action == "click":
-            self.check(p["x"], p["y"])
-        elif action == "drag":
-            self.check(p["x1"], p["y1"])
-            self.check(p["x2"], p["y2"])
+        # Reject a target outside the monitor before sending any input. A drag
+        # stays between its endpoints.
+        width, height = self.portal.size
+        if action == "drag":
+            targets = [(p["x1"], p["y1"]), (p["x2"], p["y2"])]
+        elif action in {"move", "click", "scroll"}:
+            targets = [(p["x"], p["y"])]
+        else:
+            targets = []
+        if any(not (0 <= x < width and 0 <= y < height) for x, y in targets):
+            raise ValueError(
+                f"Coordinates must be inside the shared {width}x{height} monitor."
+            )
         try:
             for modifier in modifiers:
                 self.key(KEYCODES[modifier], True)

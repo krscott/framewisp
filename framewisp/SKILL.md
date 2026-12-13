@@ -200,7 +200,8 @@ written and come up in reverse. Long holds can repeat keys, so keep the default 
 text fields and menus. For a shortcut that quits the app, use `--hold 0`, or
 `"hold": 0` in a batch, plus `--modifier-lead 0` or `"modifier_lead": 0` if it has
 modifiers; an app that exits during the hold can make the command or
-step fail. One key cannot be tapped while another stays held.
+step fail. Without the lead, an app that polls once per frame can miss the
+modifier. One key cannot be tapped while another stays held.
 
 `key`, `click`, and `drag` hold modifiers for 0.05 seconds before the rest of
 the input and after it, so apps that poll once per frame, such as emulators,

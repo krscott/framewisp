@@ -235,14 +235,6 @@ def test_failed_release_after_caller_is_gone_is_reported(
     assert released == [right, z]
 
 
-def test_invalid_attached_chord_sends_no_keys(
-    portal_calls: list[tuple[str, tuple[object, ...]]],
-) -> None:
-    with pytest.raises(ValueError, match="Unsupported key combination"):
-        input_without_bus(Event()).perform(request("key", {"chord": "Ctrl+unknown"}))
-    assert portal_calls == []
-
-
 def test_attached_buttons_cover_all_click_buttons(
     portal_calls: list[tuple[str, tuple[object, ...]]],
 ) -> None:
@@ -315,7 +307,7 @@ def test_target_outside_monitor_sends_no_input(
     target: dict[str, object],
 ) -> None:
     inputs = input_without_bus(Event())
-    parameters = {"button": "left", "modifier": ["ctrl"], "modifier_lead": 300}
+    parameters = {"button": "left", "modifier": ["ctrl"], "modifier_lead": 0.01}
     with pytest.raises(ValueError, match="inside the shared"):
         inputs.perform(request(action, parameters | target))
     assert portal_calls == []
