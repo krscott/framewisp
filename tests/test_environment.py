@@ -12,9 +12,10 @@ from framewisp.environment import (
     caller_environment,
     configured_fonts,
     sanitized_environment,
+    session_environment_for_run,
     software_rendering,
 )
-from framewisp.lib import app_command, session_environment_for_run
+from framewisp.lib import app_command
 
 
 def test_unwrapped_environment(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -219,3 +219,35 @@ def sanitized_environment(
         directory.mkdir(mode=0o700)
         (directory / "settings.ini").write_text(GTK_SETTINGS)
     return fixed_fonts(result, fonts=fonts)
+
+
+def session_environment_for_run(
+    runtime_dir: Path, source: dict[str, str]
+) -> dict[str, str]:
+    env = source.copy()
+    for key in (
+        "DISPLAY",
+        "XAUTHORITY",
+        "WAYLAND_DISPLAY",
+        "SWAYSOCK",
+        "DBUS_SESSION_BUS_ADDRESS",
+        "DBUS_STARTER_ADDRESS",
+        "DBUS_STARTER_BUS_TYPE",
+        "AT_SPI_BUS_ADDRESS",
+        "GTK_A11Y",
+        "NO_AT_BRIDGE",
+    ):
+        env.pop(key, None)
+    env.update(
+        XDG_RUNTIME_DIR=str(runtime_dir),
+        WLR_BACKENDS="headless",
+        WLR_RENDERER="pixman",
+        WLR_LIBINPUT_NO_DEVICES="1",
+        GDK_BACKEND="wayland",
+        QT_QPA_PLATFORM="wayland",
+        GSK_RENDERER="cairo",
+    )
+    # Lets Chromium connect to the session's accessibility bus on a headless
+    # host. A caller's own value, such as 0, wins.
+    env.setdefault("ACCESSIBILITY_ENABLED", "1")
+    return env
