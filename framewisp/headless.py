@@ -1,0 +1,392 @@
+"""The runner of a headless session, which starts its app and serves its requests."""
+
+import json
+import os
+import shutil
+import signal
+import socket
+import sys
+import time
+from contextlib import ExitStack
+from dataclasses import replace
+from pathlib import Path
+from threading import Event
+from types import FrameType
+
+from framewisp.connection import HeadlessSessionMetadata, reply
+from framewisp.console import ConsoleCapture, app_output
+from framewisp.display_startup import (
+    keep_input_devices,
+    start_buses,
+    start_sway,
+    start_wayvnc,
+    wait_for_x11,
+)
+from framewisp.environment import (
+    caller_environment,
+    compositor_rendering,
+    configured_drivers,
+    configured_fonts,
+    fixed_fonts,
+    sanitized_environment,
+    session_environment_for_run,
+    software_rendering,
+)
+from framewisp.errors import SessionError, app_exit_message, log_failure
+from framewisp.finalization import CaptionOptions
+from framewisp.inputs import InputWorker
+from framewisp.layout import ConsolePanel
+from framewisp.private_portal import PortalPrograms, configured_portal
+from framewisp.processes import managed_process
+from framewisp.recording import Recording
+from framewisp.recovery import (
+    JOURNAL,
+    headless_runtime_dir,
+    refuse_unrecovered_session,
+    session_lock,
+)
+from framewisp.screenshots import batch_screenshot
+from framewisp.session_requests import handle_session_command
+from framewisp.sessions import create_session_dir, new_file_error
+
+
+def app_command(command: list[str], env: dict[str, str]) -> list[str]:
+    """Make the bundled demo app available to nix run without changing the app PATH."""
+    if (
+        command[0] == "framewisp-demo"
+        and shutil.which(
+            "framewisp-demo", path=env.get("PATH", os.defpath) or os.curdir
+        )
+        is None
+    ):
+        if demo_app := shutil.which("framewisp-demo"):
+            return [demo_app, *command[1:]]
+    return command
+
+
+def run_session(
+    session_dir: Path,
+    command: list[str],
+    *,
+    clip_destination: Path | None = None,
+    captions: CaptionOptions = CaptionOptions(),
+    click_pings: bool = True,
+    console_panel: ConsolePanel | None = None,
+    compact: bool = False,
+    size: tuple[int, int] = (1280, 720),
+    x11: bool = False,
+    real_env: bool = False,
+) -> int:
+    fonts = configured_fonts(os.environ)
+    if fonts is None:
+        raise SessionError(
+            "run requires FRAMEWISP_FONTCONFIG_FILE, a Fontconfig file that selects "
+            "a fixed set of fonts. Use the Nix package or nix develop, or set it to "
+            "your own file. Pointing it at the host's fonts.conf works, but output "
+            "can then differ between hosts."
+        )
+    portal = configured_portal(os.environ)
+    if portal is None:
+        raise SessionError(
+            "run requires xdg-desktop-portal and xdg-desktop-portal-gtk, which open "
+            "the app's file dialogs. Use the Nix package or nix develop, or install "
+            "both and set FRAMEWISP_PORTAL and FRAMEWISP_PORTAL_GTK to the paths of "
+            "the programs, which are often in /usr/libexec or /usr/lib."
+        )
+    drivers = configured_drivers(os.environ)
+    if drivers is None and not real_env:
+        raise SessionError(
+            "run requires FRAMEWISP_SOFTWARE_DRIVERS, a directory of Mesa software "
+            "drivers for Vulkan and OpenGL apps. Use the Nix package or nix develop, "
+            "or set it to a directory that links to Mesa's vulkan/lvp_icd.json, "
+            "egl/50_mesa.json, glx/libGLX_mesa.so.0 and dri/swrast_dri.so. "
+            "--real-env uses the host's drivers instead."
+        )
+    session_dir = session_dir.resolve()
+    if clip_destination is not None:
+        clip_destination = clip_destination.resolve()
+        error = new_file_error(session_dir, clip_destination, "clip destination")
+        if error is not None:
+            raise SessionError(error)
+    create_session_dir(session_dir)
+    with session_lock(session_dir) as lock:
+        refuse_unrecovered_session(session_dir)
+        return _run_session(
+            session_dir,
+            command,
+            lock=lock,
+            clip_destination=clip_destination,
+            captions=captions,
+            click_pings=click_pings,
+            console_panel=console_panel,
+            compact=compact,
+            size=size,
+            x11=x11,
+            fonts=fonts,
+            portal=portal,
+            drivers=drivers,
+            real_env=real_env,
+        )
+
+
+def _run_session(
+    session_dir: Path,
+    command: list[str],
+    *,
+    lock: int,
+    clip_destination: Path | None,
+    captions: CaptionOptions,
+    click_pings: bool,
+    console_panel: ConsolePanel | None,
+    compact: bool,
+    size: tuple[int, int],
+    x11: bool,
+    fonts: str,
+    portal: PortalPrograms,
+    drivers: Path | None,
+    real_env: bool,
+) -> int:
+    """Run the session. Only the real environment works without drivers."""
+    metadata_path = session_dir / "session.json"
+    # Only metadata of an attached or teaching session that is over can remain here.
+    metadata_path.unlink(missing_ok=True)
+
+    (session_dir / "app-exit.json").unlink(missing_ok=True)
+    (session_dir / "inputs.jsonl").write_text("", encoding="utf-8")
+    (session_dir / "activity.jsonl").write_text("", encoding="utf-8")
+    stop = Event()
+    stop_connection: socket.socket | None = None
+    shutdown_error: str | None = None
+    recording: Recording | None = None
+
+    def request_stop(signum: int, frame: FrameType | None) -> None:
+        stop.set()
+
+    previous_handlers = {
+        sig: signal.signal(sig, request_stop) for sig in (signal.SIGINT, signal.SIGTERM)
+    }
+    try:
+        with (
+            headless_runtime_dir(session_dir, lock) as runtime_dir,
+            ExitStack() as stack,
+        ):
+            directory = str(runtime_dir)
+            # Compositor title bars must not use the caller's fonts either.
+            env = fixed_fonts(
+                session_environment_for_run(runtime_dir, dict(os.environ)), fonts=fonts
+            )
+            # An empty path selects the compositor's built-in cursor, not the caller's.
+            env["XCURSOR_PATH"] = ""
+            caller_env = caller_environment()
+            sanitized = sanitized_environment(runtime_dir, caller_env, fonts=fonts)
+            if drivers is not None:
+                env = compositor_rendering(env, drivers=drivers)
+                sanitized = software_rendering(sanitized, drivers=drivers, x11=x11)
+            app_env = session_environment_for_run(
+                runtime_dir, caller_env if real_env else sanitized
+            )
+            # File dialogs always keep framewisp's settings, but open in the app's home.
+            portal_env = session_environment_for_run(runtime_dir, sanitized)
+            portal_env["HOME"] = app_env.get("HOME") or sanitized["HOME"]
+            for process_env in (env, app_env, portal_env):
+                process_env["FRAMEWISP_SESSION_LOCK_FD"] = str(lock)
+                process_env["FRAMEWISP_RUNTIME_DIRECTORY"] = directory
+            compositor = stack.enter_context(
+                start_sway(
+                    runtime_dir,
+                    log=session_dir / "sway.log",
+                    env=env,
+                    stop=stop,
+                    size=size,
+                    x11=x11,
+                )
+            )
+            if compositor is None:
+                return 0
+            sway, display = compositor
+            env["WAYLAND_DISPLAY"] = display
+            x11_display = None
+            if x11:
+                x11_display = wait_for_x11(
+                    runtime_dir, process=sway, log=session_dir / "sway.log", stop=stop
+                )
+                if x11_display is None:
+                    return 0
+            for process_env in (app_env, portal_env):
+                if x11_display is None:
+                    process_env["WAYLAND_DISPLAY"] = display
+                else:
+                    process_env.update(
+                        DISPLAY=x11_display,
+                        XAUTHORITY="/dev/null",
+                        GDK_BACKEND="x11",
+                        QT_QPA_PLATFORM="xcb",
+                        SDL_VIDEODRIVER="x11",
+                    )
+            buses = start_buses(
+                stack,
+                runtime_dir,
+                session_dir,
+                env,
+                app_env,
+                portal_env,
+                portal,
+                stop,
+            )
+            if buses is None:
+                return 0
+
+            vnc = stack.enter_context(
+                start_wayvnc(
+                    runtime_dir, log=session_dir / "wayvnc.log", env=env, stop=stop
+                )
+            )
+            if vnc is None:
+                return 0
+            input_client = stack.enter_context(keep_input_devices(runtime_dir, stop))
+
+            support_processes = buses | {"sway": sway, "wayvnc": vnc}
+            console_capture = ConsoleCapture(session_dir)
+            output = stack.enter_context(app_output(console_capture))
+            recording = Recording(session_dir, env, stop, size, console_capture)
+            stack.callback(recording.close)
+            if clip_destination is not None:
+                error = recording.start(
+                    clip_destination,
+                    captions=captions,
+                    click_pings=click_pings,
+                    console_panel=console_panel,
+                    compact=compact,
+                )
+                if error is not None:
+                    if stop.is_set():
+                        return 0
+                    raise SessionError(error)
+
+            command = app_command(command, app_env)
+            # Drain final app bytes before finalizing the last clip.
+            stack.callback(console_capture.wait)
+            stack.callback(output.close)
+            app = stack.enter_context(
+                managed_process(
+                    command, log=session_dir / "app.log", env=app_env, output=output
+                )
+            )
+            command_socket = runtime_dir / "command.sock"
+            listener = stack.enter_context(socket.socket(socket.AF_UNIX))
+            listener.bind(str(command_socket))
+            listener.listen()
+            listener.settimeout(0.1)
+            session = HeadlessSessionMetadata(
+                session_directory=session_dir,
+                command_socket=command_socket,
+                runtime_directory=runtime_dir,
+                accessibility_bus=env["AT_SPI_BUS_ADDRESS"],
+                wayland_display=display,
+                width=size[0],
+                height=size[1],
+                x11_display=x11_display,
+                clip_destination=None,
+            )
+            inputs = InputWorker(
+                session,
+                input_client,
+                stop,
+                caption_capture=recording.caption_capture,
+                screenshot=lambda path, cancelled: batch_screenshot(
+                    session, recording, path, cancelled
+                ),
+            )
+            stack.callback(inputs.close)
+
+            def write_metadata() -> None:
+                assert recording is not None
+                processes = support_processes | {"app": app}
+                if recording.process is not None:
+                    processes["recorder"] = recording.process
+                current = replace(session, clip_destination=recording.clip_destination)
+                temporary = session_dir / ".session.json"
+                temporary.write_text(
+                    json.dumps(
+                        current.to_json(
+                            {name: process.pid for name, process in processes.items()}
+                        )
+                    )
+                    + "\n"
+                )
+                # Keep metadata reads complete while recording commands update it.
+                temporary.replace(metadata_path)
+
+            def status() -> dict[str, object]:
+                assert recording is not None
+                return {
+                    "session_directory": str(session_dir),
+                    "status": "running",
+                    "backend": "x11" if x11 else "wayland",
+                    "wayland_display": display,
+                    "x11_display": x11_display,
+                    "width": size[0],
+                    "height": size[1],
+                    "app": {"pid": app.pid, "running": app.poll() is None},
+                    "recording": (
+                        {
+                            "clip_destination": str(recording.clip_destination),
+                            "pid": recording.process.pid,
+                            "running": recording.process.poll() is None,
+                        }
+                        if recording.process is not None
+                        else None
+                    ),
+                }
+
+            write_metadata()
+            print(f"Session ready: {session_dir}", flush=True)
+            while not stop.is_set():
+                console_capture.check()
+                result = app.poll()
+                if result is not None:
+                    temporary = session_dir / ".app-exit.json"
+                    temporary.write_text(
+                        json.dumps({"returncode": result, "time": time.time()}) + "\n"
+                    )
+                    temporary.replace(session_dir / "app-exit.json")
+                    print(
+                        app_exit_message(session_dir, result),
+                        file=sys.stderr,
+                        flush=True,
+                    )
+                    return result if result >= 0 else 128 - result
+                monitored = support_processes.copy()
+                if recording.process is not None:
+                    monitored["recorder"] = recording.process
+                for name, process in monitored.items():
+                    if process.poll() is not None:
+                        raise log_failure(
+                            f"{name} exited", session_dir / (name + ".log")
+                        )
+                stop_connection = handle_session_command(
+                    listener, recording, write_metadata, status, inputs
+                )
+                if stop_connection is not None:
+                    stop.set()
+            return 0
+    except BaseException as error:
+        # A stop caller must not receive success when shutdown or encoding failed.
+        shutdown_error = str(error)
+        raise
+    finally:
+        if not (session_dir / JOURNAL).exists():
+            metadata_path.unlink(missing_ok=True)
+        for sig, handler in previous_handlers.items():
+            signal.signal(sig, handler)
+        if stop_connection is not None:
+            with stop_connection:
+                reply(
+                    stop_connection,
+                    error=shutdown_error,
+                    data={
+                        "session_directory": str(session_dir),
+                        "status": "stopped",
+                        "clip": recording.last_summary if recording else None,
+                    },
+                )

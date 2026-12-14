@@ -22,10 +22,10 @@ from framewisp.connection import (
     HeadlessSessionMetadata,
     parse_session_metadata,
     read_session_metadata,
+    session_command,
 )
 from framewisp.input_log import log_input as original_log_input
 from framewisp.layout import ConsolePanel
-from framewisp.lib import session_command
 
 
 def headless_metadata(session_dir: Path, **overrides: object) -> dict[str, object]:
@@ -1345,7 +1345,7 @@ def test_screenshot_reads_session_metadata_once_after_delay(
 
     monkeypatch.setattr(Path, "read_text", counted_read_text)
     monkeypatch.setattr(time, "sleep", record_sleep)
-    monkeypatch.setattr("framewisp.lib.display_command", fake_display_command)
+    monkeypatch.setattr("framewisp.screenshots.display_command", fake_display_command)
     monkeypatch.setattr(
         sys,
         "argv",
