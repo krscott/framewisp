@@ -17,6 +17,7 @@ from framewisp.layout import ConsolePanel
 from framewisp.recording import (
     ClipProbe,
     Recording,
+    clip_summary,
     filter_recorder_output,
     recorder_output,
 )
@@ -325,3 +326,10 @@ def test_recorder_output_does_not_wait_forever_for_inherited_writer(
     finally:
         if duplicate is not None:
             os.close(duplicate)
+
+
+def test_inspecting_a_missing_non_utf8_clip_is_a_session_error(
+    tmp_path: Path,
+) -> None:
+    with pytest.raises(SessionError, match="Could not inspect clip"):
+        clip_summary(tmp_path / "\udc80gone.mp4", env=dict(os.environ))

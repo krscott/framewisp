@@ -2,7 +2,6 @@
 
 import errno
 import json
-import os
 import socket
 import sys
 from collections.abc import Callable, Iterator
@@ -17,7 +16,7 @@ from framewisp.actions import InputAction
 from framewisp.console import ConsoleCapture
 from framewisp.errors import SessionError, display_command
 from framewisp.inputs import InputWorker
-from framewisp.recording import Recording, clip_summary
+from framewisp.recording import Recording
 from framewisp.session_requests import RecordStart, handle_session_command, parse_batch
 
 SECRET = "typed secret"
@@ -256,10 +255,3 @@ def test_tool_error_naming_a_non_utf8_path_stays_a_session_error(
             display="wayland-1",
             timeout=5,
         )
-
-
-def test_inspecting_a_missing_non_utf8_clip_is_a_session_error(
-    tmp_path: Path,
-) -> None:
-    with pytest.raises(SessionError, match="Could not inspect clip"):
-        clip_summary(tmp_path / "\udc80gone.mp4", env=dict(os.environ))

@@ -1,4 +1,4 @@
-"""Resolve CLI session names and create session directories."""
+"""Resolve session names, create session directories and refuse their reserved paths."""
 
 import os
 import subprocess

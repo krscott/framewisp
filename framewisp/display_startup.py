@@ -1,4 +1,4 @@
-"""Starting the managed processes that provide a headless session's display."""
+"""Starting what a headless session's app needs: the compositor, buses and VNC input."""
 
 import os
 import shlex
