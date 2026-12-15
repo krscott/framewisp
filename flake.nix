@@ -49,6 +49,16 @@
             pillow
             pytest
             pygobject-stubs
+            # PyWayland's bundled protocols omit the two image capture extensions.
+            (pywayland.overridePythonAttrs (old: {
+              postInstall = (old.postInstall or "") + ''
+                staging=${pkgs.wayland-protocols}/share/wayland-protocols/staging
+                python -m pywayland.scanner -o generated -i \
+                  ${pkgs.wayland-scanner}/share/wayland/wayland.xml \
+                  "$staging"/ext-{foreign-toplevel-list,image-capture-source,image-copy-capture}/*.xml
+                cp -r generated/ext_image_* "$out/${pkgs.python3.sitePackages}/pywayland/protocol/"
+              '';
+            }))
           ]
           ++ pkgs.framewisp.propagatedBuildInputs
           ++ pkgs.framewisp.nativeBuildInputs

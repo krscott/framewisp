@@ -10,6 +10,8 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Generator
+from contextlib import contextmanager
 from pathlib import Path
 
 from PIL import Image
@@ -29,6 +31,30 @@ def matches(image: Image.Image, value: int) -> bool:
         ):
             return False
     return True
+
+
+@contextmanager
+def running_target(
+    command: list[str], session: Path
+) -> Generator[subprocess.Popen[bytes]]:
+    # Let the benchmark translate terminal hangup into a graceful SIGTERM.
+    with subprocess.Popen(
+        command, stdout=subprocess.DEVNULL, start_new_session=True
+    ) as process:
+        try:
+            deadline = time.monotonic() + 20
+            while not (session / "session.json").exists():
+                if process.poll() is not None or time.monotonic() > deadline:
+                    raise RuntimeError("Headless session did not start")
+                time.sleep(0.01)
+            yield process
+        finally:
+            process.terminate()
+            try:
+                process.wait(timeout=20)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                raise
 
 
 def measure(
@@ -67,47 +93,31 @@ def measure(
 
     timings: list[dict[str, float]] = []
     captures: list[int] = []
-    # Let the benchmark translate terminal hangup into a graceful SIGTERM.
-    with subprocess.Popen(
-        command, stdout=subprocess.DEVNULL, start_new_session=True
-    ) as process:
-        try:
-            deadline = time.monotonic() + 20
-            while not (session / "session.json").exists():
-                if process.poll() is not None or time.monotonic() > deadline:
-                    raise RuntimeError("Headless session did not start")
-                time.sleep(0.01)
-            client = Client(session) if use_python else None
-            width, height, _ = wait_for(initial)
-            for index in range(samples + 1):
-                if process.poll() is not None:
-                    raise RuntimeError("Latency target exited")
-                start = time.perf_counter_ns()
-                if client is None:
-                    run("click", str(width // 2), str(height // 2))
-                else:
-                    client.click(width // 2, height // 2)
-                clicked = time.perf_counter_ns()
-                w, h, attempts = wait_for(initial + index + 1)
-                end = time.perf_counter_ns()
-                if (w, h) != (width, height):
-                    raise RuntimeError("Display size changed during benchmark")
-                if index:
-                    captures.append(attempts)
-                    timings.append(
-                        dict(
-                            click=(clicked - start) / 1e6,
-                            screenshot_and_verify=(end - clicked) / 1e6,
-                            total=(end - start) / 1e6,
-                        )
+    with running_target(command, session) as process:
+        client = Client(session) if use_python else None
+        width, height, _ = wait_for(initial)
+        for index in range(samples + 1):
+            if process.poll() is not None:
+                raise RuntimeError("Latency target exited")
+            start = time.perf_counter_ns()
+            if client is None:
+                run("click", str(width // 2), str(height // 2))
+            else:
+                client.click(width // 2, height // 2)
+            clicked = time.perf_counter_ns()
+            w, h, attempts = wait_for(initial + index + 1)
+            end = time.perf_counter_ns()
+            if (w, h) != (width, height):
+                raise RuntimeError("Display size changed during benchmark")
+            if index:
+                captures.append(attempts)
+                timings.append(
+                    dict(
+                        click=(clicked - start) / 1e6,
+                        screenshot_and_verify=(end - clicked) / 1e6,
+                        total=(end - start) / 1e6,
                     )
-        finally:
-            process.terminate()
-            try:
-                process.wait(timeout=20)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                raise
+                )
 
     summary: dict[str, dict[str, float]] = {}
     for name in timings[0]:
