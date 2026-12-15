@@ -94,9 +94,14 @@ def _response(connection: socket.socket) -> Generator[tuple[object, int | None]]
             message.extend(data)
             if len(message) >= MAX_MESSAGE and b"\n" not in message:
                 raise ValueError("Oversized stream reply")
-        reply = parse_request_fields(bytes(message))
+        # A terminal capture error can arrive in the same read as the ready
+        # or timeout reply. Preserve the cause when both lines are complete.
+        lines = bytes(message).split(b"\n")
+        reply = parse_request_fields(lines[-2])
         if reply["error"] is not None:
             raise SessionError(str(reply["error"]))
+        if len(lines) != 2 or lines[-1]:
+            raise ValueError("Unexpected data after stream reply")
         yield reply["data"], descriptors[0] if descriptors else None
 
 
@@ -165,7 +170,12 @@ class Stream:
                     (json.dumps(dict(condition, deadline_ns=deadline)) + "\n").encode()
                 )
             with _response(connection) as (data, fd):
-                if data is None and fd is None and deadline is not None:
+                if (
+                    data is None
+                    and fd is None
+                    and deadline is not None
+                    and time.monotonic_ns() >= deadline
+                ):
                     return None
                 if not isinstance(data, dict) or fd is None:
                     raise ValueError("Expected a frame and one descriptor")

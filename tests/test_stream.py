@@ -411,12 +411,23 @@ def test_resize_ends_stream_only(private_display: HeadlessSessionMetadata) -> No
         counter(restored, 21846)
 
 
-def test_unbounded_wait_cannot_time_out() -> None:
+def test_capture_error_queued_after_timeout() -> None:
+    client, server = socket.socketpair()
+    with client, server:
+        server.sendall(
+            b'{"data":null,"error":null}\n' b'{"data":null,"error":"Capture stopped"}\n'
+        )
+        with pytest.raises(SessionError, match="Capture stopped"):
+            Stream(client, (1, 1)).captured_after(1, timeout=0)
+
+
+@pytest.mark.parametrize("timeout", [None, 30])
+def test_wait_cannot_time_out_early(timeout: float | None) -> None:
     client, server = socket.socketpair()
     with client, server:
         server.sendall(b'{"data":null,"error":null}\n')
         with pytest.raises(SessionError):
-            Stream(client, (1, 1)).captured_after(1)
+            Stream(client, (1, 1)).captured_after(1, timeout=timeout)
 
 
 # R-STREAM-1
