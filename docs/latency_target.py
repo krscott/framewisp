@@ -20,10 +20,15 @@ def main() -> None:
     # pygobject-stubs lacks annotations for the GTK 4.10 loader.
     colors.load_from_data(  # type: ignore[no-untyped-call]
         b".zero { background: #202020; } .one { background: #dedede; }"
+        b".probe { background: #12649a; }"
     )
     Gtk.StyleContext.add_provider_for_display(
         window.get_display(), colors, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
     )
+    animate = "--animate-on-click" in sys.argv
+    if animate:
+        # Distinct color channels expose pixel format mistakes in the capture probe.
+        window.add_css_class("probe")
     strip = Gtk.Box(homogeneous=True)
     strip.set_direction(Gtk.TextDirection.LTR)
     strip.set_valign(Gtk.Align.CENTER)
@@ -37,10 +42,18 @@ def main() -> None:
         for index, cell in enumerate(cells):
             cell.set_css_classes(["one" if value & (1 << index) else "zero"])
 
-    def increment(_click: Gtk.GestureClick, _count: int, _x: float, _y: float) -> None:
+    def tick(*_args: object) -> bool:
         nonlocal value
         value += 1
         paint()
+        return True
+
+    def increment(_click: Gtk.GestureClick, _count: int, _x: float, _y: float) -> None:
+        if animate:
+            window.remove_controller(click)
+            window.add_tick_callback(tick)
+        else:
+            tick()
 
     click = Gtk.GestureClick()
     click.set_button(1)

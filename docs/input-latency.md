@@ -167,3 +167,28 @@ Keep the target unobscured and do not use the desktop during the run.
 The benchmark checks the counter before each click, but another window could
 intercept input after a check. It writes full monitor screenshots in a temporary
 directory removed on normal exit. Stop sharing separately after the run.
+
+## Headless capture source
+
+In `nix develop`, run the following command from the repository root. The
+probe uses the image capture bindings in PyWayland 0.4.19 or newer.
+
+```sh
+python docs/benchmark_capture.py --width 1920 --height 1080 --samples 120 > capture.json
+```
+
+The probe starts its own private Sway session. It requests full-buffer copies
+via `ext-image-copy-capture-v1` into one reusable XRGB8888 shared memory buffer
+(little-endian BGRx bytes). With the pointer centered, it compares the first
+capture to a `grim` screenshot and rejects extra colors such as a visible
+cursor. Recording can add the cursor to both images even when cursor painting
+is disabled. The probe runs without recording. It counts additional frames for
+one idle second, then clicks the GTK counter to advance it on every GTK tick.
+
+The JSON includes counter values decoded from pixels, compositor presentation
+times and Python receipt times in monotonic nanoseconds. `fps` counts delivered
+frames per second of presentation time. `changed_fps` counts transitions between
+different counter values over that interval. `max_gap_ms` measures the longest
+presentation interval. `age_ms` summarizes the time from presentation to the
+Wayland ready callback. These source measurements exclude subscriber delivery,
+input latency and image encoding. The probe applies no frame rate cap.

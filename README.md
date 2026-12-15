@@ -1447,6 +1447,8 @@ metadata or script entry points in an existing virtual environment, run
 Nix is optional. For manual setup, install the native dependencies listed above,
 GStreamer 1.0 and its introspection data, and Just. Building PyGObject with pip
 also needs the Python, Cairo, and GObject Introspection development packages.
+If pip builds PyWayland from source, install `pkg-config`, the Wayland
+development files and `wayland-protocols` with the image capture extensions.
 Then create and activate a virtual environment:
 
 ```sh
