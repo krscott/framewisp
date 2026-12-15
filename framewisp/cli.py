@@ -10,23 +10,21 @@ from typing import cast
 
 from framewisp import inspection_limits as limits
 from framewisp.batch import Batch
+from framewisp.client import read_session, send_input
 from framewisp.compact import PADDING_AFTER, PADDING_BEFORE
 from framewisp.connection import (
     MAX_REQUEST_BYTES,
     TEACHING_COMMANDS,
     DesktopSessionMetadata,
     SessionMetadata,
-    read_session_metadata,
     request_desktop,
     session_command,
-    session_disconnected,
     teaching_refusal,
 )
 from framewisp.desktop import stop_sharing
-from framewisp.errors import SessionError, recorded_app_exit
+from framewisp.errors import SessionError
 from framewisp.finalization import KEY_CAPTIONS, POINTER_CAPTIONS, CaptionOptions
 from framewisp.headless import run_session
-from framewisp.input_log import log_input
 from framewisp.keys import (
     CLICK_BUTTONS,
     DEFAULT_KEY_HOLD,
@@ -546,20 +544,10 @@ def main() -> None:
     if args.command == "screenshot" and args.delay:
         # Wait first, so that the single read below sees the session the screenshot shows.
         time.sleep(args.delay)
-    exit_message = recorded_app_exit(session_dir)
-    if exit_message is not None:
-        if headless_runner_stopped(session_dir):
-            exit_message = f"{exit_message}\n{stopped_runner_message(session_dir)}"
-        parser.exit(1, exit_message + "\n")
-    session = read_session_metadata(session_dir)
-    if isinstance(session, str):
-        if session == session_disconnected(session_dir) and headless_runner_stopped(
-            session_dir
-        ):
-            parser.exit(
-                1, f"Session {session_dir}: {stopped_runner_message(session_dir)}\n"
-            )
-        parser.exit(1, session + "\n")
+    try:
+        session = read_session(session_dir)
+    except SessionError as error:
+        parser.exit(1, f"{error}\n")
     if (
         isinstance(session, DesktopSessionMetadata)
         and session.kind == "teaching"
@@ -686,10 +674,4 @@ def dispatch_session_command(session: SessionMetadata, args: argparse.Namespace)
         for key, value in vars(args).items()
         if key not in {"session", "command", "stop_sharing"}
     }
-    if isinstance(session, DesktopSessionMetadata):
-        parameters.pop("move_duration", None)
-        with log_input(session.session_directory, args.command, parameters) as action:
-            result = request_desktop(session, args.command, parameters)
-            action.returncode = result
-        return result
-    return session_command(session, args.command, parameters=parameters)
+    return send_input(session, args.command, parameters)

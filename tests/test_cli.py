@@ -1298,7 +1298,9 @@ def test_attached_input_does_not_reread_metadata_after_input_log_lock(
             )
             server_thread.start()
             try:
-                monkeypatch.setattr(cli, "log_input", log_input_during_takeover)
+                monkeypatch.setattr(
+                    "framewisp.client.log_input", log_input_during_takeover
+                )
                 monkeypatch.setattr(
                     sys, "argv", ["framewisp", str(tmp_path), "click", "1", "1"]
                 )
@@ -1412,3 +1414,26 @@ def test_client_refuses_teaching_input_and_replacement_share(tmp_path: Path) -> 
     with pytest.raises(SessionError, match="share changed"):
         attached.screenshot(tmp_path / "screen.png")
     assert not (tmp_path / "inputs.jsonl").exists()
+
+
+def test_client_reports_unwritable_input_log(tmp_path: Path) -> None:
+    (tmp_path / "session.json").write_text(json.dumps(desktop_metadata(tmp_path)))
+    (tmp_path / "inputs.jsonl").mkdir()
+    with pytest.raises(SessionError, match="Cannot write .*inputs.jsonl"):
+        Client(tmp_path).click(10, 20)
+
+
+def test_client_timeout_warns_against_replaying_input(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("framewisp.client._TIMEOUT", 0.05)
+    with (
+        tempfile.TemporaryDirectory() as directory,
+        socket.socket(socket.AF_UNIX) as server,
+    ):
+        session = Path(directory)
+        server.bind(str(session / "command.sock"))
+        server.listen()
+        (session / "session.json").write_text(json.dumps(headless_metadata(session)))
+        with pytest.raises(SessionError, match="timed out.*may have run"):
+            Client(session).click(10, 20)

@@ -357,9 +357,10 @@ client.screenshot(Path("after.png"))
 `click` sends one left click with the CLI's default pointer movement.
 A successful click means the input was sent. The app may still be painting,
 so check the PNG before deciding what to do next. Each call rechecks session
-metadata and refuses to switch to a different desktop share. Create a new
-client after restarting a session. A teaching session
-allows only screenshots. Socket operations time out after 15 seconds.
+metadata. A client follows headless sessions started in the same directory.
+It refuses to switch into or out of a desktop share or follow a replacement
+share. Create a new client for a new share. Teaching sessions allow only
+screenshots. Socket operations time out after 15 seconds.
 On a session failure, catch `framewisp.errors.SessionError`. A failed click
 may already have reached the app, so avoid automatically retrying it.
 

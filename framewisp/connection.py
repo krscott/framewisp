@@ -290,6 +290,24 @@ def read_session_metadata(session_dir: Path) -> SessionMetadata | str:
     return parse_session_metadata(raw, session_dir)
 
 
+def _exchange(endpoint: Path, message: bytes, timeout: float | None) -> str:
+    try:
+        with socket.socket(socket.AF_UNIX) as connection:
+            connection.settimeout(timeout)
+            connection.connect(str(endpoint))
+            connection.sendall(message)
+            with connection.makefile("r") as response:
+                return response.readline()
+    except TimeoutError:
+        if timeout is None:
+            raise
+        raise SessionError(
+            f"Session socket timed out after {timeout} seconds. "
+            "The command may have run. Check the result before retrying.",
+            returncode=1,
+        ) from None
+
+
 def request_desktop(
     session: DesktopSessionMetadata,
     command: str,
@@ -311,25 +329,15 @@ def desktop_command(
     *,
     timeout: float | None = None,
 ) -> None:
+    request = {
+        "command": command,
+        "parameters": parameters,
+        "share_token": session.share_token,
+    }
     try:
-        with socket.socket(socket.AF_UNIX) as connection:
-            connection.settimeout(timeout)
-            connection.connect(str(session.command_socket))
-            connection.sendall(
-                (
-                    json.dumps(
-                        {
-                            "command": command,
-                            "parameters": parameters,
-                            "share_token": session.share_token,
-                        }
-                    )
-                    + "\n"
-                ).encode()
-            )
-            with connection.makefile("r") as response:
-                line = response.readline()
-        if not line.endswith("\n"):
+        message = (json.dumps(request) + "\n").encode()
+        line = _exchange(session.command_socket, message, timeout)
+        if not line:
             raise SessionError(disconnected(session.kind), returncode=1)
         result = json.loads(line)
         if result["error"] or result["status"] != 0:
@@ -483,12 +491,7 @@ def session_command(
         raise SessionError("Session request exceeds the 1 MiB limit.")
     endpoint = session.command_socket
     try:
-        with socket.socket(socket.AF_UNIX) as connection:
-            connection.settimeout(timeout)
-            connection.connect(str(endpoint))
-            connection.sendall(message)
-            with connection.makefile("r") as response:
-                line = response.readline()
+        line = _exchange(endpoint, message, timeout)
     except OSError as connection_error:
         hint = SOCKET_ACCESS_HINT
         if isinstance(connection_error, ConnectionRefusedError):
