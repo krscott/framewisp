@@ -137,17 +137,20 @@ Stop the demo app with `framewisp /tmp/latency-demo stop` afterward.
 From the repository root in `nix develop`, run:
 
 ```sh
-python docs/benchmark_control_loop.py > headless.json
+python docs/benchmark_control_loop.py > cli.json
+python docs/benchmark_control_loop.py --python > python.json
 ```
 
-The benchmark starts and stops a headless session. A full-screen GTK app
+Each run starts and stops a headless session. The default launches a CLI
+process per command. `--python` reuses one [Python client](../README.md#python-client)
+for clicks and screenshots, including with `--attached`. A full-screen GTK app
 displays a 16-bit counter as a strip of dark and light cells. Each click
 increments it. After one warm-up, the benchmark times 40 clicks by default
-(`--samples N`). Each sample starts before launching the click CLI and ends
+(`--samples N`). Each sample starts before issuing the click and ends
 after decoding the first screenshot that shows the expected count. It retries
 screenshots of stale content without repeating the click. JSON includes raw
 times, medians, nearest-rank p95s and screenshot counts. The total includes
-both CLI launches, capture, PNG I/O and verification. It measures when a
+command startup, capture, PNG I/O and verification. It measures when a
 client can see the result, not when the display first painted it.
 
 For an attached session, use a dedicated, idle desktop. Follow the

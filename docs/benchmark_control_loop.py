@@ -1,4 +1,4 @@
-"""Time a CLI click through the first screenshot showing its counter value."""
+"""Time a click through the first screenshot showing its counter value."""
 
 import argparse
 import json
@@ -14,6 +14,7 @@ from pathlib import Path
 
 from PIL import Image
 
+from framewisp.client import Client
 from framewisp.connection import DesktopSessionMetadata, read_session_metadata
 
 
@@ -30,7 +31,9 @@ def matches(image: Image.Image, value: int) -> bool:
     return True
 
 
-def measure(directory: Path, attached: Path | None, samples: int) -> None:
+def measure(
+    directory: Path, attached: Path | None, samples: int, use_python: bool
+) -> None:
     session = attached or directory / "session"
     cli = [sys.executable, "-m", "framewisp", str(session)]
     # Start at a random mixed pattern so a blank screen cannot arm the first click.
@@ -51,7 +54,10 @@ def measure(directory: Path, attached: Path | None, samples: int) -> None:
         attempts = 0
         while time.monotonic() < deadline:
             attempts += 1
-            run("screenshot", str(screenshot))
+            if client is None:
+                run("screenshot", str(screenshot))
+            else:
+                client.screenshot(screenshot)
             with Image.open(screenshot) as image:
                 if matches(image, value):
                     return image.width, image.height, attempts
@@ -71,12 +77,16 @@ def measure(directory: Path, attached: Path | None, samples: int) -> None:
                 if process.poll() is not None or time.monotonic() > deadline:
                     raise RuntimeError("Headless session did not start")
                 time.sleep(0.01)
+            client = Client(session) if use_python else None
             width, height, _ = wait_for(initial)
             for index in range(samples + 1):
                 if process.poll() is not None:
                     raise RuntimeError("Latency target exited")
                 start = time.perf_counter_ns()
-                run("click", str(width // 2), str(height // 2))
+                if client is None:
+                    run("click", str(width // 2), str(height // 2))
+                else:
+                    client.click(width // 2, height // 2)
                 clicked = time.perf_counter_ns()
                 w, h, attempts = wait_for(initial + index + 1)
                 end = time.perf_counter_ns()
@@ -108,6 +118,7 @@ def measure(directory: Path, attached: Path | None, samples: int) -> None:
     print(
         json.dumps(
             dict(
+                client="python" if use_python else "cli",
                 session="attached" if attached else "headless",
                 size=[width, height],
                 summary_ms=summary,
@@ -121,6 +132,11 @@ def measure(directory: Path, attached: Path | None, samples: int) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument(
+        "--python",
+        action="store_true",
+        help="Reuse one Python client instead of launching the CLI per command",
+    )
     parser.add_argument("--samples", type=int, default=40)
     parser.add_argument(
         "--attached",
@@ -147,7 +163,7 @@ def main() -> None:
     signal.signal(signal.SIGTERM, signal.default_int_handler)
     signal.signal(signal.SIGHUP, signal.default_int_handler)
     with tempfile.TemporaryDirectory(prefix="framewisp-loop-") as tmp:
-        measure(Path(tmp), attached, args.samples)
+        measure(Path(tmp), attached, args.samples, args.python)
 
 
 if __name__ == "__main__":
