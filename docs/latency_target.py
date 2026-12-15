@@ -50,6 +50,7 @@ def main() -> None:
 
     def increment(_click: Gtk.GestureClick, _count: int, _x: float, _y: float) -> None:
         if animate:
+            window.remove_controller(click)
             window.add_tick_callback(tick)
         else:
             tick()

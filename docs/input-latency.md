@@ -171,7 +171,7 @@ directory removed on normal exit. Stop sharing separately after the run.
 ## Headless capture source
 
 In `nix develop`, run the following command from the repository root. The
-development shell generates the image capture bindings for PyWayland.
+probe uses the image capture bindings in PyWayland 0.4.19 or newer.
 
 ```sh
 python docs/benchmark_capture.py --width 1920 --height 1080 --samples 120 > capture.json
@@ -179,8 +179,10 @@ python docs/benchmark_capture.py --width 1920 --height 1080 --samples 120 > capt
 
 The probe starts its own private Sway session. It requests full-buffer copies
 via `ext-image-copy-capture-v1` into one reusable XRGB8888 shared memory buffer
-(BGRx bytes on x86-64). With the pointer centered, it compares the first
-capture to a cursor-free `grim` screenshot. It counts additional frames for
+(little-endian BGRx bytes). With the pointer centered, it compares the first
+capture to a `grim` screenshot and rejects extra colors such as a visible
+cursor. Recording can add the cursor to both images even when cursor painting
+is disabled. The probe runs without recording. It counts additional frames for
 one idle second, then clicks the GTK counter to advance it on every GTK tick.
 
 The JSON includes counter values decoded from pixels, compositor presentation

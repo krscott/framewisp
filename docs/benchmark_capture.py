@@ -18,14 +18,24 @@ from typing import Any
 from benchmark_control_loop import matches, running_target
 from PIL import Image
 from pywayland.client.display import Display
-from pywayland.protocol.ext_image_capture_source_v1.ext_output_image_capture_source_manager_v1 import (
+from pywayland.protocol.ext_image_capture_source_v1 import (
     ExtOutputImageCaptureSourceManagerV1,
+    ExtOutputImageCaptureSourceManagerV1Proxy,
 )
-from pywayland.protocol.ext_image_copy_capture_v1.ext_image_copy_capture_manager_v1 import (
+from pywayland.protocol.ext_image_copy_capture_v1 import (
+    ExtImageCopyCaptureFrameV1Proxy,
     ExtImageCopyCaptureManagerV1,
+    ExtImageCopyCaptureManagerV1Proxy,
+    ExtImageCopyCaptureSessionV1Proxy,
 )
-from pywayland.protocol.wayland.wl_output import WlOutput
-from pywayland.protocol.wayland.wl_shm import WlShm
+from pywayland.protocol.wayland import (
+    WlBufferProxy,
+    WlOutput,
+    WlOutputProxy,
+    WlShm,
+    WlShmProxy,
+)
+from pywayland.protocol_core.interface import Interface
 
 from framewisp.client import Client, read_session
 from framewisp.connection import HeadlessSessionMetadata, session_command
@@ -34,9 +44,7 @@ from framewisp.connection import HeadlessSessionMetadata, session_command
 INITIAL = 0x5555
 
 
-# PyWayland builds Display's methods and concrete proxies dynamically. Limit
-# Any to those objects and type the values crossing the callback boundary.
-def dispatch(display: Any, deadline: float) -> bool:
+def dispatch(display: Display, deadline: float) -> bool:
     display.flush()
     remaining = deadline - time.monotonic()
     if remaining <= 0 or not select.select([display.get_fd()], [], [], remaining)[0]:
@@ -46,8 +54,10 @@ def dispatch(display: Any, deadline: float) -> bool:
     return True
 
 
-def setup(display: Any, width: int, height: int, fd: int) -> tuple[Any, Any]:
-    registry: Any = display.get_registry()
+def setup(
+    display: Display, width: int, height: int, fd: int
+) -> tuple[ExtImageCopyCaptureSessionV1Proxy, WlBufferProxy]:
+    registry = display.get_registry()
     names: dict[str, int] = {}
 
     def advertise(_: object, name: int, interface: str, version: int) -> None:
@@ -67,17 +77,20 @@ def setup(display: Any, width: int, height: int, fd: int) -> tuple[Any, Any]:
         if not dispatch(display, deadline):
             raise TimeoutError("Timed out waiting for the Wayland registry")
 
-    def bind(interface: Any) -> Any:
+    # Registry.bind returns Any because each interface creates a different proxy.
+    def bind(interface: type[Interface]) -> Any:
         if interface.name not in names:
             raise RuntimeError(
                 f"Private display lacks {interface.name}. Use the pinned Sway."
             )
         return registry.bind(names[interface.name], interface, 1)
 
-    shm = bind(WlShm)
-    output = bind(WlOutput)
-    sources = bind(ExtOutputImageCaptureSourceManagerV1)
-    manager = bind(ExtImageCopyCaptureManagerV1)
+    shm: WlShmProxy = bind(WlShm)
+    output: WlOutputProxy = bind(WlOutput)
+    sources: ExtOutputImageCaptureSourceManagerV1Proxy = bind(
+        ExtOutputImageCaptureSourceManagerV1
+    )
+    manager: ExtImageCopyCaptureManagerV1Proxy = bind(ExtImageCopyCaptureManagerV1)
     source = sources.create_source(output)
     session = manager.create_session(source, 0)  # Leave the cursor out.
     sizes: list[tuple[int, int]] = []
@@ -118,7 +131,7 @@ def setup(display: Any, width: int, height: int, fd: int) -> tuple[Any, Any]:
 
 
 def measure(
-    display: Any,
+    display: Display,
     pixels: mmap.mmap,
     fd: int,
     client: Client,
@@ -150,7 +163,7 @@ def measure(
 
     session.dispatcher["stopped"] = on_stop
 
-    def request() -> Any:
+    def request() -> ExtImageCopyCaptureFrameV1Proxy:
         nonlocal received_ns, presented_ns
         received_ns = presented_ns = 0
         frame = session.create_frame()
@@ -181,8 +194,14 @@ def measure(
     frame.destroy()
     with memoryview(pixels) as view:
         first = Image.frombytes("RGB", (width, height), view, "raw", "BGRX")
+    # A composited cursor can appear in both capture paths during recording.
+    # The static target has just two cell colors and a solid background.
+    if first.getcolors(3) is None:
+        raise RuntimeError(
+            "Unexpected colors in the first capture. Check for a cursor."
+        )
     if first != reference:
-        raise RuntimeError("First capture differs from the cursor-free grim screenshot")
+        raise RuntimeError("First capture differs from the grim screenshot")
     idle = 0
     deadline = time.monotonic() + 1
     while True:
@@ -279,12 +298,6 @@ def main() -> None:
             if not isinstance(session, HeadlessSessionMetadata):
                 raise RuntimeError("Expected a private headless session")
             client = Client(directory)
-            session_command(
-                session,
-                "move",
-                parameters={"x": width // 2, "y": height // 2, "move_duration": 0},
-                timeout=10,
-            )
             screenshot = Path(tmp) / "reference.png"
             deadline = time.monotonic() + 10
             while True:
@@ -295,6 +308,12 @@ def main() -> None:
                     break
                 if time.monotonic() > deadline:
                     raise TimeoutError("GTK counter did not appear")
+            session_command(
+                session,
+                "move",
+                parameters={"x": width // 2, "y": height // 2, "move_duration": 0},
+                timeout=10,
+            )
             with (
                 socket.socket(socket.AF_UNIX) as connection,
                 os.fdopen(os.memfd_create("capture-probe"), "w+b") as backing,

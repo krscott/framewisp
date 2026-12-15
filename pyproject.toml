@@ -18,7 +18,7 @@ dev = [
     "pyright",
     "pytest",
     "pygobject-stubs",
-    "pywayland",
+    "pywayland>=0.4.19",
     "pillow",
 ]
 
