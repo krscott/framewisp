@@ -21,6 +21,7 @@ from framewisp.inputs import InputWorker
 from framewisp.layout import ConsolePanel
 from framewisp.recording import Recording
 from framewisp.sessions import new_file_error
+from framewisp.stream_server import StreamServer
 
 
 @dataclass(frozen=True)
@@ -66,7 +67,7 @@ class RecordStart:
         )
 
 
-ParameterlessCommand = Literal["stop", "status", "record-stop"]
+ParameterlessCommand = Literal["stop", "status", "record-stop", "stream"]
 
 
 PARAMETERLESS_COMMANDS: tuple[ParameterlessCommand, ...] = get_args(
@@ -124,6 +125,7 @@ def handle_session_command(
     write_metadata: Callable[[], None],
     status: Callable[[], dict[str, object]],
     inputs: InputWorker,
+    streams: StreamServer,
 ) -> socket.socket | None:
     """Return a stop caller's connection for the runner to reply after cleanup.
 
@@ -134,7 +136,7 @@ def handle_session_command(
         connection, _ = listener.accept()
     except TimeoutError:
         return None
-    stopping = False
+    handed_off = False
     try:
         request: SessionRequest | None = receive_request(
             connection,
@@ -144,12 +146,16 @@ def handle_session_command(
         if request is None:
             return None
         if request == "stop":
-            stopping = True
+            handed_off = True
             return connection
+        if request == "stream":
+            streams.subscribe(connection)
+            handed_off = True
+            return None
         if isinstance(request, (InputAction, Batch)):
             if inputs.submit(connection, request):
                 # The worker now owns the socket until completion or cancellation.
-                stopping = True
+                handed_off = True
             else:
                 reply(
                     connection,
@@ -180,6 +186,6 @@ def handle_session_command(
         write_metadata()
         reply(connection, error=error, data=data)
     finally:
-        if not stopping:
+        if not handed_off:
             connection.close()
     return None

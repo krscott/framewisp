@@ -144,6 +144,21 @@ A session's record of the actions it sent.
 Typed text or a key that the caller marked so that it gets no caption and the
 input log omits its value.
 
+### Display streams
+
+**Display stream**:
+A live view of a session's display from which readers can request the latest
+frame. Intermediate frames may be skipped.
+
+**Subscription**:
+One reader's connection to a display stream for the lifetime of one session
+or until the reader disconnects.
+
+**Stream frame**:
+One still of the display with its dimensions, pixel layout, sequence and
+timing. Its capture time describes when the display presented it. Its receipt
+time describes when the runner received it.
+
 ### Recording
 
 **Screenshot**:

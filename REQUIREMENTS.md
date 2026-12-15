@@ -168,6 +168,47 @@ investigate or ask; never invent a rationale.
   must list a window named `Input probe` within 10 seconds.] An X11 app window
   always appears in Sway, even when the app never redraws after its first frame.
 
+## Display streams (STREAM)
+
+- **R-STREAM-1** [test] Subscribers to a headless session share one live
+  display stream. Capture starts on demand and ends with the last subscription.
+  A waiting or stalled subscriber cannot hold up input, stop or another reader.
+
+  Rationale: Readers need to see an action in progress. An abandoned reader
+  must not interfere with the user ending the session.
+
+- **R-STREAM-2** [test] Each stream frame exposes immutable display pixels at
+  native resolution. Retained pixels stay readable after later frames, closing
+  the subscription and stopping the session.
+
+  Rationale: A reader may compare two frames or finish examining a frame
+  after the app exits. Reusing its pixels would silently change the evidence.
+
+- **R-STREAM-3** [test] A subscriber can read the latest frame or wait for a
+  strictly later sequence or capture time. An idle display needs no repeated
+  frames. Receipt time never substitutes for capture time.
+
+  Rationale: A frame received after an action may have been presented before
+  it. Readers need to distinguish these times when checking a result.
+
+- **R-STREAM-4** [test] A wait can time out without ending the subscription.
+  Closing interrupts waits. A subscription never follows a replacement session
+  or accepts another subscription's frame as its reference.
+
+  Rationale: A quiet display can stay unchanged indefinitely. Restarting in
+  the same directory can produce an unrelated display and sequence.
+
+- **R-STREAM-5** [test] Refusing a subscription or losing capture leaves an
+  otherwise usable session running.
+
+  Rationale: A reader's failure must not cost the user the app's unsaved work.
+
+- **R-STREAM-6** [test] Stream frames report when the cursor may be present,
+  including while recording.
+
+  Rationale: A cursor can hide pixels that an agent checks. Stopping a
+  recording does not guarantee those pixels have been repainted.
+
 ## Input (INPUT)
 
 - **R-INPUT-1** [test] The app's seat keeps one pointer and one keyboard

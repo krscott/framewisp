@@ -8,6 +8,7 @@ license-files = ["LICENSE"]
 dependencies = [
     "vncdotool~=1.2",
     "PyGObject",
+    "pywayland>=0.4.19",
 ]
 
 [project.optional-dependencies]
@@ -18,7 +19,6 @@ dev = [
     "pyright",
     "pytest",
     "pygobject-stubs",
-    "pywayland>=0.4.19",
     "pillow",
 ]
 

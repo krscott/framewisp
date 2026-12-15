@@ -19,9 +19,9 @@ from framewisp.layout import ConsolePanel
 # The version of what a session command and a runner exchange: session metadata,
 # requests and replies. A session command refuses a session that publishes
 # another value, so bump it in any change to their fields or meaning.
-COMMAND_PROTOCOL = 12
+COMMAND_PROTOCOL = 13
 MAX_REQUEST_BYTES = 1024 * 1024
-# A connection carries one request, and a client gets this long to send it.
+# Time to send the initial session request, including a stream subscription.
 REQUEST_SECONDS = 2.0
 # What validators raise for a bad request. Anything else is a validator bug.
 REJECTED_REQUEST = (ValueError, TypeError, OverflowError, OSError)

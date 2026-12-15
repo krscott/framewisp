@@ -18,6 +18,7 @@ Framewisp's Python CLI manages the session and calls these tools:
 | xmodmap / xdotool | Keep X11 Unicode key mappings and send their key events. |
 | wtype | Types non-ASCII text through a Wayland virtual keyboard with a matching keymap. |
 | grim | Captures the Wayland display as a PNG. Screenshots do not use VNC. |
+| PyWayland 0.4.19 or newer | Streams native display pixels from a private compositor supporting `ext-image-copy-capture-v1`. |
 | wf-recorder | Records the display as silent H.264 MP4 when requested, using its FFmpeg libraries. |
 | xdg-desktop-portal / xdg-desktop-portal-gtk | Open the app's portal file dialogs on the private display. |
 | GTK 4.10 or newer, GLib, and PyGObject | Provide the bundled demo app and test apps, their event loops, and Python bindings. |
@@ -356,16 +357,50 @@ client.screenshot(Path("after.png"))
 
 `click` sends one left click with the CLI's default pointer movement.
 A successful click means the input was sent. The app may still be painting,
-so check the PNG before deciding what to do next. Each call rechecks session
-metadata. A client follows headless sessions started in the same directory.
+so check the PNG before deciding what to do next. Clicks, screenshots and new subscriptions recheck
+session metadata. A client follows headless sessions started in the same directory.
 It refuses to switch into or out of a desktop share or follow a replacement
 share. Create a new client for a new share. Teaching sessions allow only
-screenshots. Socket operations time out after 15 seconds.
+screenshots. Clicks and desktop screenshots have a 15-second socket timeout.
 On a session failure, catch `framewisp.errors.SessionError`. A failed click
 may already have reached the app, so avoid automatically retrying it.
 
 See the [click latency benchmark](docs/input-latency.md#click-to-visible-change)
 to compare the client with separate CLI invocations.
+
+### Observe a headless session
+
+Use `Client.stream()` to follow changes while input runs. Capture begins with
+the first subscription and stops when the last one closes.
+
+```python
+with client.stream() as stream:
+    before = stream.latest()
+    client.click(120, 100)
+    frame = stream.after(before, timeout=1.0)
+    if frame is not None:
+        offset = 100 * frame.stride + 120 * 4
+        blue, green, red = frame.pixels[offset : offset + 3]
+```
+
+`latest()` can return the same frame repeatedly. `after(frame)` waits for a
+later sequence on this subscription. `captured_after(timestamp_ns)` waits for
+a presentation strictly later than a `time.monotonic_ns()` reading. Either
+wait returns the newest qualifying frame, skipping intermediate frames, or
+`None` on timeout. Timeouts are in seconds. Use zero to poll. An omitted
+timeout can wait indefinitely on an idle display. Check the pixels for the
+expected result before assuming an action succeeded.
+
+`frame.pixels` is a read-only BGRx memoryview. Even a retained slice keeps the
+full frame alive after shutdown. Release old views when done.
+`frame.cursor_may_be_embedded` is true once recording starts. Cursor pixels can
+remain after recording stops.
+
+Open another subscription for concurrent reads. Overlapping requests and
+unrelated frame references raise `ValueError`. Calling `stream.close()` from
+another thread interrupts a wait. Closure and transport failures raise
+`SessionError` on reads. Open a fresh subscription for a replacement session.
+See the [wire protocol](docs/display-stream.md) for limits and frame metadata.
 
 ## Attach to an existing desktop
 

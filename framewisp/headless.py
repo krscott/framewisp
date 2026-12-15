@@ -48,6 +48,7 @@ from framewisp.recovery import (
 from framewisp.screenshots import batch_screenshot
 from framewisp.session_requests import handle_session_command
 from framewisp.sessions import create_session_dir, new_file_error
+from framewisp.stream_server import StreamServer
 
 
 def app_command(command: list[str], env: dict[str, str]) -> list[str]:
@@ -298,6 +299,8 @@ def _run_session(
                 ),
             )
             stack.callback(inputs.close)
+            streams = StreamServer(session, recording)
+            stack.callback(streams.close)
 
             def write_metadata() -> None:
                 assert recording is not None
@@ -365,7 +368,7 @@ def _run_session(
                             f"{name} exited", session_dir / (name + ".log")
                         )
                 stop_connection = handle_session_command(
-                    listener, recording, write_metadata, status, inputs
+                    listener, recording, write_metadata, status, inputs, streams
                 )
                 if stop_connection is not None:
                     stop.set()
