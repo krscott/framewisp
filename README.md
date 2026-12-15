@@ -338,6 +338,35 @@ an error. A partial lesson keeps what it saved. See the
 [agent guide](framewisp/SKILL.md#learn-from-a-lesson) for the full
 workflow.
 
+## Python client
+
+In the development shell, use one Python process to click and take screenshots
+of an existing session. Pass its directory, such as `.framewisp/demo` for the
+named session `demo` at the project root.
+
+```python
+from pathlib import Path
+
+from framewisp.client import Client
+
+client = Client(Path(".framewisp/demo"))
+client.click(120, 100)
+client.screenshot(Path("after.png"))
+```
+
+`click` sends one left click with the CLI's default pointer movement.
+A successful click means the input was sent. The app may still be painting,
+so check the PNG before deciding what to do next. Each call rechecks session
+metadata. A client follows headless sessions started in the same directory.
+It refuses to switch into or out of a desktop share or follow a replacement
+share. Create a new client for a new share. Teaching sessions allow only
+screenshots. Socket operations time out after 15 seconds.
+On a session failure, catch `framewisp.errors.SessionError`. A failed click
+may already have reached the app, so avoid automatically retrying it.
+
+See the [click latency benchmark](docs/input-latency.md#click-to-visible-change)
+to compare the client with separate CLI invocations.
+
 ## Attach to an existing desktop
 
 Use this when an app is already running on your desktop and you want an agent to

@@ -39,6 +39,7 @@ from framewisp.attach import (
     share_desktop,
     write_png,
 )
+from framewisp.client import Client
 from framewisp.connection import (
     DesktopKind,
     DesktopSessionMetadata,
@@ -2176,3 +2177,27 @@ def test_recovery_refuses_live_desktop_share(
         recover_session(tmp_path / "session")
     assert metadata_path.read_bytes() == before
     assert runner.poll() is None
+
+
+# R-INPUT-4
+def test_attached_python_client(tmp_path: Path, runner: subprocess.Popen[str]) -> None:
+    (tmp_path / "approve").touch()
+    assert runner.stdout is not None
+    read_terminal(runner.stdout.fileno(), b"Attached:")
+    directory = tmp_path / "session"
+    client = Client(directory)
+    with pytest.raises(SessionError, match="Cannot save screenshot"):
+        client.screenshot(tmp_path / "missing" / "screen.png")
+    with pytest.raises(SessionError, match="inside the shared"):
+        client.click(800, 0)
+    assert not (tmp_path / "events").exists()
+    client.click(10, 20)
+    assert (tmp_path / "events").read_text().count("NotifyPointerButton") == 2
+    events = [
+        json.loads(line)
+        for line in (directory / "inputs.jsonl").read_text().splitlines()
+    ]
+    assert [event["returncode"] for event in events if event["event"] == "end"] == [
+        1,
+        0,
+    ]

@@ -290,6 +290,24 @@ def read_session_metadata(session_dir: Path) -> SessionMetadata | str:
     return parse_session_metadata(raw, session_dir)
 
 
+def _exchange(endpoint: Path, message: bytes, timeout: float | None) -> str:
+    try:
+        with socket.socket(socket.AF_UNIX) as connection:
+            connection.settimeout(timeout)
+            connection.connect(str(endpoint))
+            connection.sendall(message)
+            with connection.makefile("r") as response:
+                return response.readline()
+    except TimeoutError:
+        if timeout is None:
+            raise
+        raise SessionError(
+            f"Session socket timed out after {timeout} seconds. "
+            "The command may have run. Check the result before retrying.",
+            returncode=1,
+        ) from None
+
+
 def request_desktop(
     session: DesktopSessionMetadata,
     command: str,
@@ -297,39 +315,40 @@ def request_desktop(
 ) -> int:
     """Send a command to an attached or teaching session."""
     try:
-        with socket.socket(socket.AF_UNIX) as connection:
-            connection.connect(str(session.command_socket))
-            connection.sendall(
-                (
-                    json.dumps(
-                        {
-                            "command": command,
-                            "parameters": parameters,
-                            "share_token": session.share_token,
-                        }
-                    )
-                    + "\n"
-                ).encode()
-            )
-            with connection.makefile("r") as response:
-                line = response.readline()
-        if not line:
-            print(disconnected(session.kind), file=sys.stderr)
-            return 1
-        result = json.loads(line)
-        if result["error"]:
-            print(result["error"], file=sys.stderr)
-        return int(result["status"])
-    except (FileNotFoundError, ConnectionError):
-        print(disconnected(session.kind), file=sys.stderr)
+        desktop_command(session, command, parameters)
+    except SessionError as error:
+        print(error, file=sys.stderr)
         return 1
+    return 0
 
+
+def desktop_command(
+    session: DesktopSessionMetadata,
+    command: str,
+    parameters: dict[str, object],
+    *,
+    timeout: float | None = None,
+) -> None:
+    request = {
+        "command": command,
+        "parameters": parameters,
+        "share_token": session.share_token,
+    }
+    try:
+        message = (json.dumps(request) + "\n").encode()
+        line = _exchange(session.command_socket, message, timeout)
+        if not line:
+            raise SessionError(disconnected(session.kind), returncode=1)
+        result = json.loads(line)
+        if result["error"] or result["status"] != 0:
+            raise SessionError(result["error"] or f"{command} failed", returncode=1)
+    except (FileNotFoundError, ConnectionError):
+        raise SessionError(disconnected(session.kind), returncode=1) from None
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
-        print(
+        raise SessionError(
             f"Cannot use {desktop_session(session.kind)}: {error}. {restart_remedy(session.kind)}",
-            file=sys.stderr,
-        )
-        return 1
+            returncode=1,
+        ) from None
 
 
 def reply(
@@ -449,6 +468,7 @@ def session_command(
     console_panel: ConsolePanel | None = None,
     compact: bool = False,
     parameters: dict[str, object] | None = None,
+    timeout: float | None = None,
 ) -> int:
     session_dir = session.session_directory
     request: dict[str, object] = {
@@ -471,11 +491,7 @@ def session_command(
         raise SessionError("Session request exceeds the 1 MiB limit.")
     endpoint = session.command_socket
     try:
-        with socket.socket(socket.AF_UNIX) as connection:
-            connection.connect(str(endpoint))
-            connection.sendall(message)
-            with connection.makefile("r") as response:
-                line = response.readline()
+        line = _exchange(endpoint, message, timeout)
     except OSError as connection_error:
         hint = SOCKET_ACCESS_HINT
         if isinstance(connection_error, ConnectionRefusedError):
@@ -497,6 +513,5 @@ def session_command(
     if result["data"] is not None and (error is None or command == "batch"):
         print(json.dumps(result["data"]))
     if error is not None:
-        print(error, file=sys.stderr)
-        return 1
+        raise SessionError(error, returncode=1)
     return 0
