@@ -402,6 +402,10 @@ class Recording:
     clip_destination: Path | None = None
     last_summary: dict[str, object] | None = None
 
+    # The compositor may leave cursor pixels even in frames presented
+    # after the recorder exits. There is no event that guarantees removal.
+    cursor_may_be_embedded: bool = False
+
     def start(
         self,
         destination: Path,
@@ -422,6 +426,7 @@ class Recording:
             error = new_file_error(self.session_dir, destination, "clip destination")
             if error is not None:
                 return error
+            self.cursor_may_be_embedded = True
             self.process = self.resources.enter_context(
                 start_recording(
                     destination,

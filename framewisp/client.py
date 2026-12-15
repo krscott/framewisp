@@ -1,5 +1,7 @@
-"""Issue repeated clicks and screenshots from one Python process."""
+"""Control a session and observe its display from one Python process."""
 
+from collections.abc import Generator
+from contextlib import contextmanager
 from pathlib import Path
 
 from framewisp.actions import InputAction
@@ -16,6 +18,7 @@ from framewisp.errors import SessionError, recorded_app_exit
 from framewisp.input_log import log_input
 from framewisp.recovery import headless_runner_stopped, stopped_runner_message
 from framewisp.screenshots import screenshot
+from framewisp.stream import Stream, subscribe
 
 _TIMEOUT = 15.0
 
@@ -64,7 +67,7 @@ def send_input(
 
 
 class Client:
-    """Control a running session by directory. Each socket carries one request."""
+    """Control a running session by directory."""
 
     def __init__(self, directory: Path):
         self._directory = directory.resolve()
@@ -80,6 +83,15 @@ class Client:
             if session != self._initial:
                 raise SessionError("Desktop share changed. Create a new client.")
         return session
+
+    @contextmanager
+    def stream(self) -> Generator[Stream]:
+        """Open one subscription to the current headless session."""
+        session = self._session()
+        if isinstance(session, DesktopSessionMetadata):
+            raise SessionError("Display streaming requires a headless session.")
+        with subscribe(session) as stream:
+            yield stream
 
     def click(self, x: int, y: int) -> None:
         """Send one left click at display coordinates."""

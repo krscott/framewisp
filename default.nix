@@ -6,6 +6,9 @@
   setuptools,
   vncdotool,
   pygobject3,
+  pywayland,
+  wayland-protocols,
+  fetchPypi,
   pygobject-stubs,
   pillow,
   wrapGAppsHook4,
@@ -167,6 +170,19 @@ buildPythonPackage {
   propagatedBuildInputs = [
     vncdotool
     pygobject3
+    # TODO: use pywayland directly when nixpkgs includes 0.4.19's image capture bindings.
+    (pywayland.overridePythonAttrs (old: rec {
+      version = "0.4.19";
+      format = "pyproject";
+      build-system = [ setuptools ];
+      postBuild = "";
+      nativeBuildInputs = old.nativeBuildInputs ++ [ wayland-protocols ];
+      src = fetchPypi {
+        inherit (old) pname;
+        inherit version;
+        hash = "sha256-nYR49bDfNUAzPM+FpV/os0FQssKMaFgF3p/6hViYVJ4=";
+      };
+    }))
   ];
 
   nativeCheckInputs = [

@@ -18,6 +18,7 @@ from framewisp.errors import SessionError, display_command
 from framewisp.inputs import InputWorker
 from framewisp.recording import Recording
 from framewisp.session_requests import RecordStart, handle_session_command, parse_batch
+from framewisp.stream_server import StreamServer
 
 SECRET = "typed secret"
 
@@ -75,6 +76,7 @@ def handle_bytes(
             status,
             # A request rejected or failed before queueing never reaches the worker.
             cast(InputWorker, None),
+            cast(StreamServer, None),
         )
         return cast(dict[str, object], json.loads(client.makefile().readline()))
 
