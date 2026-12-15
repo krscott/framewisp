@@ -4,6 +4,7 @@ import argparse
 import json
 import math
 import secrets
+import signal
 import statistics
 import subprocess
 import sys
@@ -89,7 +90,11 @@ def measure(directory: Path, attached: Path | None, samples: int) -> None:
                     )
         finally:
             process.terminate()
-            process.wait(timeout=20)
+            try:
+                process.wait(timeout=20)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                raise
 
     summary: dict[str, dict[str, float]] = {}
     for name in timings[0]:
@@ -135,6 +140,9 @@ def main() -> None:
                 if isinstance(metadata, str)
                 else "Expected an attached session"
             )
+    # Unwind the target and temporary screenshots on termination as on Ctrl+C.
+    signal.signal(signal.SIGTERM, signal.default_int_handler)
+    signal.signal(signal.SIGHUP, signal.default_int_handler)
     with tempfile.TemporaryDirectory(prefix="framewisp-loop-") as tmp:
         measure(Path(tmp), attached, args.samples)
 

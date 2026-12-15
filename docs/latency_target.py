@@ -25,6 +25,7 @@ def main() -> None:
         window.get_display(), colors, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
     )
     strip = Gtk.Box(homogeneous=True)
+    strip.set_direction(Gtk.TextDirection.LTR)
     strip.set_valign(Gtk.Align.CENTER)
     strip.set_size_request(-1, 96)
     cells = [Gtk.Box() for _ in range(16)]

@@ -152,7 +152,8 @@ client can see the result, not when the display first painted it.
 
 For an attached session, use a dedicated, idle desktop. Follow the
 [attach instructions](../README.md#attach-to-an-existing-desktop) in another
-terminal. On the shared monitor, run:
+terminal. Move the pointer near the top of the shared monitor so it cannot
+cover the initial counter. On that monitor, run:
 
 ```sh
 python docs/benchmark_control_loop.py --attached /tmp/debug-app > attached.json
