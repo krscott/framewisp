@@ -41,7 +41,7 @@ All times use Linux `CLOCK_MONOTONIC` in nanoseconds.
 ## Read a frame
 
 ```json
-{"data":{"sequence":8,"width":1280,"height":720,"stride":5120,"format":"BGRx","geometry_generation":1,"cursor_included":false,"captured_ns":123457000,"received_ns":123457300},"error":null}
+{"data":{"sequence":8,"width":1280,"height":720,"stride":5120,"format":"BGRx","geometry_generation":1,"cursor_may_be_embedded":false,"captured_ns":123457000,"received_ns":123457300},"error":null}
 ```
 
 Use `recvmsg` with `MSG_CMSG_CLOEXEC` from the first byte of the reply.
@@ -52,12 +52,13 @@ ancillary data, extra descriptors, unexpected geometry or missing seals
 
 Check the file length equals `stride * height` and is at most 128 MiB.
 Map it read-only from offset zero and close the descriptor. Unmap when done.
+Python before 3.13 keeps an extra descriptor per live mapping.
 Rows run top to bottom with four bytes per pixel in blue, green, red, unused
 order. Stride is four times the width. Geometry matches the headless session
 and has generation 1. A change to capture constraints ends the stream.
 
 `sequence` starts at one for a new capture source. `captured_ns` is compositor
 presentation time and `received_ns` is when the runner received the frame.
-`cursor_included` is false when the cursor is excluded and null when it might
-be present. The private compositor can leave cursor pixels behind after
-recording, so uncertainty persists for the rest of that session.
+`cursor_may_be_embedded` is true if the frame may include the cursor.
+The private compositor can leave cursor pixels behind after recording, so
+uncertainty persists for the rest of that session.

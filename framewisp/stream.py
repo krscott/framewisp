@@ -9,6 +9,7 @@ import math
 import mmap
 import os
 import socket
+import sys
 import time
 from collections.abc import Generator
 from contextlib import ExitStack, contextmanager, suppress
@@ -33,9 +34,9 @@ class FrameInfo:
     width: int
     height: int
     stride: int
-    cursor_included: bool | None
-    format: Literal["BGRx"] = "BGRx"
-    geometry_generation: int = 1
+    cursor_may_be_embedded: bool
+    format: Literal["BGRx"]
+    geometry_generation: int
 
     def __post_init__(self) -> None:
         for value in (
@@ -55,8 +56,7 @@ class FrameInfo:
             or self.stride != self.width * 4
             or self.stride * self.height > MAX_FRAME_BYTES
             or self.geometry_generation != 1
-            or self.cursor_included is not None
-            and type(self.cursor_included) is not bool
+            or type(self.cursor_may_be_embedded) is not bool
         ):
             raise ValueError("Invalid headless frame metadata")
 
@@ -159,11 +159,13 @@ class Stream:
             connection.settimeout(
                 None if timeout is None else timeout + STARTUP_SECONDS
             )
-            connection.sendall(
-                (json.dumps(dict(condition, deadline_ns=deadline)) + "\n").encode()
-            )
+            # A capture error may already be waiting on a closed connection.
+            with suppress(BrokenPipeError):
+                connection.sendall(
+                    (json.dumps(dict(condition, deadline_ns=deadline)) + "\n").encode()
+                )
             with _response(connection) as (data, fd):
-                if data is None and fd is None:
+                if data is None and fd is None and deadline is not None:
                     return None
                 if not isinstance(data, dict) or fd is None:
                     raise ValueError("Expected a frame and one descriptor")
@@ -181,7 +183,15 @@ class Stream:
                     or os.fstat(fd).st_size != size
                 ):
                     raise ValueError("Expected a sealed frame of the advertised size")
-                pixels = memoryview(mmap.mmap(fd, size, access=mmap.ACCESS_READ))
+                # Retained views need the mapping alone. Older Python versions
+                # always duplicate the fd for mmap.size() and mmap.resize().
+                if sys.version_info >= (3, 13):
+                    mapping = mmap.mmap(
+                        fd, size, access=mmap.ACCESS_READ, trackfd=False
+                    )
+                else:
+                    mapping = mmap.mmap(fd, size, access=mmap.ACCESS_READ)
+                pixels = memoryview(mapping)
                 return Frame(**fields, pixels=pixels, subscription=self._subscription)
         except (OSError, ValueError, KeyError, TypeError, OverflowError) as error:
             self.close()

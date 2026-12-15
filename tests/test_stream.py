@@ -26,7 +26,7 @@ from framewisp.connection import (
 )
 from framewisp.errors import SessionError
 from framewisp.stream import SEALS, Frame, FrameInfo, Stream
-from framewisp.stream_server import MAX_SUBSCRIBERS, Request
+from framewisp.stream_server import MAX_SUBSCRIBERS, Request, Subscriber
 
 
 @pytest.fixture
@@ -56,6 +56,15 @@ def private_display(tmp_path: Path) -> Iterator[HeadlessSessionMetadata]:
             metadata = read_session(directory)
             assert isinstance(metadata, HeadlessSessionMetadata)
             yield metadata
+            if (directory / "session.json").exists():
+                # R-STREAM-1: all contexts are closed, even if views survive.
+                deadline = time.monotonic() + 3
+                maps = Path(f"/proc/{runner.pid}/maps")
+                while "memfd:framewisp-capture" in maps.read_text():
+                    assert (
+                        time.monotonic() < deadline
+                    ), "Capture still running without subscribers"
+                    time.sleep(0.01)
         finally:
             if (directory / "session.json").exists():
                 runner.terminate()
@@ -134,7 +143,7 @@ def test_shared_display_and_retained_pixels(
         with pytest.raises(ValueError):
             first.captured_after(-1)
         with pytest.raises(ValueError):
-            first.after(latest, timeout=float("nan"))
+            second.after(latest, timeout=float("nan"))
     with pytest.raises(SessionError):
         second.latest()
     with client.stream() as replacement:
@@ -182,19 +191,19 @@ def test_recording_cursor(
         counter(stream, 21845)
         client.click(320, 180)
         before = counter(stream, 21846)
-        assert before.cursor_included is False
+        assert before.cursor_may_be_embedded is False
         assert image(before).getcolors(3) is not None
         clip = tmp_path / "clip.mp4"
         session_command(private_display, "record-start", clip, timeout=15)
         client.click(320, 180)
         during = counter(stream, 21847)
-        assert during.cursor_included is None
+        assert during.cursor_may_be_embedded is True
         assert image(during).getcolors(3) is None
         session_command(private_display, "record-stop", timeout=30)
         assert clip.stat().st_size
         client.click(320, 180)
         after = counter(stream, 21848)
-        assert after.cursor_included is None
+        assert after.cursor_may_be_embedded is True
         assert image(after).getcolors(5) is not None
 
 
@@ -271,14 +280,27 @@ def test_refused_before_connect(tmp_path: Path, kind: str) -> None:
 # R-STREAM-2, R-STREAM-5
 @pytest.mark.parametrize(
     "fault",
-    ["short", "unsealed", "missing", "extra", "size", "clock", "invalid", "eof"],
+    [
+        "short",
+        "unsealed",
+        "missing",
+        "extra",
+        "size",
+        "clock",
+        "format",
+        "geometry_generation",
+        "invalid",
+        "eof",
+    ],
 )
 def test_broken_transport(fault: str) -> None:
     client, server = socket.socketpair()
-    info = FrameInfo(1, 2, 3, 1, 1, 4, False)
+    info = FrameInfo(1, 2, 3, 1, 1, 4, False, "BGRx", 1)
     if fault == "size":
         info = replace(info, width=2, stride=8)
     fields = vars(info).copy()
+    if fault in ("format", "geometry_generation"):
+        fields.pop(fault)
     if fault == "clock":
         fields["captured_ns"] = 4
     message = (json.dumps(dict(data=fields, error=None)) + "\n").encode()
@@ -360,3 +382,79 @@ def test_frame_bound_before_connect(tmp_path: Path) -> None:
     )
     with pytest.raises(ValueError, match="128 MiB"), capture(metadata, Event()):
         pytest.fail("oversized frame")
+
+
+# R-STREAM-5
+@pytest.mark.integration
+def test_resize_ends_stream_only(private_display: HeadlessSessionMetadata) -> None:
+    client = Client(private_display.session_directory)
+    (ipc,) = private_display.runtime_directory.glob("sway-ipc.*.sock")
+
+    def resize(width: int) -> None:
+        subprocess.run(
+            ["swaymsg", "-s", str(ipc), "output", "HEADLESS-1", "mode", f"{width}x360"],
+            check=True,
+            timeout=5,
+        )
+
+    with client.stream() as stream:
+        counter(stream, 21845)
+        resize(800)
+        with pytest.raises(SessionError):
+            stream.captured_after(time.monotonic_ns(), timeout=3)
+    with pytest.raises(SessionError, match="640x360"), client.stream():
+        pytest.fail("opened with stale dimensions")
+    resize(640)
+    with client.stream() as restored:
+        counter(restored, 21845)
+        client.click(320, 180)
+        counter(restored, 21846)
+
+
+def test_unbounded_wait_cannot_time_out() -> None:
+    client, server = socket.socketpair()
+    with client, server:
+        server.sendall(b'{"data":null,"error":null}\n')
+        with pytest.raises(SessionError):
+            Stream(client, (1, 1)).captured_after(1)
+
+
+# R-STREAM-1
+def test_no_queued_frame_history() -> None:
+    peer, connection = socket.socketpair()
+    with peer, connection:
+        reader = Subscriber(connection)
+        peer.sendall(b"{}\n")
+        reader.receive()
+        reader.send({"sequence": 1})
+        peer.sendall(b"{}\n")
+        with pytest.raises(ValueError, match="Read each"):
+            reader.receive()
+
+
+# R-STREAM-2
+@pytest.mark.skipif(
+    sys.version_info < (3, 13), reason="mmap always duplicates its descriptor"
+)
+def test_live_views_need_no_open_descriptor() -> None:
+    client, server = socket.socketpair()
+    with (
+        client,
+        server,
+        os.fdopen(os.memfd_create("retained", os.MFD_ALLOW_SEALING), "wb") as backing,
+    ):
+        fd = backing.fileno()
+        os.write(fd, b"abcd")
+        fcntl.fcntl(fd, fcntl.F_ADD_SEALS, SEALS)
+        info = FrameInfo(1, 2, 3, 1, 1, 4, False, "BGRx", 1)
+        message = (json.dumps(dict(data=vars(info), error=None)) + "\n").encode()
+        socket.send_fds(server, [message[:1]], [fd])
+        server.sendall(message[1:])
+        view = Stream(client, (1, 1)).latest().pixels[:1]
+        assert bytes(view) == b"a"
+        backing_path = Path("/proc/self/fd") / str(fd)
+        assert [
+            path
+            for path in backing_path.parent.iterdir()
+            if path.exists() and path.samefile(backing_path)
+        ] == [backing_path]

@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import array
 import fcntl
 import json
 import os
 import select
 import socket
+import termios
 import time
-import traceback
 from contextlib import suppress
 from dataclasses import dataclass
 from queue import Empty, Full, Queue
@@ -64,8 +65,12 @@ class Subscriber:
         chunk = self.connection.recv(MAX_MESSAGE - len(self.partial))
         if not chunk:
             raise ConnectionError("Subscriber disconnected")
-        if self.pending is not None:
-            raise ValueError("Only one outstanding request per subscription")
+        # An unread reply pins its sealed frame in the Unix socket queue.
+        # Even a reader that keeps writing must never queue a history of frames.
+        queued = array.array("i", [0])
+        fcntl.ioctl(self.connection, termios.TIOCOUTQ, queued)
+        if self.pending is not None or queued[0]:
+            raise ValueError("Read each stream reply before requesting another")
         self.partial += chunk
         if b"\n" in self.partial:
             if self.partial.index(b"\n") != len(self.partial) - 1:
@@ -77,11 +82,14 @@ class Subscriber:
 
     def send(self, data: dict[str, object] | None, fd: int | None = None) -> None:
         message = (json.dumps({"data": data, "error": None}) + "\n").encode()
-        sent = (
-            self.connection.send(message)
-            if fd is None
-            else socket.send_fds(self.connection, [message], [fd])
-        )
+        try:
+            sent = (
+                self.connection.send(message)
+                if fd is None
+                else socket.send_fds(self.connection, [message], [fd])
+            )
+        except OSError as error:
+            raise ConnectionError(str(error)) from error
         if sent != len(message):
             raise ConnectionError("Subscriber stopped reading")
         self.pending = None
@@ -120,7 +128,14 @@ class StreamServer:
     def subscribe(self, connection: socket.socket) -> None:
         if self._worker is None:
             worker = Thread(target=self._run, name="framewisp-stream", daemon=True)
-            worker.start()
+            try:
+                worker.start()
+            except RuntimeError as failure:
+                with connection:
+                    reply(
+                        connection, error=f"Cannot start display streaming: {failure}"
+                    )
+                return
             self._worker = worker
         try:
             self._incoming.put_nowait(connection)
@@ -164,9 +179,8 @@ class StreamServer:
                     self._serve(source, readers)
             except Exception as failure:
                 # A broken capture must never tear down the session.
-                error = f"Cannot stream the headless display: {failure}"
                 if not self._stop.is_set():
-                    traceback.print_exc()
+                    error = f"Cannot stream the headless display ({type(failure).__name__}): {failure}"
             finally:
                 for reader in readers.values():
                     reader.close(error)
@@ -210,7 +224,7 @@ class StreamServer:
                                 delay = min(
                                     remaining, delay if delay is not None else 86400
                                 )
-                    except OSError:
+                    except ConnectionError:
                         readers.pop(connection).close()
                 if not readers:
                     return
@@ -248,5 +262,7 @@ class StreamServer:
             source.width,
             source.height,
             source.width * 4,
-            None if self.recording.cursor_may_be_embedded else False,
+            cursor_may_be_embedded=self.recording.cursor_may_be_embedded,
+            format="BGRx",
+            geometry_generation=1,
         )

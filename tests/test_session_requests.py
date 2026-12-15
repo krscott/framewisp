@@ -257,3 +257,34 @@ def test_tool_error_naming_a_non_utf8_path_stays_a_session_error(
             display="wayland-1",
             timeout=5,
         )
+
+
+# R-STREAM-5
+def test_stream_worker_failure_refuses_only_subscription(
+    recording: Recording, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def unavailable(_: object) -> None:
+        raise RuntimeError("cannot start thread")
+
+    directory = recording.session_dir
+    metadata = connection.HeadlessSessionMetadata(
+        directory,
+        directory / "command.sock",
+        directory,
+        "private",
+        "wayland-1",
+        1280,
+        720,
+        None,
+        None,
+    )
+    server = StreamServer(metadata, recording)
+    client, peer = socket.socketpair()
+    try:
+        with client, peer:
+            client.settimeout(2)
+            monkeypatch.setattr("framewisp.stream_server.Thread.start", unavailable)
+            server.subscribe(peer)
+            assert "cannot start thread" in json.loads(client.recv(4096))["error"]
+    finally:
+        server.close()

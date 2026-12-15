@@ -393,8 +393,8 @@ expected result before assuming an action succeeded.
 
 `frame.pixels` is a read-only BGRx memoryview. Even a retained slice keeps the
 full frame alive after shutdown. Release old views when done.
-`frame.cursor_included` is `False` before recording and `None` when the cursor
-may be present, including after recording has stopped.
+`frame.cursor_may_be_embedded` is true once recording starts. Cursor pixels can
+remain after recording stops.
 
 Open another subscription for concurrent reads. Overlapping requests and
 unrelated frame references raise `ValueError`. Calling `stream.close()` from
