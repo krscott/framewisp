@@ -61,7 +61,10 @@ def measure(directory: Path, attached: Path | None, samples: int) -> None:
 
     timings: list[dict[str, float]] = []
     captures: list[int] = []
-    with subprocess.Popen(command, stdout=subprocess.DEVNULL) as process:
+    # Let the benchmark translate terminal hangup into a graceful SIGTERM.
+    with subprocess.Popen(
+        command, stdout=subprocess.DEVNULL, start_new_session=True
+    ) as process:
         try:
             deadline = time.monotonic() + 20
             while not (session / "session.json").exists():
