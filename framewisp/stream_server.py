@@ -135,9 +135,12 @@ class HeadlessSource:
             self.source.display.dispatch()
             if self.source.complete():
                 return True
-        if not self.source.pending and time.monotonic() >= self._due:
+        now = time.monotonic()
+        if not self.source.pending and now >= self._due:
             self.source.request()
-            self._due = time.monotonic() + PERIOD
+            # Keep a fixed cadence across small scheduling delays, without
+            # trying to make up for missed frames after an idle interval.
+            self._due = (self._due if now - self._due < PERIOD else now) + PERIOD
         return False
 
     def pixels(self) -> mmap.mmap:
@@ -312,7 +315,6 @@ class StreamServer:
                         published = None
                     info = source.info(info.sequence + 1)
                 due = source.next_poll
-                delay = None if due is None else max(0.0, due - time.monotonic())
                 for connection, reader in list(readers.items()):
                     try:
                         if reader.starting:
@@ -340,19 +342,22 @@ class StreamServer:
                                 return
                             reader.send(vars(info), published)
                         elif request.deadline_ns is not None:
-                            remaining = (
-                                request.deadline_ns - time.monotonic_ns()
-                            ) / 1e9
-                            if remaining <= 0:
+                            if request.deadline_ns <= time.monotonic_ns():
                                 reader.send(None)
                             else:
-                                delay = min(
-                                    remaining, delay if delay is not None else 86400
-                                )
+                                deadline = request.deadline_ns / 1e9
+                                due = deadline if due is None else min(due, deadline)
                     except ConnectionError:
                         readers.pop(connection).close()
                 if not readers or self._stop.is_set():
                     return
+                # Publishing a large frame can consume most of a refresh period.
+                # Only sleep for the time left after serving all the readers.
+                delay = (
+                    None
+                    if due is None
+                    else min(86400, max(0.0, due - time.monotonic()))
+                )
                 readable, _, _ = select.select(
                     [self._read, source.fd, *readers], [], [], delay
                 )

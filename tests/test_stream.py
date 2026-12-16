@@ -6,6 +6,7 @@ import os
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -507,3 +508,46 @@ def test_live_views_need_no_open_descriptor() -> None:
             for path in backing_path.parent.iterdir()
             if path.exists() and path.samefile(backing_path)
         ] == [backing_path]
+
+
+# R-STREAM-1, R-STREAM-2, R-STREAM-3
+@pytest.mark.integration
+@pytest.mark.parametrize("mode", ["cli", "python", "stream", "workloads"])
+def test_display_benchmark(mode: str) -> None:
+    docs = Path(__file__).parents[1] / "docs"
+    if mode == "workloads":
+        command = [str(docs / "benchmark_stream.py"), "--seconds", "0.5"]
+    else:
+        command = [str(docs / "benchmark_control_loop.py"), "--samples", "2"]
+        if mode != "cli":
+            command.append(f"--{mode}")
+    # A pytest node's full path can exceed the Unix socket limit.
+    with tempfile.TemporaryDirectory(dir="/tmp") as root:
+        output = subprocess.check_output(
+            [sys.executable, *command],
+            timeout=60,
+            env={**os.environ, "TMPDIR": root},
+        )
+        assert not list(Path(root).glob("framewisp-*"))
+    result = json.loads(output)
+    assert result["session"] == "headless" and result["size"] == [1280, 720]
+    if mode == "workloads":
+        assert result["cursor"]["moves"] > 0
+        for name in ("animated", "multiple", "slow", "disconnected"):
+            samples = result[name]["reader"]["samples"]
+            assert len({s["counter"] for s in samples}) > 1
+            assert all(
+                s["captured_ns"] <= s["received_ns"] <= s["delivered_ns"]
+                for s in samples
+            )
+        assert result["latest"]["reader"]["samples"]
+        assert result["multiple"]["other"]["samples"]
+        assert result["slow"]["other"]["samples"]
+    else:
+        assert result["client"] == mode
+        assert len(result["samples_ms"]) == 2
+        assert all(count >= 1 for count in result["observations_per_click"])
+        if mode == "stream":
+            a, b = result["frames"]
+            assert a["sequence"] < b["sequence"]
+            assert a["captured_ns"] <= a["received_ns"] <= a["verified_ns"]

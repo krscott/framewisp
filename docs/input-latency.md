@@ -134,39 +134,75 @@ Stop the demo app with `framewisp /tmp/latency-demo stop` afterward.
 
 ## Click to visible change
 
-From the repository root in `nix develop`, run:
+From the repository root in `nix develop`, run the comparisons sequentially.
+Each command starts a fresh private 60 Hz Sway session. Omit `--height` for 720p.
 
 ```sh
-python docs/benchmark_control_loop.py > cli.json
-python docs/benchmark_control_loop.py --python > python.json
+out=$(mktemp -d)
+for h in 720 1080 1440 2160; do
+    python docs/benchmark_control_loop.py --height "$h" > "$out/cli-$h.json"
+    python docs/benchmark_control_loop.py --height "$h" --python > "$out/python-$h.json"
+    python docs/benchmark_control_loop.py --height "$h" --stream > "$out/stream-$h.json"
+    python docs/benchmark_stream.py --height "$h" > "$out/workloads-$h.json"
+done
 ```
 
-Each run starts and stops a headless session. The default launches a CLI
-process per command. `--python` reuses one [Python client](../README.md#python-client)
-for clicks and screenshots, including with `--attached`. A full-screen GTK app
-displays a 16-bit counter as a strip of dark and light cells. Each click
-increments it. After one warm-up, the benchmark times 40 clicks by default
-(`--samples N`). Each sample starts before issuing the click and ends
-after decoding the first screenshot that shows the expected count. It retries
-screenshots of stale content without repeating the click. JSON includes raw
-times, medians, nearest-rank p95s and screenshot counts. The total includes
-command startup, capture, PNG I/O and verification. It measures when a
-client can see the result, not when the display first painted it.
+A full-screen GTK target increments a 16-bit counter on each button release.
+The default launches the CLI for each click and screenshot. `--python` uses
+one Python client with PNG screenshots. `--stream` reads the same 16 cell
+centers directly from stream frames. Each path waits for the expected pixels,
+retrying observations without repeating a click. After one warm-up, the loop
+measures 40 clicks (`--samples N`) from issuing input through verification.
+JSON includes raw samples, observation counts, median and nearest-rank p95.
+A stream frame's age here ends at verification.
 
-For an attached session, use a dedicated, idle desktop. Follow the
-[attach instructions](../README.md#attach-to-an-existing-desktop) in another
-terminal. Move the pointer near the top of the shared monitor so it cannot
-cover the initial counter. On that monitor, run:
+### Streaming workloads
 
-```sh
-python docs/benchmark_control_loop.py --attached /tmp/debug-app > attached.json
-```
+`benchmark_stream.py` runs each workload for two seconds (`--seconds N`).
+It closes a subscription during a wait, measures the idle runner, then
+watches a static display and moves the pointer while a reader waits.
+The headless source omits the cursor, so motion alone may produce no frames.
+One click starts animation on every GTK tick. The benchmark reads with
+`after()`, polls `latest()` at 60 Hz, adds a second full-speed reader, tries
+a 5 Hz reader alongside the fast one, then continues after it disconnects.
+After the last close it measures the runner again. Both headless runs without
+subscribers check that the capture mappings have gone away.
 
-This moves your real pointer and clicks the center of the shared monitor.
+- `source_fps` counts runner sequence advances per second of receipt time.
+  Use the uncapped probe below to measure the headless source separately.
+- `delivered_fps` counts distinct new sequences per elapsed second.
+  `changed_fps` counts observed counter changes. `skipped` counts missing
+  sequences between reads, excluding changes the runner never captured.
+- `request_ms` includes time waiting for a change with `after()`. Use the
+  `latest` phase for retrieval latency. Frame age ends at client delivery.
+  Raw timestamps are monotonic nanoseconds. `interrupt_ms` is null if the
+  wait completed before it could be interrupted.
+- Both scripts report CPU as a percentage of one core for the runner and
+  benchmark client separately, including reaped children such as CLI
+  commands. The click run includes warm-up in resource totals. Runner RSS
+  is sampled at the start and end in MiB. These figures exclude separate
+  long-lived processes such as Sway and the GTK target.
+
+Compare stream p95 click latency with 30 ms at 60 Hz and p95 `latest()`
+with 5 ms at 1080p. Check for 60 fps at 1080p and 30 fps at 4K during
+animation. Host load and actual display cadence affect these results.
+CI checks correctness and cleanup without performance thresholds.
+
+### Attached measurements
+
+Use a dedicated idle desktop with an [approved share](../README.md#attach-to-an-existing-desktop).
+Run the same commands on the shared monitor, replacing `--height "$h"` with
+`--attached SESSION`. Set each resolution on the desktop before attaching.
+Use a fresh share after each layout change. Keep results separate from
+headless runs. Attached presentation times and frame ages are unknown.
+Check that the PipeWire capture link disappears after the last reader closes.
+
+These commands **move your real pointer and click the center of the monitor**.
+Move the pointer near the top before starting so it cannot cover the counter.
 Keep the target unobscured and do not use the desktop during the run.
-The benchmark checks the counter before each click, but another window could
-intercept input after a check. It writes full monitor screenshots in a temporary
-directory removed on normal exit. Stop sharing separately after the run.
+Another window could intercept input after verification. Screenshot modes
+save full monitor images in a temporary directory cleaned up on exit.
+Stop sharing separately after the run.
 
 ## Headless capture source
 

@@ -1,36 +1,57 @@
-"""Time a click through the first screenshot showing its counter value."""
+"""Time a single click through visual verification on a GTK counter."""
+
+from __future__ import annotations
 
 import argparse
 import json
 import math
+import os
+import resource
 import secrets
 import signal
+import socket
 import statistics
+import struct
 import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Generator
-from contextlib import contextmanager
+from collections.abc import Generator, Iterable
+from contextlib import contextmanager, nullcontext
+from dataclasses import dataclass
 from pathlib import Path
 
 from PIL import Image
 
-from framewisp.client import Client
-from framewisp.connection import DesktopSessionMetadata, read_session_metadata
+from framewisp.client import Client, read_session
+from framewisp.connection import DesktopSessionMetadata, SessionMetadata
+from framewisp.stream import Frame, Stream
 
 
-def matches(image: Image.Image, value: int) -> bool:
-    # Read cell centers, away from the pointer at the screen center.
+def read_counter(image: Image.Image | Frame) -> int | None:
+    # Sample all three channels at cell centers, clear of the centered pointer.
+    value = 0
     for index in range(16):
         x = (2 * index + 1) * image.width // 32
-        pixel = image.getpixel((x, image.height // 2))
-        expected = 222 if value & (1 << index) else 32
-        if not isinstance(pixel, tuple) or any(
-            abs(c - expected) > 16 for c in pixel[:3]
-        ):
-            return False
-    return True
+        y = image.height // 2
+        if isinstance(image, Frame):
+            offset = y * image.stride + x * 4
+            channels = tuple(image.pixels[offset : offset + 3])
+        else:
+            pixel = image.getpixel((x, y))
+            if not isinstance(pixel, tuple):
+                return None
+            channels = pixel[:3]
+        if min(channels) >= 206 and max(channels) <= 238:
+            value |= 1 << index
+        elif min(channels) < 16 or max(channels) > 48:
+            return None
+    return value
+
+
+def percentiles(values: Iterable[float]) -> dict[str, float]:
+    data = sorted(values)
+    return dict(p50=statistics.median(data), p95=data[math.ceil(0.95 * len(data)) - 1])
 
 
 @contextmanager
@@ -57,123 +78,265 @@ def running_target(
                 raise
 
 
-def measure(
-    directory: Path, attached: Path | None, samples: int, use_python: bool
-) -> None:
-    session = attached or directory / "session"
-    cli = [sys.executable, "-m", "framewisp", str(session)]
-    # Start at a random mixed pattern so a blank screen cannot arm the first click.
+@dataclass(frozen=True)
+class Target:
+    initial: int
+    session: SessionMetadata
+    process: subprocess.Popen[bytes]
+    runner: Path
+
+    def check(self) -> None:
+        if self.process.poll() is not None:
+            raise RuntimeError("Latency target exited")
+        if isinstance(self.session, DesktopSessionMetadata):
+            if read_session(self.session.session_directory) != self.session:
+                raise RuntimeError("Desktop share changed. Restart the benchmark.")
+
+
+def target_options(parser: argparse.ArgumentParser) -> None:
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument(
+        "--height", type=int, choices=(720, 1080, 1440, 2160), default=720
+    )
+    group.add_argument(
+        "--attached", type=Path, help="Move and click on this approved desktop share"
+    )
+    signal.signal(signal.SIGTERM, signal.default_int_handler)
+    signal.signal(signal.SIGHUP, signal.default_int_handler)
+
+
+@contextmanager
+def target_session(
+    directory: Path, attached: Path | None, height: int, *, animate: bool = False
+) -> Generator[Target]:
+    session = attached.resolve() if attached else directory / "session"
     initial = secrets.randbelow(1 << 14) + (1 << 14)
-    target = [
+    command = [
         sys.executable,
         str(Path(__file__).with_name("latency_target.py")),
         str(initial),
     ]
-    command = target if attached else [*cli, "run", "--", *target]
-    screenshot = directory / "screen.png"
+    if animate:
+        command.append("--animate-on-click")
+    metadata = read_session(session) if attached else None
+    if metadata is not None:
+        if (
+            not isinstance(metadata, DesktopSessionMetadata)
+            or metadata.kind != "attached"
+        ):
+            raise ValueError("Expected an attached session")
+    else:
+        command = [
+            sys.executable,
+            "-m",
+            "framewisp",
+            str(session),
+            "run",
+            "--width",
+            str(height * 16 // 9),
+            "--height",
+            str(height),
+            "--",
+            *command,
+        ]
+    with running_target(command, session) as process:
+        pid = process.pid
+        if metadata is None:
+            metadata = read_session(session)
+        else:
+            # In attached mode our child is only the GTK target.
+            with socket.socket(socket.AF_UNIX) as peer:
+                peer.settimeout(2)
+                peer.connect(str(metadata.command_socket))
+                pid, _, _ = struct.unpack(
+                    "3i", peer.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12)
+                )
+        yield Target(initial, metadata, process, Path(f"/proc/{pid}"))
 
-    def run(*args: str) -> None:
-        subprocess.run([*cli, *args], check=True, stdout=subprocess.PIPE, timeout=15)
 
-    def wait_for(value: int) -> tuple[int, int, int]:
+@contextmanager
+def resources(runner: Path) -> Generator[dict[str, float]]:
+    def snapshot() -> tuple[float, float, float]:
+        fields = (runner / "stat").read_text().rsplit(")", 1)[1].split()
+        cpu = sum(map(int, fields[11:15])) / os.sysconf("SC_CLK_TCK")
+        rss = int(fields[21]) * os.sysconf("SC_PAGE_SIZE") / 2**20
+        children = resource.getrusage(resource.RUSAGE_CHILDREN)
+        return cpu, rss, time.process_time() + children.ru_utime + children.ru_stime
+
+    before, start_rss, client = snapshot()
+    start = time.monotonic()
+    result: dict[str, float] = {}
+    yield result
+    seconds = time.monotonic() - start
+    after, end_rss, end_client = snapshot()
+    result.update(
+        seconds=seconds,
+        runner_cpu_pct=100 * (after - before) / seconds,
+        client_cpu_pct=100 * (end_client - client) / seconds,
+        runner_start_mib=start_rss,
+        runner_end_mib=end_rss,
+    )
+
+
+def verified_frame(
+    stream: Stream, value: int, previous: Frame | None = None
+) -> tuple[Frame, int, int]:
+    deadline = time.monotonic() + 10
+    attempts = 0
+    skipped = 0
+    while (remaining := deadline - time.monotonic()) > 0:
+        frame = (
+            stream.latest()
+            if previous is None
+            else stream.after(previous, timeout=remaining)
+        )
+        if frame is None:
+            break
+        attempts += 1
+        if previous is not None:
+            skipped += frame.sequence - previous.sequence - 1
+        if read_counter(frame) == value:
+            return frame, attempts, skipped
+        previous = frame
+    raise TimeoutError(
+        f"Counter {value} not visible. Check the shared monitor and target window."
+    )
+
+
+def measure(
+    target: Target, screenshot: Path, samples: int, mode: str
+) -> dict[str, object]:
+    session = target.session.session_directory
+    cli = [sys.executable, "-m", "framewisp", str(session)]
+    attached = isinstance(target.session, DesktopSessionMetadata)
+    client = Client(session)
+    generation: int | None = None
+
+    def run(*args: str) -> bytes:
+        return subprocess.run(
+            [*cli, *args], check=True, stdout=subprocess.PIPE, timeout=15
+        ).stdout
+
+    def wait_png(value: int) -> tuple[int, int, int]:
+        nonlocal generation
         deadline = time.monotonic() + 10
         attempts = 0
         while time.monotonic() < deadline:
             attempts += 1
-            if client is None:
-                run("screenshot", str(screenshot))
+            if mode == "cli":
+                if attached:
+                    generation = json.loads(
+                        run("screenshot", "--json", str(screenshot))
+                    )["geometry_generation"]
+                else:
+                    run("screenshot", str(screenshot))
             else:
-                client.screenshot(screenshot)
+                generation = client.screenshot(screenshot)
             with Image.open(screenshot) as image:
-                if matches(image, value):
+                if read_counter(image) == value:
                     return image.width, image.height, attempts
-        raise RuntimeError(
+        raise TimeoutError(
             f"Counter {value} not visible. Check the shared monitor and target window."
         )
 
     timings: list[dict[str, float]] = []
     captures: list[int] = []
-    with running_target(command, session) as process:
-        client = Client(session) if use_python else None
-        width, height, _ = wait_for(initial)
-        for index in range(samples + 1):
-            if process.poll() is not None:
-                raise RuntimeError("Latency target exited")
-            start = time.perf_counter_ns()
-            if client is None:
-                run("click", str(width // 2), str(height // 2))
-            else:
-                client.click(width // 2, height // 2)
-            clicked = time.perf_counter_ns()
-            w, h, attempts = wait_for(initial + index + 1)
-            end = time.perf_counter_ns()
-            if (w, h) != (width, height):
-                raise RuntimeError("Display size changed during benchmark")
-            if index:
-                captures.append(attempts)
-                timings.append(
-                    dict(
-                        click=(clicked - start) / 1e6,
-                        screenshot_and_verify=(end - clicked) / 1e6,
-                        total=(end - start) / 1e6,
+    frames: list[dict[str, int | None]] = []
+    frame: Frame | None = None
+    with client.stream() if mode == "stream" else nullcontext() as stream:
+        if stream is None:
+            width, height, _ = wait_png(target.initial)
+        else:
+            frame, _, _ = verified_frame(stream, target.initial)
+            width, height, generation = (
+                frame.width,
+                frame.height,
+                frame.geometry_generation,
+            )
+        x, y = width // 2, height // 2
+        with resources(target.runner) as usage:
+            for index in range(samples + 1):
+                target.check()
+                if attached and generation is None:
+                    raise RuntimeError("Cannot verify attached pointer mapping")
+                expected = target.initial + index + 1
+                start = time.monotonic_ns()
+                if mode == "cli":
+                    guard = (
+                        ["--geometry-generation", str(generation)] if attached else []
                     )
-                )
-
-    summary: dict[str, dict[str, float]] = {}
-    for name in timings[0]:
-        data = sorted(sample[name] for sample in timings)
-        summary[name] = dict(
-            p50=statistics.median(data), p95=data[math.ceil(0.95 * samples) - 1]
-        )
-    print(
-        json.dumps(
-            dict(
-                client="python" if use_python else "cli",
-                session="attached" if attached else "headless",
-                size=[width, height],
-                summary_ms=summary,
-                samples_ms=timings,
-                screenshots_per_click=captures,
-            ),
-            indent=2,
-        )
+                    run("click", str(x), str(y), *guard)
+                elif attached:
+                    client.click(x, y, geometry_generation=generation)
+                else:
+                    client.click(x, y)
+                clicked = time.monotonic_ns()
+                skipped = 0
+                if stream is None:
+                    w, h, attempts = wait_png(expected)
+                else:
+                    frame, attempts, skipped = verified_frame(stream, expected, frame)
+                    w, h, generation = (
+                        frame.width,
+                        frame.height,
+                        frame.geometry_generation,
+                    )
+                end = time.monotonic_ns()
+                if (w, h) != (width, height):
+                    raise RuntimeError("Display size changed during benchmark")
+                if index:
+                    captures.append(attempts)
+                    timings.append(
+                        dict(
+                            click=(clicked - start) / 1e6,
+                            observe_and_verify=(end - clicked) / 1e6,
+                            total=(end - start) / 1e6,
+                        )
+                    )
+                    if frame is not None:
+                        if frame.captured_ns is not None:
+                            timings[-1]["frame_age"] = (end - frame.captured_ns) / 1e6
+                        frames.append(
+                            dict(
+                                sequence=frame.sequence,
+                                captured_ns=frame.captured_ns,
+                                received_ns=frame.received_ns,
+                                verified_ns=end,
+                                skipped=skipped,
+                            )
+                        )
+    summary = {name: percentiles(s[name] for s in timings) for name in timings[0]}
+    return dict(
+        client=mode,
+        session="attached" if attached else "headless",
+        size=[width, height],
+        summary_ms=summary,
+        samples_ms=timings,
+        observations_per_click=captures,
+        frames=frames,
+        resources=usage,
     )
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument(
-        "--python",
-        action="store_true",
-        help="Reuse one Python client instead of launching the CLI per command",
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument(
+        "--python", action="store_true", help="Use the Python screenshot client"
+    )
+    modes.add_argument(
+        "--stream", action="store_true", help="Verify pixels on one live subscription"
     )
     parser.add_argument("--samples", type=int, default=40)
-    parser.add_argument(
-        "--attached",
-        type=Path,
-        help="Click on the live desktop of this attached session directory",
-    )
+    target_options(parser)
     args = parser.parse_args()
     if not 1 <= args.samples <= 32767:
         parser.error("--samples must be between 1 and 32767")
-    attached: Path | None = args.attached
-    if attached:
-        attached = attached.resolve()
-        metadata = read_session_metadata(attached)
-        if (
-            not isinstance(metadata, DesktopSessionMetadata)
-            or metadata.kind != "attached"
-        ):
-            parser.error(
-                metadata
-                if isinstance(metadata, str)
-                else "Expected an attached session"
-            )
-    # Unwind the target and temporary screenshots on termination as on Ctrl+C.
-    signal.signal(signal.SIGTERM, signal.default_int_handler)
-    signal.signal(signal.SIGHUP, signal.default_int_handler)
+    mode = "stream" if args.stream else "python" if args.python else "cli"
     with tempfile.TemporaryDirectory(prefix="framewisp-loop-") as tmp:
-        measure(Path(tmp), attached, args.samples, args.python)
+        with target_session(Path(tmp), args.attached, args.height) as target:
+            result = measure(target, Path(tmp) / "screen.png", args.samples, mode)
+    print(json.dumps(result, indent=2))
 
 
 if __name__ == "__main__":
