@@ -363,17 +363,17 @@ def attach_session(
     session_dir: Path,
     *,
     teaching: Teaching | None = None,
+    low_latency: bool = False,
 ) -> int:
     if (
         not sys.stdin.isatty()
         or not sys.stdout.isatty()
         or not foreground_terminal(sys.stdin.fileno())
     ):
-        command = (
-            f"teach {shlex.quote(str(teaching.directory))} --goal {shlex.quote(teaching.goal)}"
-            if teaching is not None
-            else "attach"
-        )
+        if teaching is None:
+            command = "attach --low-latency" if low_latency else "attach"
+        else:
+            command = f"teach {shlex.quote(str(teaching.directory))} --goal {shlex.quote(teaching.goal)}"
         print(
             "A desktop share must be started by the user in a foreground interactive terminal.\n"
             "Agents: do not allocate a PTY or bypass this check. Ask the user to run:\n"
@@ -431,6 +431,7 @@ def attach_session(
         session_dir,
         sys.stdin.fileno(),
         teaching=teaching,
+        low_latency=low_latency,
     )
 
 
@@ -439,6 +440,7 @@ def share_desktop(
     terminal: int | None,
     *,
     teaching: Teaching | None = None,
+    low_latency: bool = False,
 ) -> int:
     """Reserve session metadata after the CLI completes interactive consent."""
     session_dir = session_dir.resolve()
@@ -450,6 +452,7 @@ def share_desktop(
                 session_dir,
                 terminal,
                 teaching=teaching,
+                low_latency=low_latency,
             )
     except (OSError, RuntimeError) as failure:
         print(f"Could not share the desktop: {failure}", file=sys.stderr)
@@ -461,6 +464,7 @@ def _share_desktop(
     terminal: int | None,
     *,
     teaching: Teaching | None = None,
+    low_latency: bool = False,
 ) -> int:
     """Hold the desktop share. The CLI must complete interactive consent first."""
     stop, ready = Event(), Event()
@@ -650,7 +654,9 @@ def _share_desktop(
                     if teaching is None:
                         guard = start_release_guard(stop)
                     portal = DesktopPortal(stop)
-                    geometry = AttachedGeometry(portal, session_dir / "capture.log")
+                    geometry = AttachedGeometry(
+                        portal, session_dir / "capture.log", low_latency=low_latency
+                    )
                     streams = (
                         StreamServer(geometry.stream, stop)
                         if teaching is None

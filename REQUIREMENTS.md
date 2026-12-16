@@ -225,6 +225,13 @@ investigate or ask; never invent a rationale.
   Rationale: An agent acting on a frame needs current coordinates without the
   delay and stale initial samples of reopening the source.
 
+- **R-STREAM-9** [test] The user can request lower PipeWire latency for
+  display streams with `attach --low-latency`. The request applies only while
+  streaming. Ordinary shares and one-shot screenshots keep the default timing.
+
+  Rationale: Faster capture can cost more CPU even on an idle desktop.
+  The person sharing the monitor chooses for all readers.
+
 ## Input (INPUT)
 
 - **R-INPUT-1** [test] The app's seat keeps one pointer and one keyboard

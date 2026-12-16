@@ -11,6 +11,7 @@ from collections.abc import Callable, Generator
 from contextlib import contextmanager, suppress
 from pathlib import Path
 from threading import Event, Lock
+from typing import Literal, cast
 
 import gi
 
@@ -29,7 +30,8 @@ COMMAND_CANCELLED = "Session stopped; command cancelled."
 class AttachedGeometry:
     """Latest verified mapping for this share. Shared by input, screenshots and the stream."""
 
-    def __init__(self, portal: DesktopPortal, log: Path):
+    def __init__(self, portal: DesktopPortal, log: Path, *, low_latency: bool = False):
+        self.low_latency = low_latency
         self.portal = portal
         self.log = log
         self.current: AttachedScreenshot | None = None
@@ -42,11 +44,9 @@ class AttachedGeometry:
         deadline = time.monotonic() + STARTUP_SECONDS
         Gst.init(None)
         with capture_source(self.portal) as source:
-            pipeline, sink = capture_pipeline(source)
-            # Without this, removing the link can look like an idle monitor.
-            monitor = pipeline.get_by_name("monitor")
-            if monitor is not None:
-                monitor.set_property("on-disconnect", "error")
+            pipeline, sink = capture_pipeline(
+                source, mode="low-latency" if self.low_latency else "stream"
+            )
             with playing(pipeline):
                 # Do not pin the startup sample across yield. A two-buffer
                 # producer needs it back as soon as the next sample arrives.
@@ -240,16 +240,29 @@ def newest_frame(source: str, stop: Event, log: Path) -> Gst.Sample:
         return Gst.Sample.new(buffer.copy_deep(), frame.get_caps(), None, None)
 
 
-def capture_pipeline(source: str) -> tuple[Gst.Bin, Gst.Element]:
+def capture_pipeline(
+    source: str, *, mode: Literal["screenshot", "stream", "low-latency"] = "screenshot"
+) -> tuple[Gst.Bin, Gst.Element]:
     # PipeWire can describe output transforms with image-orientation tags.
     # Apply them before measuring pixels for either viewing or pointer input.
     # Convert first because videoflip accepts fewer formats than PipeWire.
+    # Streams ignore byte four, so a BGRA source can pass through unchanged.
+    # Screenshots need opaque pixels even when the monitor supplies alpha.
+    formats = "{BGRx,BGRA}" if mode != "screenshot" else "BGRx"
     pipeline = Gst.parse_launch(
-        f"{source} ! videoconvert ! video/x-raw,format=BGRx ! videoflip video-direction=auto ! "
+        f"{source} ! videoconvert ! video/x-raw,format={formats} ! videoflip video-direction=auto ! "
         "appsink name=frames caps=video/x-raw sync=false max-buffers=1 drop=true "
         "enable-last-sample=false wait-on-eos=false"
     )
     assert isinstance(pipeline, Gst.Bin)
+    monitor = pipeline.get_by_name("monitor")
+    if monitor is not None and mode != "screenshot":
+        # Without this, removing the link can look like an idle monitor.
+        monitor.set_property("on-disconnect", "error")
+        if mode == "low-latency":
+            properties = Gst.Structure.new_empty("props")
+            properties.set_value("node.latency", "1/60")
+            monitor.set_property("stream-properties", properties)
     sink = pipeline.get_by_name("frames")
     assert sink is not None
     return pipeline, sink
@@ -420,6 +433,22 @@ class DesktopSource:
     def pixels(self) -> bytes:
         row = self.display.width * 4
         height = self.display.height
+        if (
+            self.offset == 0
+            and self.stride == row
+            and self.buffer.get_size() == row * height
+        ):
+            # Avoid extract_dup's intermediate allocation for packed frames.
+            # The GI stubs omit the unpacked result and MapInfo.data.
+            ok, mapping = cast(
+                tuple[bool, Gst.MapInfo], self.buffer.map(Gst.MapFlags.READ)
+            )
+            if not ok:
+                raise CaptureError("Could not map the desktop frame for reading.")
+            try:
+                return bytes(getattr(mapping, "data"))
+            finally:
+                self.buffer.unmap(mapping)
         if self.stride == row:
             return self.buffer.extract_dup(self.offset, row * height)
         # Publish only visible pixels, never allocator padding.
