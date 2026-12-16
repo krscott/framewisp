@@ -7,6 +7,7 @@ from collections.abc import Iterable
 from threading import Event
 from typing import cast
 
+import gi
 from gi.repository import Gio, GLib
 
 PORTAL = "org.freedesktop.portal.Desktop"
@@ -19,6 +20,33 @@ def dispatch_events() -> None:
     context = GLib.MainContext.default()
     while context.pending():
         context.iteration(False)
+
+
+def watch_layout(changed: Event) -> None:
+    """Invalidate the portal's one-time Start result on any monitor change."""
+    # Initializing GTK connects to the desktop. Only do so for attached input.
+    gi.require_version("Gtk", "4.0")
+    gi.require_version("Gdk", "4.0")
+    from gi.repository import Gdk, Gtk
+
+    Gtk.init_check()
+    display = Gdk.Display.get_default()
+    if display is None or not display.get_monitors().get_n_items():
+        changed.set()
+        return
+
+    def invalidate(*_args: object) -> None:
+        changed.set()
+
+    # The portal need not identify a particular GDK monitor. Never use GDK
+    # dimensions to guess the coordinate space of the shared stream.
+    monitors = display.get_monitors()
+    monitors.connect("items-changed", invalidate)
+    for index in range(monitors.get_n_items()):
+        monitor = monitors.get_item(index)
+        assert isinstance(monitor, Gdk.Monitor)
+        for prop in ("geometry", "scale", "scale-factor"):
+            monitor.connect(f"notify::{prop}", invalidate)
 
 
 class DesktopPortal:
@@ -41,7 +69,8 @@ class DesktopPortal:
         self.session: str | None = None
         self.subscription: int | None = None
         self.node = 0
-        self.size = (0, 0)
+        self.size: tuple[int, int] | None = None
+        self.layout_changed = Event()
 
     def request(
         self,
@@ -188,6 +217,8 @@ class DesktopPortal:
             ),
             flush=True,
         )
+        if allow_input:
+            watch_layout(self.layout_changed)
         result = self.request(interface, "Start", "(osa{sv})", (self.session, ""), {})
         if allow_input and result.get("devices") != 3:
             raise RuntimeError(
@@ -198,7 +229,13 @@ class DesktopPortal:
         if len(streams) != 1:
             raise RuntimeError("Share exactly one monitor in the desktop dialog.")
         self.node, properties = streams[0]
-        self.size = cast(tuple[int, int], properties.get("size", (0, 0)))
+        match properties.get("size"):
+            case (int(w), int(h)) if (
+                type(w) is int and type(h) is int and w > 0 and h > 0
+            ):
+                self.size = (w, h)
+            case _:
+                self.size = None
         # COSMIC creates its EI devices on the first Notify call. Zero motion
         # starts that handshake without changing the pointer's position.
         if allow_input:

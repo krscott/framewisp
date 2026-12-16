@@ -13,9 +13,8 @@ from threading import Event, Thread
 
 import pytest
 from gi.repository import Gio, GLib
-from test_attach import request
+from test_attach import input_without_bus, request
 
-from framewisp.attach import AttachedInput
 from framewisp.desktop import stop_sharing
 from framewisp.portal import DesktopPortal, dispatch_events
 from framewisp.tray import (
@@ -347,10 +346,7 @@ def test_menu_cancels_held_input(
         calls.append((method, values))
 
     monkeypatch.setattr(DesktopPortal, "input", send)
-    portal = object.__new__(DesktopPortal)
-    portal.size = (800, 600)
-    portal.node = 1
-    inputs = AttachedInput(portal, indicator.stop, lambda: False)
+    inputs = input_without_bus(indicator.stop)
 
     def drag() -> None:
         try:

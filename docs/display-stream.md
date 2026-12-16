@@ -8,7 +8,7 @@ A slow subscriber skips frames. There is no replay or automatic reconnection.
 ## Subscribe
 
 Read `session.json` and require `kind` equal to `headless` and
-`command_protocol` equal to 13. Connect to its `command_socket` and send a
+`command_protocol` equal to 14. Connect to its `command_socket` and send a
 UTF-8 JSON line with the resolved, absolute session directory.
 
 ```json

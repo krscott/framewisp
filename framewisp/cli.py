@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 import time
+from dataclasses import asdict
 from pathlib import Path
 from typing import cast
 
@@ -17,6 +18,7 @@ from framewisp.connection import (
     TEACHING_COMMANDS,
     DesktopSessionMetadata,
     SessionMetadata,
+    desktop_command,
     request_desktop,
     session_command,
     teaching_refusal,
@@ -270,7 +272,7 @@ def main() -> None:
     screenshot_parser.add_argument(
         "--json",
         action="store_true",
-        help="print crop origin, dimensions, display dimensions, path and screenshot time (headless only)",
+        help="print screenshot metadata, including the geometry generation for attached sessions",
     )
     screenshot_parser.add_argument(
         "--delay",
@@ -333,6 +335,12 @@ def main() -> None:
     )
 
     for pointer in (move, click, scroll, drag):
+        pointer.add_argument(
+            "--geometry-generation",
+            type=int,
+            default=argparse.SUPPRESS,
+            help="require the mapping from an attached screenshot --json",
+        )
         pointer.add_argument(
             "--move-duration",
             type=seconds,
@@ -648,13 +656,20 @@ def dispatch_session_command(session: SessionMetadata, args: argparse.Namespace)
         )
     if args.command == "screenshot":
         if isinstance(session, DesktopSessionMetadata):
-            if args.region is not None or args.json:
+            if args.region is not None:
                 raise SessionError(
-                    "screenshot --region and --json support headless sessions only."
+                    "screenshot --region supports headless sessions only."
                 )
-            return request_desktop(
-                session, "screenshot", {"path": str(args.path.resolve())}
-            )
+            if args.json and session.kind == "teaching":
+                raise SessionError(
+                    "screenshot --json does not support teaching sessions."
+                )
+            path = str(args.path.resolve())
+            data = desktop_command(session, "screenshot", {"path": path})
+            if args.json:
+                assert data is not None
+                print(json.dumps({"path": path, **asdict(data)}))
+            return 0
         return screenshot(
             session,
             args.path,

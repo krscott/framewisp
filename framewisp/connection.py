@@ -19,7 +19,7 @@ from framewisp.layout import ConsolePanel
 # The version of what a session command and a runner exchange: session metadata,
 # requests and replies. A session command refuses a session that publishes
 # another value, so bump it in any change to their fields or meaning.
-COMMAND_PROTOCOL = 13
+COMMAND_PROTOCOL = 14
 MAX_REQUEST_BYTES = 1024 * 1024
 # Time to send the initial session request, including a stream subscription.
 REQUEST_SECONDS = 2.0
@@ -322,13 +322,28 @@ def request_desktop(
     return 0
 
 
+@dataclass(frozen=True)
+class AttachedScreenshot:
+    width: int
+    height: int
+    geometry_generation: int | None
+
+    def __post_init__(self) -> None:
+        for size in (self.width, self.height):
+            if type(size) is not int or size <= 0:
+                raise ValueError("Invalid attached screenshot dimensions.")
+        generation = self.geometry_generation
+        if generation is not None and (type(generation) is not int or generation <= 0):
+            raise ValueError("Invalid geometry generation.")
+
+
 def desktop_command(
     session: DesktopSessionMetadata,
     command: str,
     parameters: dict[str, object],
     *,
     timeout: float | None = None,
-) -> None:
+) -> AttachedScreenshot | None:
     request = {
         "command": command,
         "parameters": parameters,
@@ -342,6 +357,9 @@ def desktop_command(
         result = json.loads(line)
         if result["error"] or result["status"] != 0:
             raise SessionError(result["error"] or f"{command} failed", returncode=1)
+        if session.kind == "attached" and command == "screenshot":
+            return AttachedScreenshot(**result["data"])
+        return None
     except (FileNotFoundError, ConnectionError):
         raise SessionError(disconnected(session.kind), returncode=1) from None
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:

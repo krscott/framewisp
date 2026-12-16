@@ -62,3 +62,13 @@ type ATTACH, and approve sharing for one monitor. Never automate user consent.
 9. On a Wayland desktop, run an X11 app such as `GDK_BACKEND=x11 framewisp-demo`.
    Confirm screenshots show it and input reaches it through Xwayland. Not yet
    checked on any desktop.
+10. At 100%, 150% and 200% scale, share the monitor showing `framewisp-demo`
+    (R-ATTACH-8, R-ATTACH-9). Run `framewisp SESSION screenshot --json screen.png`.
+    Check the reported dimensions against the PNG. Use its native pixels and
+    `--geometry-generation NUMBER` on each pointer command. Move to a corner,
+    click the checkbox, scroll the list and drag the slider. Confirm each result
+    in a fresh screenshot. Try a click at X equal to the PNG width and one with
+    a different generation. Both must fail without moving the pointer.
+11. Change the scale or resolution while sharing. Check that a new screenshot
+    reports a null generation, pointer commands fail and typing into a focused
+    demo field still works. Reattach with fresh approval and repeat step 10.

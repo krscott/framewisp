@@ -982,10 +982,7 @@ def test_compositor_failure_includes_log_excerpt(tmp_path: Path) -> None:
     assert not (tmp_path / "failed" / "session.json").exists()
 
 
-@pytest.mark.parametrize("options", [["--json"], ["--region", "0", "0", "10", "10"]])
-def test_screenshot_options_reject_attached_sessions(
-    tmp_path: Path, options: list[str]
-) -> None:
+def test_screenshot_region_rejects_attached_sessions(tmp_path: Path) -> None:
     (tmp_path / "session.json").write_text(json.dumps(desktop_metadata(tmp_path)))
     destination = tmp_path / "screenshot.png"
     result = subprocess.run(
@@ -996,7 +993,11 @@ def test_screenshot_options_reject_attached_sessions(
             str(tmp_path),
             "screenshot",
             str(destination),
-            *options,
+            "--region",
+            "0",
+            "0",
+            "10",
+            "10",
         ],
         capture_output=True,
         text=True,
