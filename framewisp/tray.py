@@ -7,9 +7,7 @@ from pathlib import Path
 from threading import Event
 
 import gi
-
-gi.require_version("GdkPixbuf", "2.0")
-from gi.repository import GdkPixbuf, Gio, GLib
+from gi.repository import Gio, GLib
 
 WATCHER = "org.kde.StatusNotifierWatcher"
 ITEM = "org.kde.StatusNotifierItem"
@@ -43,8 +41,12 @@ def interface_xml(
 def icon_pixmaps() -> GLib.Variant:
     logo = Path(__file__).with_name("logo-monochrome.svg")
     try:
+        # Keep the stop menu available even without the icon loader.
+        gi.require_version("GdkPixbuf", "2.0")
+        from gi.repository import GdkPixbuf
+
         icon = GdkPixbuf.Pixbuf.new_from_file_at_scale(str(logo), 32, 32, True)
-    except GLib.Error as error:
+    except (ImportError, ValueError, GLib.Error) as error:
         print(f"Cannot load sharing indicator icon: {error}", file=sys.stderr)
         icon = None
     if icon is None:

@@ -22,7 +22,7 @@ Framewisp's Python CLI manages the session and calls these tools:
 | PipeWire and GStreamer with GstVideo | Stream the approved desktop monitor. Attached streaming requires a `pipewiresrc` with `on-disconnect` support. |
 | wf-recorder | Records the display as silent H.264 MP4 when requested, using its FFmpeg libraries. |
 | xdg-desktop-portal / xdg-desktop-portal-gtk | Open the app's portal file dialogs on the private display. |
-| GdkPixbuf with SVG support (librsvg) | Render the sharing indicator in the system tray. |
+| GdkPixbuf with SVG support (librsvg) | Render the sharing indicator logo. Without SVG support, framewisp requests the desktop’s camera icon. |
 | GTK 4.10 or newer, GLib, and PyGObject | Provide the bundled demo app and test apps, event loops, Python bindings and monitor change notifications for attached input. |
 
 The Nix flake pins and packages these dependencies and wraps the installed
