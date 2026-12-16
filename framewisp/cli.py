@@ -161,7 +161,8 @@ def main() -> None:
     attach.add_argument(
         "--low-latency",
         action="store_true",
-        help="request faster PipeWire capture while streaming (may increase CPU use)",
+        help="wait 5 ms after moving before a click and request faster PipeWire "
+        "capture while streaming (may increase CPU use)",
     )
     teach = commands.add_parser(
         "teach",

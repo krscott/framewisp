@@ -197,12 +197,15 @@ CI checks correctness and cleanup without performance thresholds.
 Use a dedicated idle desktop with an [approved share](../README.md#attach-to-an-existing-desktop).
 Run the same commands on the shared monitor, replacing `--height "$h"` with
 `--attached SESSION`. Set each resolution on the desktop before attaching.
-Use a fresh share after each layout change. To compare PipeWire scheduling,
-repeat the stream tests with `attach --low-latency` at the same resolution
-and refresh rate. Compare CPU use as well as delivery rate and click latency.
-Keep results separate from headless runs. Attached clicks deliberately wait 50 ms between pointer
-placement and button press for reliable targeting on COSMIC. Attached
-presentation times and frame ages are unknown.
+Use a fresh share after each layout change. Compare ordinary `attach` with
+`attach --low-latency` at the same resolution and refresh rate. The flag
+shortens the wait between pointer placement and button press from 50 ms to
+5 ms in all click tests. It also requests faster PipeWire scheduling while
+streaming. Use the streaming workloads to compare delivery rate and CPU use
+independently of the click delay.
+
+Keep results separate from headless runs. Attached presentation times and
+frame ages are unknown.
 Check that the PipeWire capture link disappears after the last reader closes.
 
 These commands **move your real pointer and click the center of the monitor**.

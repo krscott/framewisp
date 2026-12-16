@@ -141,7 +141,7 @@ uppercase names are placeholders. Put all `run` options before `-- APP ...`.
 | `record-stop` | Finalize the active clip, including one started with `run --record`, and leave the app running. Wait for this command to finish before using the MP4. |
 | `status` | Query the live headless runner. Print JSON with backend, display dimensions, app PID/running state, and the active recording's `clip_destination`, PID and running state (or null). |
 | `stop` | Stop a headless session, finalize any active clip, and wait for managed processes and the runtime directory to be cleaned up. Print JSON with stopped status and the last clip's summary as `clip`, if any. |
-| `attach` | User-only: share an existing Wayland or X11 desktop through its portal permission dialog. See the desktop share instructions below. |
+| `attach [--low-latency]` | User-only: share an existing Wayland or X11 desktop through its portal permission dialog. See the desktop share instructions below. |
 
 Standalone commands take no SESSION: `framewisp --stop-sharing` is the user's
 emergency stop for whichever session is sharing the desktop, leaving the user's
@@ -673,6 +673,11 @@ COSMIC bindings are Ctrl+Alt+Escape and Ctrl+Alt+Shift+Escape, so the shortcut a
 works during a Shift gesture. An attached session shares the real pointer and keyboard;
 input can reach any focused app, including one outside the captured monitor.
 Screenshots cover the selected monitor. Attached sessions cannot record.
+
+If a click lands at the previous pointer position, stop sending input and
+ask whether the user started the share with `--low-latency`. This shortens
+the wait after pointer movement from 50 ms to 5 ms for clicks. Ask the user
+to restart the share without the flag if it was enabled.
 
 With the user's approval, `Client.stream()` can continuously view the selected
 monitor and cursor. Readers can keep delivered frames after sharing ends.

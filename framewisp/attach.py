@@ -233,7 +233,7 @@ class AttachedInput:
             elif action == "click":
                 self.move(p["x"], p["y"])
                 # COSMIC can deliver the button before the absolute move settles.
-                self.wait(0.05)
+                self.wait(0.005 if self.geometry.low_latency else 0.05)
                 for index in range(p["count"]):
                     if index:
                         self.wait(0.1)

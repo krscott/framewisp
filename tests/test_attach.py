@@ -106,12 +106,12 @@ def request(action: str, parameters: dict[str, object]) -> InputAction:
     return InputAction.parse(action, defaults | parameters)
 
 
-def input_without_bus(stop: Event) -> AttachedInput:
+def input_without_bus(stop: Event, *, low_latency: bool = False) -> AttachedInput:
     portal = object.__new__(DesktopPortal)
     portal.size = (800, 600)
     portal.layout_changed = Event()
     portal.node = 1
-    geometry = AttachedGeometry(portal, Path("unused"))
+    geometry = AttachedGeometry(portal, Path("unused"), low_latency=low_latency)
     portal.stop = stop
     return AttachedInput(geometry, lambda: False)
 
@@ -252,6 +252,40 @@ def test_failed_release_after_caller_is_gone_is_reported(
     with pytest.raises(GLib.Error, match="release refused"):
         inputs.perform(request("key", {"chord": "z+Right", "hold": 60}))
     assert released == [right, z]
+
+
+# R-ATTACH-10, R-INPUT-9
+@pytest.mark.parametrize("low_latency,settle", [(False, 0.05), (True, 0.005)])
+def test_attached_click_waits_after_motion(
+    portal_calls: list[tuple[str, tuple[object, ...]]],
+    monkeypatch: pytest.MonkeyPatch,
+    low_latency: bool,
+    settle: float,
+) -> None:
+    inputs = input_without_bus(Event(), low_latency=low_latency)
+
+    def wait(seconds: float = 0) -> None:
+        if seconds:
+            portal_calls.append(("wait", (seconds,)))
+
+    monkeypatch.setattr(inputs, "wait", wait)
+    inputs.perform(
+        request("click", dict(x=10, y=20, button="left", count=2, modifier=["shift"]))
+    )
+    shift = KEYCODES["shift"]
+    assert portal_calls == [
+        ("NotifyKeyboardKeycode", (shift, 1)),
+        ("wait", (0.05,)),
+        ("NotifyPointerMotionAbsolute", (1, 10, 20)),
+        ("wait", (settle,)),
+        ("NotifyPointerButton", (272, 1)),
+        ("NotifyPointerButton", (272, 0)),
+        ("wait", (0.1,)),
+        ("NotifyPointerButton", (272, 1)),
+        ("NotifyPointerButton", (272, 0)),
+        ("wait", (0.05,)),
+        ("NotifyKeyboardKeycode", (shift, 0)),
+    ]
 
 
 def test_attached_buttons_cover_all_click_buttons(

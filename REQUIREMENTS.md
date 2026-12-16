@@ -226,8 +226,9 @@ investigate or ask; never invent a rationale.
   delay and stale initial samples of reopening the source.
 
 - **R-STREAM-9** [test] The user can request lower PipeWire latency for
-  display streams with `attach --low-latency`. The request applies only while
-  streaming. Ordinary shares and one-shot screenshots keep the default timing.
+  display streams with `attach --low-latency`. The PipeWire request applies
+  only while streaming (see R-ATTACH-10 for click timing). Ordinary shares
+  and one-shot screenshots keep the default timing.
 
   Rationale: Faster capture can cost more CPU even on an idle desktop.
   The person sharing the monitor chooses for all readers.
@@ -522,6 +523,15 @@ investigate or ask; never invent a rationale.
   generation must match the current one before any input is sent.
 
   Rationale: An old target can still fall inside a resized display.
+
+- **R-ATTACH-10** [test] After moving the pointer, an attached `click` waits
+  50 ms before the first button press, or 5 ms with `attach --low-latency`.
+  This choice applies throughout the share, including between subscriptions.
+  Timing stays the same for modifiers, drags, scrolling and the interval
+  between clicks in a double-click.
+
+  Rationale: The portal can acknowledge motion before the desktop applies it.
+  Even a low-latency click needs time for the pointer to reach its target.
 
 ## Teaching and lessons (TEACH)
 
