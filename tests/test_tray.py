@@ -13,6 +13,7 @@ from threading import Event, Thread
 
 import pytest
 from gi.repository import Gio, GLib
+from PIL import Image
 from test_attach import input_without_bus, request, stub_portal
 
 from framewisp.desktop import stop_sharing
@@ -146,6 +147,11 @@ def test_menu_and_active_text(
     assert properties["ItemIsMenu"]
     width, height, pixels = properties["IconPixmap"][0]
     assert width == height == 32 and len(pixels) == 32 * 32 * 4
+    assert properties["ToolTip"][1] == properties["IconPixmap"]
+    icon = Image.frombytes("RGBA", (width, height), bytes(pixels), "raw", "ARGB")
+    assert icon.getpixel((0, 0)) == (0, 0, 0, 0)
+    assert icon.getpixel((16, 4)) == (21, 25, 50, 255)
+    assert icon.getpixel((16, 8)) == (255, 255, 255, 255)
     layout = call(
         client,
         destination,

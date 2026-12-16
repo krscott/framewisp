@@ -3,8 +3,10 @@
 # pyright: reportMissingModuleSource=false
 
 import sys
+from pathlib import Path
 from threading import Event
 
+import gi
 from gi.repository import Gio, GLib
 
 WATCHER = "org.kde.StatusNotifierWatcher"
@@ -37,23 +39,27 @@ def interface_xml(
 
 
 def icon_pixmaps() -> GLib.Variant:
-    # Network-order ARGB: a red sharing lamp inside a white monitor outline.
-    pixels = bytearray()
-    for y in range(32):
-        for x in range(32):
-            monitor = (
-                (4 <= x <= 27 and y in (5, 6, 23, 24))
-                or (x in (4, 5, 26, 27) and 5 <= y <= 24)
-                or (14 <= x <= 17 and 25 <= y <= 27)
-                or (10 <= x <= 21 and y == 28)
-            )
-            lamp = (x - 16) ** 2 + (y - 15) ** 2 <= 36
-            pixels.extend(
-                (255, 230, 55, 55)
-                if lamp
-                else (255, 255, 255, 255) if monitor else (0, 0, 0, 0)
-            )
-    return GLib.Variant("a(iiay)", [(32, 32, bytes(pixels))])
+    logo = Path(__file__).with_name("logo-monochrome.svg")
+    try:
+        # Keep the stop menu available even without the icon loader.
+        gi.require_version("GdkPixbuf", "2.0")
+        from gi.repository import GdkPixbuf
+
+        icon = GdkPixbuf.Pixbuf.new_from_file_at_scale(str(logo), 32, 32, True)
+    except (ImportError, ValueError, GLib.Error) as error:
+        print(f"Cannot load sharing indicator icon: {error}", file=sys.stderr)
+        icon = None
+    if icon is None:
+        return GLib.Variant("a(iiay)", [])
+
+    # GdkPixbuf supplies RGBA. StatusNotifierItem expects network-order ARGB.
+    rgba = icon.get_pixels()
+    argb = bytearray(len(rgba))
+    argb[0::4] = rgba[3::4]
+    argb[1::4] = rgba[0::4]
+    argb[2::4] = rgba[1::4]
+    argb[3::4] = rgba[2::4]
+    return GLib.Variant("a(iiay)", [(32, 32, bytes(argb))])
 
 
 class SharingIndicator:
@@ -82,7 +88,9 @@ class SharingIndicator:
                 "Title": GLib.Variant("s", LABEL),
                 "Status": GLib.Variant("s", "Active"),
                 "WindowId": GLib.Variant("u", 0),
-                "IconName": GLib.Variant("s", ""),
+                "IconName": GLib.Variant(
+                    "s", "" if pixmaps.n_children() else "camera-photo"
+                ),
                 "IconPixmap": pixmaps,
                 "OverlayIconName": GLib.Variant("s", ""),
                 "OverlayIconPixmap": GLib.Variant("a(iiay)", []),
