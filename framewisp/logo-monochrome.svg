@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-labelledby="title">
+  <title id="title">framewisp</title>
+  <rect width="128" height="128" rx="30" fill="#151932"/>
+  <g fill="#ffffff" transform="translate(2 -8)">
+    <path d="M12 98C37 85 17 30 64 30C89 30 99 45 99 70C99 109 49 131 12 98Z"/>
+    <g stroke="#151932" stroke-linecap="round">
+      <path d="M56 52V60M79 52V60" stroke-width="9"/>
+      <path stroke-width="4" stroke-linejoin="round"
+            d="M50 78H59L63 72H75L79 78H88Q94 78 94 84V99Q94 105 88 105H50Q44 105 44 99V84Q44 78 50 78Z"/>
+      <circle cx="69" cy="90" r="8" stroke-width="5"/>
+      <path stroke-width="4"
+            d="M37 89H45A6 6 0 0 1 45 101H37 M100 89H93A6 6 0 0 0 93 101H100A6 6 0 0 0 100 89Z"/>
+    </g>
+  </g>
+</svg>
