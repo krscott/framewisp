@@ -557,7 +557,7 @@ def test_display_benchmark(mode: str) -> None:
         assert result["slow"]["other"]["samples"]
         disconnected = result["disconnected"]
         assert (
-            disconnected["reader"]["samples"][-1]["delivered_ns"]
+            disconnected["reader"]["samples"][-1]["captured_ns"]
             > disconnected["other"]["disconnected_ns"]
         )
         for name in ("static", "cursor", "animated", "latest", "slow"):
