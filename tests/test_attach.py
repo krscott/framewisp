@@ -31,6 +31,7 @@ from framewisp.attach import (
     BUTTONS,
     COMMAND_CANCELLED,
     KEYCODES,
+    AttachedGeometry,
     AttachedInput,
     CaptureError,
     attach_session,
@@ -73,8 +74,7 @@ from framewisp.release_guard import (
 from framewisp.teaching import Teaching
 
 
-@pytest.fixture
-def portal_calls(
+def stub_portal(
     monkeypatch: pytest.MonkeyPatch,
 ) -> list[tuple[str, tuple[object, ...]]]:
     calls: list[tuple[str, tuple[object, ...]]] = []
@@ -82,8 +82,20 @@ def portal_calls(
     def send(self: DesktopPortal, method: str, signature: str, *values: object) -> None:
         calls.append((method, values))
 
+    @contextmanager
+    def source(_portal: DesktopPortal) -> Generator[str]:
+        yield "videotestsrc num-buffers=1 ! video/x-raw,width=800,height=600"
+
     monkeypatch.setattr(DesktopPortal, "input", send)
+    monkeypatch.setattr(attach, "capture_source", source)
     return calls
+
+
+@pytest.fixture
+def portal_calls(
+    monkeypatch: pytest.MonkeyPatch,
+) -> list[tuple[str, tuple[object, ...]]]:
+    return stub_portal(monkeypatch)
 
 
 def request(action: str, parameters: dict[str, object]) -> InputAction:
@@ -95,8 +107,11 @@ def request(action: str, parameters: dict[str, object]) -> InputAction:
 def input_without_bus(stop: Event) -> AttachedInput:
     portal = object.__new__(DesktopPortal)
     portal.size = (800, 600)
+    portal.layout_changed = Event()
     portal.node = 1
-    return AttachedInput(portal, stop, lambda: False)
+    geometry = AttachedGeometry(portal, Path("unused"))
+    portal.stop = stop
+    return AttachedInput(geometry, lambda: False)
 
 
 @pytest.mark.parametrize(
@@ -249,13 +264,15 @@ def test_attached_buttons_cover_all_click_buttons(
     ]
 
 
-# R-INPUT-5
+# R-INPUT-5, R-ATTACH-8
+@pytest.mark.parametrize("layout_change", [False, True])
 @pytest.mark.parametrize(("button", "code"), [("left", 272), ("middle", 274)])
 def test_stop_releases_drag_and_modifiers(
     portal_calls: list[tuple[str, tuple[object, ...]]],
     monkeypatch: pytest.MonkeyPatch,
     button: str,
     code: int,
+    layout_change: bool,
 ) -> None:
     stop = Event()
     inputs = input_without_bus(stop)
@@ -264,10 +281,13 @@ def test_stop_releases_drag_and_modifiers(
     def move_and_stop(x: int, y: int) -> None:
         original_move(x, y)
         if inputs.buttons:
-            stop.set()
+            (inputs.portal.layout_changed if layout_change else stop).set()
 
     monkeypatch.setattr(inputs, "move", move_and_stop)
-    with pytest.raises(InterruptedError, match=COMMAND_CANCELLED):
+    expected = ValueError if layout_change else InterruptedError
+    with pytest.raises(
+        expected, match="Attach again" if layout_change else COMMAND_CANCELLED
+    ):
         inputs.perform(
             request(
                 "drag",
@@ -289,6 +309,7 @@ def test_stop_releases_drag_and_modifiers(
         ("NotifyKeyboardKeycode", (KEYCODES["ctrl"], 0)),
     ]
     assert not inputs.keys and not inputs.buttons
+    stop.set()
     before = list(portal_calls)
     with pytest.raises(InterruptedError):
         inputs.perform(request("type", {"text": "never sent", "interval": 0}))
@@ -368,6 +389,7 @@ class Portal:
         self.lost = None
         self.stop = stop
         self.size = (800, 600)
+        self.layout_changed = threading.Event()
         self.node = 1
         self.closed = False
         self.bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
@@ -378,6 +400,8 @@ class Portal:
             attach.dispatch_events()
             if self.stop.wait(.01):
                 raise self.interruption('Stopped while waiting for desktop permission.')
+        if (root / 'no-size').exists():
+            self.size = None
     interruption = DesktopPortal.interruption
     connection_closed = DesktopPortal.connection_closed
     def input(self, method, signature, *values):
@@ -411,6 +435,18 @@ class Portal:
             time.sleep(.1)
             (root / 'closed').touch()
 attach.DesktopPortal = Portal
+from contextlib import contextmanager
+@contextmanager
+def capture_source(portal):
+    if (root / 'no-video').exists():
+        raise attach.CaptureError("No video")
+    if (root / 'failed-stream').exists():
+        yield 'videotestsrc num-buffers=3 is-live=true ! video/x-raw,width=800,height=600,framerate=30/1 ! identity error-after=2'
+        return
+    size = root / 'pixels'
+    w, h = size.read_text().split('x') if size.exists() else (800, 600)
+    yield f'videotestsrc num-buffers=1 ! video/x-raw,width={w},height={h}'
+attach.capture_source = capture_source
 lesson = None
 if (root / 'teach').exists():
     from framewisp.teaching import Teaching
@@ -483,6 +519,9 @@ revoke_at = None
 pending_signal = None
 injected_error = False
 def dispatch():
+    if (root / 'layout-change').exists():
+        Portal.active().layout_changed.set()
+        (root / 'changed').touch()
     global revoke_at, pending_signal, injected_error
     original_dispatch()
     if pending_signal is not None and time.monotonic() >= pending_signal[1]:
@@ -533,15 +572,16 @@ def dispatch():
         active.stop.set()
 attach.dispatch_events = dispatch
 original_save_screenshot = attach.save_screenshot
-def save_screenshot(portal, *args):
+def save_screenshot(geometry, destination):
     global revoke_at
+    portal = geometry.portal
     if (root / 'empty-screenshot').exists():
         lesson.source_ended.set()
         revoke_at = time.monotonic() + .1
         (root / 'revoke').touch()
         return attach.newest_frame('videotestsrc num-buffers=0', portal.stop, root / 'capture.log')
     if (root / 'error-screenshot').exists():
-        _destination, stop, log = args
+        stop, log = portal.stop, geometry.log
         try:
             return attach.newest_frame('videotestsrc ! identity error-after=1', stop, log)
         finally:
@@ -550,7 +590,7 @@ def save_screenshot(portal, *args):
             revoke_at = time.monotonic() + .05
             (root / 'revoke').touch()
     if not (root / 'slow-screenshot').exists():
-        return original_save_screenshot(portal, *args)
+        return original_save_screenshot(geometry, destination)
     (root / 'capturing').touch()
     portal.stop.wait(10)
     raise InterruptedError('screenshot stopped')
@@ -1610,9 +1650,8 @@ def test_trickling_client_gets_a_reply_from_the_attached_session(
 def test_screenshot_reaches_a_descriptor(tmp_path: Path) -> None:
     clip = tmp_path / "\udc80.png"
     with clip.open("wb") as output:
-        write_png(
-            "videotestsrc num-buffers=1", output.fileno(), Event(), tmp_path / "log"
-        )
+        frame = newest_frame("videotestsrc num-buffers=1", Event(), tmp_path / "log")
+        write_png(frame, output.fileno(), Event(), tmp_path / "log")
     assert clip.read_bytes().startswith(b"\x89PNG")
 
 
@@ -1626,7 +1665,12 @@ def test_screenshot_skips_a_leftover_first_frame(tmp_path: Path) -> None:
         (newest, f"videotestsrc pattern=ball is-live=true num-buffers=30 ! {caps}"),
     ]:
         with path.open("wb") as output:
-            write_png(source, output.fileno(), Event(), tmp_path / "log")
+            write_png(
+                newest_frame(source, Event(), tmp_path / "log"),
+                output.fileno(),
+                Event(),
+                tmp_path / "log",
+            )
     assert first.read_bytes().startswith(b"\x89PNG")
     assert newest.read_bytes() != first.read_bytes()
 
@@ -1637,7 +1681,12 @@ def test_screenshot_write_failure_fails_only_that_command(tmp_path: Path) -> Non
     log = tmp_path / "missing" / "log"
     with open("/dev/full", "wb") as output:
         with pytest.raises(ValueError, match="Could not write"):
-            write_png("videotestsrc num-buffers=1", output.fileno(), Event(), log)
+            write_png(
+                newest_frame("videotestsrc num-buffers=1", Event(), log),
+                output.fileno(),
+                Event(),
+                log,
+            )
 
 
 def test_capture_error_falls_back_when_capture_log_cannot_be_written(
@@ -1659,13 +1708,6 @@ def test_capture_error_falls_back_when_capture_log_cannot_be_written(
     assert "Desktop capture failed:" in message
     assert "Failed after iterations as requested." in message
     assert f"could not write {unwritable}:" in message
-
-
-class CapturePortal:
-    node = 1
-
-    def capture_fd(self) -> int:
-        return os.open(os.devnull, os.O_RDONLY)
 
 
 # R-CONTROL-2
@@ -1691,7 +1733,7 @@ def test_truncate_failure_fails_only_that_command(
     assert len(closed) == 1
 
 
-# R-CONTROL-2
+# R-CONTROL-2, R-ATTACH-9
 @pytest.mark.parametrize("failure", [None, RuntimeError("screenshot failed")])
 def test_failure_closing_the_destination_fails_only_that_command(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: Exception | None
@@ -1706,18 +1748,22 @@ def test_failure_closing_the_destination_fails_only_that_command(
             written.remove(descriptor)
             raise OSError(errno.EDQUOT, "Disk quota exceeded")
 
-    def write(source: str, output: int, stop: Event, log: Path) -> None:
+    def write(frame: object, output: int, stop: Event, log: Path) -> None:
         written.append(output)
         if failure is not None:
             raise failure
 
+    stub_portal(monkeypatch)
     monkeypatch.setattr(attach, "write_png", write)
     monkeypatch.setattr(os, "close", fail_on_output)
-    portal = cast(DesktopPortal, CapturePortal())
     # A fatal screenshot failure stays fatal, whatever closing the file does.
     expected = RuntimeError if failure is not None else ValueError
+    geometry = input_without_bus(Event()).geometry
+    old = geometry.observe((1200, 900))
     with pytest.raises(expected):
-        attach.save_screenshot(portal, tmp_path / "x.png", Event(), tmp_path / "log")
+        attach.save_screenshot(geometry, tmp_path / "x.png")
+    assert geometry.current is not None
+    assert geometry.current.geometry_generation != old.geometry_generation
 
 
 # R-CONTROL-2
@@ -2201,3 +2247,160 @@ def test_attached_python_client(tmp_path: Path, runner: subprocess.Popen[str]) -
         1,
         0,
     ]
+
+
+# R-ATTACH-8, R-ATTACH-9
+@pytest.mark.parametrize("pixels", [(800, 600), (1600, 1200), (1000, 750), (1067, 800)])
+def test_attached_native_pointer_coordinates(
+    tmp_path: Path, runner: subprocess.Popen[str], pixels: tuple[int, int]
+) -> None:
+    width, height = pixels
+    (tmp_path / "pixels").write_text(f"{width}x{height}")
+    (tmp_path / "approve").touch()
+    assert runner.stdout is not None
+    read_terminal(runner.stdout.fileno(), b"Attached:")
+    directory = tmp_path / "session"
+    client = Client(directory)
+    # Direct pointer input before a screenshot still uses the native bounds.
+    client.click(width - 1, height - 1)
+    path = tmp_path / "screen.png"
+    cli = [sys.executable, "-m", "framewisp", str(directory)]
+    info = json.loads(
+        subprocess.check_output([*cli, "screenshot", "--json", path], timeout=10)
+    )
+    assert (info["width"], info["height"]) == pixels
+    assert info["path"] == str(path)
+    assert path.read_bytes()[16:24] == width.to_bytes(4, "big") + height.to_bytes(
+        4, "big"
+    )
+    generation = info["geometry_generation"]
+    assert generation == client.screenshot(path) and type(generation) is int
+    for action in [
+        ["move", "0", "0"],
+        ["scroll", "1", "2", "up"],
+        ["drag", "10", "11", str(width - 1), str(height - 1), "--duration", "0.03"],
+    ]:
+        subprocess.run(
+            [*cli, *action, "--geometry-generation", str(generation)],
+            check=True,
+            timeout=10,
+        )
+    events = tmp_path / "events"
+    before = events.read_text()
+    motions = [
+        values
+        for name, values in map(literal_eval, before.splitlines())
+        if name == "NotifyPointerMotionAbsolute"
+    ]
+    edge = (1, (width - 1) * 800 / width, (height - 1) * 600 / height)
+    assert motions == [
+        edge,
+        (1, 0, 0),
+        (1, 800 / width, 1200 / height),
+        (1, 8000 / width, 6600 / height),
+        (
+            1,
+            round((width + 9) / 2) * 800 / width,
+            round((height + 10) / 2) * 600 / height,
+        ),
+        edge,
+    ]
+    for x, y in [(width, 0), (0, height)]:
+        with pytest.raises(SessionError, match="inside the shared"):
+            client.click(x, y)
+    assert events.read_text() == before
+
+
+# R-ATTACH-8, R-ATTACH-9
+def test_attached_geometry_changes(
+    tmp_path: Path, runner: subprocess.Popen[str]
+) -> None:
+    (tmp_path / "approve").touch()
+    assert runner.stdout is not None
+    read_terminal(runner.stdout.fileno(), b"Attached:")
+    directory = tmp_path / "session"
+    session = desktop_session(directory)
+    client = Client(directory)
+    path = tmp_path / "screen.png"
+    first = client.screenshot(path)
+    (tmp_path / "failed-stream").touch()
+    with pytest.raises(SessionError, match="Cannot verify.*Desktop capture failed"):
+        client.click(1, 1, geometry_generation=first)
+    (tmp_path / "failed-stream").unlink()
+    (tmp_path / "pixels").write_text("1200x900")
+    # No monitor event or intervening screenshot announces renegotiation.
+    with pytest.raises(SessionError, match="Stale geometry"):
+        client.click(1, 1, geometry_generation=first)
+    current = client.screenshot(path)
+    assert first is not None and current is not None and first != current
+    for invalid in (first, True, 0, None, "1"):
+        assert (
+            request_desktop(
+                session,
+                "drag",
+                dict(
+                    x1=0,
+                    y1=0,
+                    x2=10,
+                    y2=10,
+                    button="left",
+                    modifier=["ctrl"],
+                    duration=0,
+                    geometry_generation=invalid,
+                ),
+            )
+            == 1
+        )
+    events = tmp_path / "events"
+    assert not events.exists()
+    client.click(3, 3, geometry_generation=current)
+    assert "(1, 2.0, 2.0)" in events.read_text()
+    (tmp_path / "pixels").write_text("600x800")
+    unavailable = client.screenshot(path)
+    assert unavailable is None
+    with pytest.raises(SessionError, match="dimensions disagree"):
+        client.click(1, 1)
+    (tmp_path / "pixels").write_text("800x600")
+    assert client.screenshot(path) not in (None, first, current)
+    before = events.read_text()
+    with pytest.raises(SessionError, match="no verified geometry"):
+        client.click(1, 1, geometry_generation=unavailable)
+    (tmp_path / "no-video").touch()
+    with pytest.raises(SessionError, match="Cannot verify"):
+        client.click(1, 1)
+    (tmp_path / "no-video").unlink()
+    (tmp_path / "layout-change").touch()
+    wait_file(tmp_path / "changed")
+    with pytest.raises(SessionError, match="Attach again"):
+        client.click(1, 1)
+    assert client.screenshot(path) is None
+    assert events.read_text() == before
+    assert request_desktop(session, "key", {"chord": "a"}) == 0
+
+
+# R-ATTACH-8
+@pytest.mark.parametrize("missing", ["no-size", "no-video"])
+def test_unverified_geometry_preserves_keyboard_and_screenshots(
+    tmp_path: Path, runner: subprocess.Popen[str], missing: str
+) -> None:
+    (tmp_path / missing).touch()
+    (tmp_path / "approve").touch()
+    assert runner.stdout is not None
+    read_terminal(runner.stdout.fileno(), b"Attached:")
+    directory = tmp_path / "session"
+    client = Client(directory)
+    with pytest.raises(SessionError, match="pointer coordinates"):
+        client.click(10, 10)
+    assert not (tmp_path / "events").exists()
+    assert request_desktop(desktop_session(directory), "key", {"chord": "a"}) == 0
+    (tmp_path / missing).unlink()
+    path = tmp_path / "screen.png"
+    generation = client.screenshot(path)
+    assert path.stat().st_size > 0
+    if missing == "no-size":
+        assert generation is None
+        with pytest.raises(SessionError, match="monitor size"):
+            client.click(10, 10)
+    else:
+        assert generation is not None
+        client.click(10, 10, geometry_generation=generation)

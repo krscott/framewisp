@@ -3,6 +3,7 @@
 from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
+from types import EllipsisType
 
 from framewisp.actions import InputAction
 from framewisp.connection import (
@@ -49,6 +50,8 @@ def send_input(
     timeout: float | None = None,
 ) -> int:
     if not isinstance(session, DesktopSessionMetadata):
+        if "geometry_generation" in parameters:
+            raise SessionError("A geometry generation requires an attached session.")
         return session_command(session, command, parameters=parameters, timeout=timeout)
     if session.kind == "teaching":
         raise SessionError(teaching_refusal(command))
@@ -93,21 +96,30 @@ class Client:
         with subscribe(session) as stream:
             yield stream
 
-    def click(self, x: int, y: int) -> None:
-        """Send one left click at display coordinates."""
+    def click(
+        self, x: int, y: int, *, geometry_generation: int | None | EllipsisType = ...
+    ) -> None:
+        """Send one left click, optionally checking an attached screenshot's mapping."""
         session = self._session()
         action = InputAction.parse(
             "click", dict(x=x, y=y, button="left", count=1, modifier=[])
         )
+        if geometry_generation is None:
+            raise SessionError("The screenshot has no verified geometry generation.")
+        if geometry_generation is not ...:
+            action.parameters["geometry_generation"] = geometry_generation
         send_input(session, "click", action.parameters, timeout=_TIMEOUT)
 
-    def screenshot(self, destination: Path) -> None:
-        """Save a full-display PNG to a file."""
+    def screenshot(self, destination: Path) -> int | None:
+        """Save a PNG and return the attached geometry generation when available."""
         session = self._session()
         path = destination.resolve()
         if isinstance(session, DesktopSessionMetadata):
-            desktop_command(
+            data = desktop_command(
                 session, "screenshot", {"path": str(path)}, timeout=_TIMEOUT
             )
+            if data is not None:
+                return data.geometry_generation
         else:
             screenshot(session, path)
+        return None

@@ -159,6 +159,10 @@ One still of the display with its dimensions, pixel layout, sequence and
 timing. Its capture time describes when the display presented it. Its receipt
 time describes when the runner received it.
 
+**Geometry generation**:
+An identifier for one mapping from display pixels to pointer coordinates.
+It changes when the frame dimensions or the mapping change.
+
 ### Recording
 
 **Screenshot**:

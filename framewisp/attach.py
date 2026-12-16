@@ -7,6 +7,7 @@
 import json
 import math
 import os
+import secrets
 import select
 import shlex
 import signal
@@ -19,6 +20,7 @@ import traceback
 import uuid
 from collections.abc import Callable, Generator
 from contextlib import contextmanager, suppress
+from dataclasses import asdict
 from pathlib import Path
 from threading import Event, Lock, Thread
 from types import FrameType
@@ -32,6 +34,7 @@ from gi.repository import GLib, Gst
 from framewisp.actions import InputAction
 from framewisp.connection import (
     TEACHING_COMMANDS,
+    AttachedScreenshot,
     DesktopKind,
     DesktopSessionMetadata,
     SessionKind,
@@ -56,6 +59,7 @@ from framewisp.tray import UNAVAILABLE, SharingIndicator
 
 
 class InputParameters(TypedDict, total=False):
+    geometry_generation: int
     x: int
     y: int
     x1: int
@@ -131,14 +135,74 @@ def caller_gone(connection: socket.socket) -> bool:
     return bool(poll.poll(0))
 
 
+class AttachedGeometry:
+    """Latest verified mapping for this share. Access under the input lock."""
+
+    def __init__(self, portal: DesktopPortal, log: Path):
+        self.portal = portal
+        self.log = log
+        self.current: AttachedScreenshot | None = None
+
+    def observe(self, pixels: tuple[int, int]) -> AttachedScreenshot:
+        width, height = pixels
+        if self.portal.layout_changed.is_set() or self.portal.size is None:
+            self.current = AttachedScreenshot(width, height, None)
+        elif self.current is None or pixels != (
+            self.current.width,
+            self.current.height,
+        ):
+            w, h = self.portal.size
+            # Allow each logical dimension to round by a unit. A rotated or
+            # cropped frame cannot safely be mapped by scaling alone.
+            compatible = abs(width * h - height * w) <= width + height
+            # Separate CLI invocations can address a replacement share. Keep
+            # the identifier exactly representable by JSON readers.
+            generation = secrets.randbelow(2**53 - 1) + 1 if compatible else None
+            self.current = AttachedScreenshot(width, height, generation)
+        return self.current
+
+    def prepare(self, expected: int | None) -> AttachedScreenshot:
+        if self.portal.size is None:
+            raise ValueError(
+                "The portal did not provide a usable monitor size. Cannot map pointer coordinates."
+            )
+        self.check_layout()
+        # A stream can renegotiate its dimensions without a monitor event.
+        # Read only the caps while the sample is borrowed from the pipeline.
+        try:
+            with capture_source(self.portal) as source:
+                with latest_sample(source, self.portal.stop, self.log) as frame:
+                    current = self.observe(frame_size(frame))
+        except InterruptedError:
+            raise
+        except (GLib.Error, OSError) as error:
+            raise CaptureError(str(error)) from error
+        self.check_layout()
+        if current.geometry_generation is None:
+            raise ValueError(
+                "Frame and portal dimensions disagree. Cannot safely scale pointer coordinates."
+            )
+        if expected is not None and expected != current.geometry_generation:
+            raise ValueError(
+                "Stale geometry generation. Take a new screenshot before sending pointer input."
+            )
+        return current
+
+    def check_layout(self) -> None:
+        if self.portal.layout_changed.is_set():
+            raise ValueError(
+                "Monitor layout changed or cannot be monitored. Attach again from the desktop terminal."
+            )
+
+
 class AttachedInput:
     """The input one command holds on the desktop while its caller waits."""
 
-    def __init__(
-        self, portal: DesktopPortal, stop: Event, gone: Callable[[], bool]
-    ) -> None:
-        self.portal = portal
-        self.stop = stop
+    def __init__(self, geometry: AttachedGeometry, gone: Callable[[], bool]) -> None:
+        self.geometry = geometry
+        self.portal = geometry.portal
+        self.display: AttachedScreenshot | None = None
+        self.stop = self.portal.stop
         self.gone = gone
         self.keys: list[int] = []
         self.buttons: set[int] = set()
@@ -149,6 +213,8 @@ class AttachedInput:
             remaining = max(0, deadline - time.monotonic())
             if self.stop.wait(min(remaining, 0.02)) or self.gone():
                 raise InterruptedError(COMMAND_CANCELLED)
+            if self.display is not None:
+                self.geometry.check_layout()
             if not remaining:
                 return
 
@@ -168,8 +234,14 @@ class AttachedInput:
 
     def move(self, x: int, y: int) -> None:
         self.wait()
+        assert self.display is not None and self.portal.size is not None
+        portal_width, portal_height = self.portal.size
         self.portal.input(
-            "NotifyPointerMotionAbsolute", "udd", self.portal.node, float(x), float(y)
+            "NotifyPointerMotionAbsolute",
+            "udd",
+            self.portal.node,
+            x * portal_width / self.display.width,
+            y * portal_height / self.display.height,
         )
 
     def release(self) -> None:
@@ -198,17 +270,19 @@ class AttachedInput:
         modifiers = request.modifiers
         # Reject a target outside the monitor before sending any input. Drag
         # steps stay between its endpoints, so checking both covers every step.
-        width, height = self.portal.size
         parameters = cast(dict[str, int], request.parameters)
         targets = [
             (parameters[x], parameters[y])
             for x, y in (("x", "y"), ("x1", "y1"), ("x2", "y2"))
             if x in parameters
         ]
-        if any(not (0 <= x < width and 0 <= y < height) for x, y in targets):
-            raise ValueError(
-                f"Coordinates must be inside the shared {width}x{height} monitor."
-            )
+        if targets:
+            self.display = self.geometry.prepare(p.get("geometry_generation"))
+            width, height = self.display.width, self.display.height
+            if any(not (0 <= x < width and 0 <= y < height) for x, y in targets):
+                raise ValueError(
+                    f"Coordinates must be inside the shared {width}x{height} monitor."
+                )
         try:
             for modifier in modifiers:
                 self.key(KEYCODES[modifier], True)
@@ -296,22 +370,27 @@ def open_destination(destination: Path) -> int:
     raise ValueError(f"{failure}: {reason}")
 
 
+@contextmanager
+def capture_source(portal: DesktopPortal) -> Generator[str]:
+    # Capture lives in the runner: even SIGKILL closes every capture FD.
+    descriptor = portal.capture_fd()
+    try:
+        yield f"pipewiresrc fd={descriptor} path={portal.node}"
+    finally:
+        os.close(descriptor)
+
+
 def save_screenshot(
-    portal: DesktopPortal, destination: Path, stop: Event, log: Path
-) -> None:
+    geometry: AttachedGeometry, destination: Path
+) -> AttachedScreenshot:
+    portal = geometry.portal
     output = open_destination(destination)
     try:
-        # Capture lives in the runner: even SIGKILL closes every capture FD.
-        descriptor = portal.capture_fd()
-        try:
-            write_png(
-                f"pipewiresrc fd={descriptor} path={portal.node}",
-                output,
-                stop,
-                log,
-            )
-        finally:
-            os.close(descriptor)
+        with capture_source(portal) as source:
+            frame = newest_frame(source, portal.stop, geometry.log)
+        # Observe even if encoding or closing the destination later fails.
+        info = geometry.observe(frame_size(frame))
+        write_png(frame, output, portal.stop, geometry.log)
     except BaseException:
         # A close failure must not hide why the screenshot failed.
         with suppress(OSError):
@@ -322,6 +401,7 @@ def save_screenshot(
     except OSError as error:
         # Network filesystems can report a failed write only here.
         raise ValueError(f"Could not write the screenshot: {error}") from None
+    return info
 
 
 # Mutter can hand a new PipeWire connection a frame left from an earlier one
@@ -334,9 +414,19 @@ class CaptureError(RuntimeError):
     """Desktop capture failed, as closing the desktop portal can make it."""
 
 
-def write_png(source: str, output: int, stop: Event, log: Path) -> None:
-    """Write the newest frame a GStreamer source delivers to a descriptor."""
-    frame = newest_frame(source, stop, log)
+def frame_size(frame: Gst.Sample) -> tuple[int, int]:
+    caps = frame.get_caps()
+    if caps is not None and not caps.is_empty():
+        raw = caps.get_structure(0)
+        has_width, width = raw.get_int("width")
+        has_height, height = raw.get_int("height")
+        if has_width and has_height and width > 0 and height > 0:
+            return width, height
+    raise CaptureError("Desktop frame has no usable dimensions.")
+
+
+def write_png(frame: Gst.Sample, output: int, stop: Event, log: Path) -> None:
+    """Write a captured frame to a descriptor."""
     encoder = Gst.parse_launch(
         "appsrc name=frame ! videoconvert ! pngenc snapshot=true ! fdsink name=sink"
     )
@@ -354,7 +444,16 @@ def write_png(source: str, output: int, stop: Event, log: Path) -> None:
 
 
 def newest_frame(source: str, stop: Event, log: Path) -> Gst.Sample:
-    """Return the newest frame seen within FRAME_SETTLE of the first one."""
+    with latest_sample(source, stop, log) as frame:
+        # Stopping the source may release the memory behind its buffers.
+        buffer = frame.get_buffer()
+        assert buffer is not None
+        return Gst.Sample.new(buffer.copy_deep(), frame.get_caps(), None, None)
+
+
+@contextmanager
+def latest_sample(source: str, stop: Event, log: Path) -> Generator[Gst.Sample]:
+    """Borrow the newest frame seen within FRAME_SETTLE of the first one."""
     Gst.init(None)
     pipeline = Gst.parse_launch(
         # Raw caps keep frames in system memory, as videoconvert needs.
@@ -366,7 +465,7 @@ def newest_frame(source: str, stop: Event, log: Path) -> Gst.Sample:
     assert sink is not None
     with playing(pipeline):
         deadline = time.monotonic() + SCREENSHOT_TIMEOUT
-        while (frame := sink.emit("try-pull-sample", 0)) is None:
+        while (frame := sink.emit("try-pull-sample", 50 * Gst.MSECOND)) is None:
             if finished(pipeline, None, stop, log, deadline):
                 frame = sink.emit("try-pull-sample", 0)
                 if frame is None:
@@ -375,11 +474,10 @@ def newest_frame(source: str, stop: Event, log: Path) -> Gst.Sample:
         if stop.wait(FRAME_SETTLE):
             raise InterruptedError(COMMAND_CANCELLED)
         frame = sink.emit("try-pull-sample", 0) or frame
+        # A leftover frame is unsafe if the source failed while settling.
+        finished(pipeline, None, stop, log, deadline)
         assert isinstance(frame, Gst.Sample)
-        # Stopping the source may release the memory behind its buffers.
-        buffer = frame.get_buffer()
-        assert buffer is not None
-        return Gst.Sample.new(buffer.copy_deep(), frame.get_caps(), None, None)
+        yield frame
 
 
 @contextmanager
@@ -399,15 +497,17 @@ def finished(
     log: Path,
     deadline: float,
 ) -> bool:
-    """Wait briefly for end of stream. Raise on failure, timeout, or stop."""
+    """Check for end of stream. Raise on failure, timeout, or stop."""
     if stop.is_set():
         raise InterruptedError(COMMAND_CANCELLED)
     if time.monotonic() >= deadline:
         raise CaptureError("Desktop capture timed out.")
     bus = pipeline.get_bus()
     assert bus is not None
+    # Capture already waits for samples. Only encoding waits on the bus.
+    timeout = 0 if sink is None else 50 * Gst.MSECOND
     message = bus.timed_pop_filtered(
-        50 * Gst.MSECOND, Gst.MessageType.EOS | Gst.MessageType.ERROR
+        timeout, Gst.MessageType.EOS | Gst.MessageType.ERROR
     )
     if message is None:
         return False
@@ -463,7 +563,19 @@ def parse_desktop_request(
         return text
     if command != "screenshot":
         defaults: dict[str, object] = {"modifier": []}
-        return InputAction.parse(command, defaults | parameters)
+        action = InputAction.parse(command, defaults | parameters)
+        if "geometry_generation" in parameters:
+            generation = parameters["geometry_generation"]
+            if (
+                command not in {"move", "click", "drag", "scroll"}
+                or type(generation) is not int
+                or generation <= 0
+            ):
+                raise ValueError(
+                    "geometry_generation must be a positive integer for pointer input."
+                )
+            action.parameters["geometry_generation"] = generation
+        return action
     path = parameters.get("path")
     if not isinstance(path, str) or not Path(path).is_absolute():
         raise ValueError("screenshot requires an absolute path.")
@@ -600,11 +712,10 @@ def _share_desktop(
         stop.set()
 
     def announce_ready() -> None:
-        assert portal is not None
         ready.set()
         label = "Teaching session ready" if teaching is not None else "Attached"
         print(
-            f"{label}: {session_dir} ({portal.size[0]}x{portal.size[1]}). Press Ctrl+C here to stop; framewisp --stop-sharing is the emergency stop for whichever session is sharing.",
+            f"{label}: {session_dir}. Press Ctrl+C here to stop; framewisp --stop-sharing is the emergency stop for whichever session is sharing.",
             flush=True,
         )
 
@@ -615,14 +726,14 @@ def _share_desktop(
 
     def handle(connection: socket.socket) -> None:
         assert portal is not None
-        inputs = AttachedInput(portal, stop, lambda: caller_gone(connection))
+        inputs = AttachedInput(geometry, lambda: caller_gone(connection))
+        data: dict[str, object] | None = None
         with connection:
 
             def answer(status: int, error: str | None) -> None:
                 try:
-                    connection.sendall(
-                        (json.dumps({"status": status, "error": error}) + "\n").encode()
-                    )
+                    result = {"status": status, "error": error, "data": data}
+                    connection.sendall((json.dumps(result) + "\n").encode())
                 except OSError:
                     pass
 
@@ -674,6 +785,9 @@ def _share_desktop(
                     and stop.wait(STOP_GRACE)
                 ):
                     return portal.lost or COMMAND_CANCELLED
+                if isinstance(failure, CaptureError) and command != "screenshot":
+                    # A failed pointer check leaves keyboard access available.
+                    return f"Cannot verify pointer coordinates: {failure}"
                 # Record the redacted error: the raw one can include typed text.
                 error = input_error(command, failure)
                 failures.append(RuntimeError(error))
@@ -701,7 +815,9 @@ def _share_desktop(
                     assert teaching is not None
                     teaching.note(request)
                 elif isinstance(request, Path):
-                    save_screenshot(portal, request, stop, session_dir / "capture.log")
+                    info = save_screenshot(geometry, request)
+                    if teaching is None:
+                        data = asdict(info)
                 else:
                     inputs.perform(request)
             except BaseException as failure:
@@ -759,6 +875,7 @@ def _share_desktop(
                     if teaching is None:
                         guard = start_release_guard(stop)
                     portal = DesktopPortal(stop)
+                    geometry = AttachedGeometry(portal, session_dir / "capture.log")
                     server = Thread(
                         target=serve, args=(listener, emergency), daemon=True
                     )

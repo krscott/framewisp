@@ -485,6 +485,21 @@ investigate or ask; never invent a rationale.
   finished look ignored. GNOME can deliver a frame from an earlier capture
   first, with no timestamp to detect it.
 
+- **R-ATTACH-8** [test] Attached moves, clicks, scrolls and drags use native
+  screenshot pixels. Check all targets against the frame before sending any
+  input and map them to the shared monitor's portal coordinates. Refuse
+  pointer commands when the mapping is unknown or a display change has
+  invalidated it. Keep screenshots and keyboard input available.
+
+  Rationale: The compositor can use a different scale from the video stream.
+  Guessing the scale could send a click to the wrong control.
+
+- **R-ATTACH-9** [test] An attached screenshot reports its geometry generation
+  when pointer mapping is available. A pointer command that specifies a
+  generation must match the current one before any input is sent.
+
+  Rationale: An old target can still fall inside a resized display.
+
 ## Teaching and lessons (TEACH)
 
 - **R-TEACH-1** [test] Teaching requests screen sharing without requesting

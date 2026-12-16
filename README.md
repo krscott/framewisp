@@ -21,7 +21,7 @@ Framewisp's Python CLI manages the session and calls these tools:
 | PyWayland 0.4.19 or newer | Streams native display pixels from a private compositor supporting `ext-image-copy-capture-v1`. |
 | wf-recorder | Records the display as silent H.264 MP4 when requested, using its FFmpeg libraries. |
 | xdg-desktop-portal / xdg-desktop-portal-gtk | Open the app's portal file dialogs on the private display. |
-| GTK 4.10 or newer, GLib, and PyGObject | Provide the bundled demo app and test apps, their event loops, and Python bindings. |
+| GTK 4.10 or newer, GLib, and PyGObject | Provide the bundled demo app and test apps, event loops, Python bindings and monitor change notifications for attached input. |
 
 The Nix flake pins and packages these dependencies and wraps the installed
 commands with their runtime environment. The apps you run, including Flatpaks,
@@ -236,7 +236,7 @@ remains session-independent.
 | `inspect --json [--role ROLE] [--name TEXT] [--text TEXT]` | Query a bounded set of accessible controls in a headless session. |
 | `stop` | Stop the headless session and wait for cleanup and finalization of any clip. |
 | `recover` | Recover a session directory after its session's runner and supervisors exit, preserving logs. |
-| `screenshot [--delay SECONDS] [--region X Y WIDTH HEIGHT] [--json] PATH` | Write a full-resolution PNG. Replaces an ordinary file, but rejects the active recording's clip destination. Headless sessions support crops and JSON origin, dimensions, display size, path, and screenshot time. Default delay: 0. |
+| `screenshot [--delay SECONDS] [--region X Y WIDTH HEIGHT] [--json] PATH` | Write a full-resolution PNG. Replaces an ordinary file, but rejects the active recording's clip destination. Headless sessions support crops and JSON origin, dimensions, display size, path, and screenshot time. Attached sessions report path, dimensions and geometry generation with `--json`. Default delay: 0. |
 | `batch --file FILE` | Execute a JSON list of steps in a headless session, optionally take a screenshot, and print ordered results and timing. |
 | `move [--move-duration SECONDS] X Y` | Move the pointer without pressing any button. Headless movement takes 0.3 seconds by default. |
 | `scroll [--move-duration SECONDS] X Y DIRECTION [--ticks N]` | Move to the pane, then send wheel ticks; directions: up, down, left, right. |
@@ -492,6 +492,22 @@ Coordinates refer to pixels in the selected monitor's screenshot. Input shares
 your live pointer and keyboard focus. Keyboard input goes to the focused app,
 even if that app is on another monitor. Screenshots include everything visible
 on the shared monitor.
+
+Use the original PNG pixels even on scaled desktops. Framewisp measures the
+frame on each screenshot and before every pointer command. This adds the
+capture startup time and a 100 ms wait for the latest frame to each command.
+It converts both axes to the portal's coordinates, including during drags.
+To guard against a change between observing and acting, take a screenshot
+with `--json` and pass its `geometry_generation` to `move`, `click`, `scroll`
+or `drag` with `--geometry-generation NUMBER`. In Python, pass the value
+returned by `client.screenshot(path)` to `client.click(x, y, geometry_generation=value)`.
+Passing `None` explicitly refuses the click. Omit the keyword for an unguarded click.
+A stale generation means you need a fresh screenshot and new targets.
+
+A null generation (`None` in Python) means attached pointer input is unavailable.
+Screenshots and keyboard commands still work. The portal supplies input
+dimensions only at startup. After a detected change to any monitor's layout
+or scale, stop sharing and attach again to refresh them.
 
 Once sharing becomes active, framewisp registers a sharing indicator with the
 label "framewisp desktop share is active" and a "Stop sharing" menu item. Open

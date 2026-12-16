@@ -128,7 +128,7 @@ uppercase names are placeholders. Put all `run` options before `-- APP ...`.
 | `teach DIRECTORY --goal TEXT` | Capture a lesson of the user performing a task on one desktop monitor into a new directory, with silent video and sampled PNG frames. User starts it interactively; it only watches. |
 | `teach-note TEXT` | Add an explanation to the active teaching session. |
 | `run [--x11] [--real-env] [--width W] [--height H] [--record FILE] [--console] [--console-position POSITION] [--console-size PIXELS] [--console-cell-scale FACTOR] [--pointer-captions all\|modifiers] [--key-captions all\|non-text] [--compact] [--no-click-pings] -- APP [ARGS...]` | Start an app on a private display and stay in the foreground. Default display: Wayland, 1280x720. `--x11` uses private Xwayland. `--real-env` gives the app the caller's real environment (see below). Width and height must be positive integers. `--record` starts an MP4 before launching the app. `--console`, the caption flags, `--compact`, and `--no-click-pings` require `--record`; the `--console-*` options require `--console`. |
-| `screenshot [--delay SECONDS] [--region X Y WIDTH HEIGHT] [--json] PATH` | Save a full-resolution PNG. Replaces an ordinary file, but rejects the active recording's clip destination. Crops and JSON metadata are headless-only. Default delay: 0. |
+| `screenshot [--delay SECONDS] [--region X Y WIDTH HEIGHT] [--json] PATH` | Save a full-resolution PNG. Replaces an ordinary file, but rejects the active recording's clip destination. Crops require a headless session. JSON metadata is available in headless and attached sessions. Default delay: 0. |
 | `inspect --json [--role ROLE] [--name TEXT] [--text TEXT] [--max-depth N] [--limit N] [--max-nodes N] [--timeout SECONDS]` | Read accessible controls in a headless session. Defaults/maxima: depth 8/64, results 20/100, nodes 256/4096, duration 5/10 seconds. All limits must be positive. |
 | `batch --file FILE` | Execute a JSON list of steps in a headless session, optionally take a screenshot, and print ordered results and timing. |
 | `move X Y [--move-duration SECONDS]` | Move without pressing a button; useful for hover tooltips. |
@@ -673,6 +673,12 @@ COSMIC bindings are Ctrl+Alt+Escape and Ctrl+Alt+Shift+Escape, so the shortcut a
 works during a Shift gesture. An attached session shares the real pointer and keyboard;
 input can reach any focused app, including one outside the captured monitor.
 Screenshots cover the selected monitor. Attached sessions cannot record.
+
+Use native PNG pixels at every scale. In an attached session, `screenshot --json PATH`
+reports `path`, `width`, `height` and `geometry_generation`. Pass the generation to
+`move`, `click`, `drag` or `scroll` with `--geometry-generation NUMBER`. If stale,
+take a fresh screenshot and locate the target again. If null, pointer input
+is unavailable. After a display layout change the user needs to reattach.
 
 ## Problems
 
