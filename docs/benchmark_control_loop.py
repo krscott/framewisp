@@ -25,6 +25,7 @@ from PIL import Image
 
 from framewisp.client import Client, read_session
 from framewisp.connection import DesktopSessionMetadata, SessionMetadata
+from framewisp.errors import SessionError
 from framewisp.stream import Frame, Stream
 
 
@@ -101,14 +102,14 @@ def target_options(parser: argparse.ArgumentParser) -> None:
     group.add_argument(
         "--attached", type=Path, help="Move and click on this approved desktop share"
     )
-    signal.signal(signal.SIGTERM, signal.default_int_handler)
-    signal.signal(signal.SIGHUP, signal.default_int_handler)
 
 
 @contextmanager
 def target_session(
     directory: Path, attached: Path | None, height: int, *, animate: bool = False
 ) -> Generator[Target]:
+    signal.signal(signal.SIGTERM, signal.default_int_handler)
+    signal.signal(signal.SIGHUP, signal.default_int_handler)
     session = attached.resolve() if attached else directory / "session"
     initial = secrets.randbelow(1 << 14) + (1 << 14)
     command = [
@@ -118,13 +119,16 @@ def target_session(
     ]
     if animate:
         command.append("--animate-on-click")
-    metadata = read_session(session) if attached else None
+    try:
+        metadata = read_session(session) if attached else None
+    except SessionError as error:
+        raise SystemExit(str(error)) from None
     if metadata is not None:
         if (
             not isinstance(metadata, DesktopSessionMetadata)
             or metadata.kind != "attached"
         ):
-            raise ValueError("Expected an attached session")
+            raise SystemExit("Expected an attached session")
     else:
         command = [
             sys.executable,

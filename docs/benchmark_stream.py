@@ -38,15 +38,27 @@ class Sample:
     delivered_ns: int
 
 
+def checked_counter(frame: Frame, size: tuple[int, int]) -> int:
+    if (frame.width, frame.height) != size:
+        raise RuntimeError("Display size changed during benchmark")
+    value = read_counter(frame)
+    if value is None:
+        raise RuntimeError("Counter obscured or invalid")
+    return value
+
+
 def observe(
-    stream: Stream, deadline: float, *, latest: bool = False, period: float = 0
+    stream: Stream,
+    size: tuple[int, int],
+    deadline: float,
+    *,
+    latest: bool = False,
+    period: float = 0,
 ) -> dict[str, object]:
     frame = stream.latest()
     initial = frame.sequence
     received = frame.received_ns
-    previous = read_counter(frame)
-    if previous is None:
-        raise RuntimeError("Counter obscured or invalid")
+    previous = checked_counter(frame, size)
     changes = 0
     samples: list[Sample] = []
     start = time.monotonic()
@@ -58,9 +70,7 @@ def observe(
         if result is None:
             break
         frame = result
-        value = read_counter(frame)
-        if value is None:
-            raise RuntimeError("Counter obscured or invalid")
+        value = checked_counter(frame, size)
         changes += value != previous
         previous = value
         samples.append(
@@ -81,11 +91,8 @@ def observe(
     ]
     return dict(
         seconds=elapsed,
-        source_fps=(
-            source * 1e9 / (frame.received_ns - received)
-            if source and frame.received_ns > received
-            else 0
-        ),
+        # The initial frame may predate this workload by an entire idle phase.
+        source_fps=source / elapsed,
         delivered_fps=unique / elapsed,
         changed_fps=changes / elapsed,
         initial_sequence=initial,
@@ -101,29 +108,39 @@ def observe(
     )
 
 
-def move_pointer(target: Target, frame: Frame, deadline: float, stop: Event) -> int:
+def move_pointer(
+    target: Target,
+    size: tuple[int, int],
+    generation: int | None,
+    deadline: float,
+    stop: Event,
+) -> int:
     moves = 0
     while time.monotonic() < deadline and not stop.is_set():
         target.check()
         parameters: dict[str, object] = dict(
-            x=frame.width // 4 + moves % 60 * frame.width // 120,
-            y=frame.height // 4,
+            x=size[0] // 4 + moves % 60 * size[0] // 120,
+            y=size[1] // 4,
             move_duration=0,
         )
         if isinstance(target.session, DesktopSessionMetadata):
-            if frame.geometry_generation is None:
+            if generation is None:
                 raise RuntimeError("Missing pointer mapping")
-            parameters["geometry_generation"] = frame.geometry_generation
+            parameters["geometry_generation"] = generation
         send_input(target.session, "move", parameters, timeout=10)
         moves += 1
         stop.wait(1 / 60)
     return moves
 
 
+def capture_mapped(target: Target) -> bool:
+    return "memfd:framewisp-capture" in (target.runner / "maps").read_text()
+
+
 def unused(target: Target, seconds: float) -> dict[str, float]:
     if not isinstance(target.session, DesktopSessionMetadata):
         deadline = time.monotonic() + 3
-        while "memfd:framewisp-capture" in (target.runner / "maps").read_text():
+        while capture_mapped(target):
             if time.monotonic() >= deadline:
                 raise RuntimeError("Capture still mapped without subscribers")
             time.sleep(0.01)
@@ -132,30 +149,68 @@ def unused(target: Target, seconds: float) -> dict[str, float]:
     return usage
 
 
-def measure(target: Target, seconds: float) -> dict[str, object]:
-    client = Client(target.session.session_directory)
-    attached = isinstance(target.session, DesktopSessionMetadata)
-    result: dict[str, object] = dict(session="attached" if attached else "headless")
+def interrupt(client: Client, initial: int) -> float | None:
     # Close during a pending read. An active desktop can win the race.
     with ThreadPoolExecutor() as pool, client.stream() as warmup:
-        first, _, _ = verified_frame(warmup, target.initial)
+        first, _, _ = verified_frame(warmup, initial)
         pending = pool.submit(warmup.after, first, timeout=3)
         time.sleep(0.05)
         if pending.done():
             pending.result()
         started = time.monotonic_ns()
         warmup.close()
-        try:
-            pending.result(timeout=5)
-        except SessionError:
-            result["interrupt_ms"] = (time.monotonic_ns() - started) / 1e6
-        else:
-            result["interrupt_ms"] = None
-        del first
-    result["unused"] = unused(target, seconds)
+        error = pending.exception(timeout=5)
+        if isinstance(error, SessionError):
+            return (time.monotonic_ns() - started) / 1e6
+        if error is not None:
+            raise error
+        return None
+
+
+def start_animation(
+    client: Client, target: Target, stream: Stream, size: tuple[int, int]
+) -> None:
+    frame, _, _ = verified_frame(stream, target.initial)
+    checked_counter(frame, size)
+    target.check()
+    x, y = frame.width // 2, frame.height // 2
+    if isinstance(target.session, DesktopSessionMetadata):
+        client.click(x, y, geometry_generation=frame.geometry_generation)
+    else:
+        client.click(x, y)
+    deadline = time.monotonic() + 10
+    while (remaining := deadline - time.monotonic()) > 0:
+        change = stream.after(frame, timeout=remaining)
+        if change is None:
+            break
+        if checked_counter(change, size) != target.initial:
+            return
+        frame = change
+    raise TimeoutError("Click did not start the animation")
+
+
+def second_reader(
+    stream: Stream, size: tuple[int, int], deadline: float, slow: bool
+) -> dict[str, object]:
+    result = observe(stream, size, deadline, period=0.2 if slow else 0)
+    stream.close()
+    result["disconnected_ns"] = time.monotonic_ns()
+    return result
+
+
+def workloads(client: Client, target: Target, seconds: float) -> dict[str, object]:
+    result: dict[str, object] = {}
     with ThreadPoolExecutor(max_workers=2) as workers, client.stream() as stream:
         frame, _, _ = verified_frame(stream, target.initial)
-        result["size"] = [frame.width, frame.height]
+        size = frame.width, frame.height
+        result["size"] = size
+        result["frame_mib"] = frame.stride * frame.height / 2**20
+        if not isinstance(
+            target.session, DesktopSessionMetadata
+        ) and not capture_mapped(target):
+            raise RuntimeError("Cannot find active capture buffers in the runner")
+        generation = frame.geometry_generation
+        del frame
         for name in (
             "static",
             "cursor",
@@ -167,49 +222,39 @@ def measure(target: Target, seconds: float) -> dict[str, object]:
         ):
             target.check()
             if name == "animated":
-                frame, _, _ = verified_frame(stream, target.initial)
-                target.check()
-                x, y = frame.width // 2, frame.height // 2
-                if attached:
-                    client.click(x, y, geometry_generation=frame.geometry_generation)
-                else:
-                    client.click(x, y)
-                deadline = time.monotonic() + 10
-                while True:
-                    change = stream.after(
-                        frame, timeout=max(0, deadline - time.monotonic())
-                    )
-                    if change is None or time.monotonic() > deadline:
-                        raise TimeoutError("Click did not start the animation")
-                    frame = change
-                    value = read_counter(frame)
-                    if value is not None and value != target.initial:
-                        break
+                start_animation(client, target, stream, size)
             phase: dict[str, object] = {}
             with ExitStack() as stack:
                 stop = Event()
                 stack.callback(stop.set)
                 other = (
                     stack.enter_context(client.stream())
-                    if name in ("multiple", "slow")
+                    if name in ("multiple", "slow", "disconnected")
                     else None
                 )
                 with resources(target.runner) as usage:
                     end = time.monotonic() + seconds
                     moves = (
-                        workers.submit(move_pointer, target, frame, end, stop)
+                        workers.submit(
+                            move_pointer, target, size, generation, end, stop
+                        )
                         if name == "cursor"
                         else None
                     )
                     reader = (
                         workers.submit(
-                            observe, other, end, period=0.2 if name == "slow" else 0
+                            second_reader,
+                            other,
+                            size,
+                            end - seconds / 2 if name == "disconnected" else end,
+                            name == "slow",
                         )
                         if other
                         else None
                     )
                     phase["reader"] = observe(
                         stream,
+                        size,
                         end,
                         latest=name == "latest",
                         period=1 / 60 if name == "latest" else 0,
@@ -220,6 +265,16 @@ def measure(target: Target, seconds: float) -> dict[str, object]:
                         phase["other"] = reader.result()
                 phase["resources"] = usage
             result[name] = phase
+    return result
+
+
+def measure(target: Target, seconds: float) -> dict[str, object]:
+    client = Client(target.session.session_directory)
+    attached = isinstance(target.session, DesktopSessionMetadata)
+    result: dict[str, object] = dict(session="attached" if attached else "headless")
+    result["interrupt_ms"] = interrupt(client, target.initial)
+    result["unused"] = unused(target, seconds)
+    result.update(workloads(client, target, seconds))
     result["stopped"] = unused(target, seconds)
     return result
 

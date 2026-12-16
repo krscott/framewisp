@@ -2,8 +2,9 @@
 
 A subscription uses one Unix stream socket for its whole lifetime. The first
 subscriber starts capture and the last disconnect ends it. Up to eight
-subscriptions share a source. The runner requests or pulls at most 60 frames
-per second after startup.
+subscriptions share a source. The runner targets 60 Hz after startup.
+Headless capture keeps its schedule across small delays and resets it
+after missing a full interval.
 A slow subscriber skips frames. There is no replay or automatic reconnection.
 
 ## Subscribe

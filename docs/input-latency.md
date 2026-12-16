@@ -164,15 +164,17 @@ watches a static display and moves the pointer while a reader waits.
 The headless source omits the cursor, so motion alone may produce no frames.
 One click starts animation on every GTK tick. The benchmark reads with
 `after()`, polls `latest()` at 60 Hz, adds a second full-speed reader, tries
-a 5 Hz reader alongside the fast one, then continues after it disconnects.
+a 5 Hz reader alongside the fast one, then disconnects a second full-speed
+reader halfway through the final phase.
 After the last close it measures the runner again. Both headless runs without
 subscribers check that the capture mappings have gone away.
 
-- `source_fps` counts runner sequence advances per second of receipt time.
+- `source_fps` counts observed sequence advances per second of the workload.
   Use the uncapped probe below to measure the headless source separately.
 - `delivered_fps` counts distinct new sequences per elapsed second.
   `changed_fps` counts observed counter changes. `skipped` counts missing
-  sequences between reads, excluding changes the runner never captured.
+  sequences between reads. Neither rate counts frames after the last read
+  or changes the runner never captured.
 - `request_ms` includes time waiting for a change with `after()`. Use the
   `latest` phase for retrieval latency. Frame age ends at client delivery.
   Raw timestamps are monotonic nanoseconds. `interrupt_ms` is null if the
@@ -180,10 +182,12 @@ subscribers check that the capture mappings have gone away.
 - Both scripts report CPU as a percentage of one core for the runner and
   benchmark client separately, including reaped children such as CLI
   commands. The click run includes warm-up in resource totals. Runner RSS
-  is sampled at the start and end in MiB. These figures exclude separate
-  long-lived processes such as Sway and the GTK target.
+  is sampled at the start and end in MiB. It excludes client-held frame
+  storage. Each distinct retained frame costs `frame_mib` MiB, shared by
+  readers of that sequence. These figures exclude long-lived processes
+  such as Sway and the GTK target.
 
-Compare stream p95 click latency with 30 ms at 60 Hz and p95 `latest()`
+Compare headless stream p95 click latency with 30 ms at 60 Hz and p95 `latest()`
 with 5 ms at 1080p. Check for 60 fps at 1080p and 30 fps at 4K during
 animation. Host load and actual display cadence affect these results.
 CI checks correctness and cleanup without performance thresholds.
@@ -194,7 +198,9 @@ Use a dedicated idle desktop with an [approved share](../README.md#attach-to-an-
 Run the same commands on the shared monitor, replacing `--height "$h"` with
 `--attached SESSION`. Set each resolution on the desktop before attaching.
 Use a fresh share after each layout change. Keep results separate from
-headless runs. Attached presentation times and frame ages are unknown.
+headless runs. Attached clicks deliberately wait 50 ms between pointer
+placement and button press for reliable targeting on COSMIC. Attached
+presentation times and frame ages are unknown.
 Check that the PipeWire capture link disappears after the last reader closes.
 
 These commands **move your real pointer and click the center of the monitor**.

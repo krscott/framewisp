@@ -510,7 +510,7 @@ def test_live_views_need_no_open_descriptor() -> None:
         ] == [backing_path]
 
 
-# R-STREAM-1, R-STREAM-2, R-STREAM-3
+# R-STREAM-1, R-STREAM-3
 @pytest.mark.integration
 @pytest.mark.parametrize("mode", ["cli", "python", "stream", "workloads"])
 def test_display_benchmark(mode: str) -> None:
@@ -523,11 +523,23 @@ def test_display_benchmark(mode: str) -> None:
             command.append(f"--{mode}")
     # A pytest node's full path can exceed the Unix socket limit.
     with tempfile.TemporaryDirectory(dir="/tmp") as root:
-        output = subprocess.check_output(
+        with subprocess.Popen(
             [sys.executable, *command],
-            timeout=60,
+            stdout=subprocess.PIPE,
             env={**os.environ, "TMPDIR": root},
-        )
+        ) as benchmark:
+            try:
+                output, _ = benchmark.communicate(timeout=60)
+            finally:
+                # Give the benchmark time to stop its detached runner.
+                if benchmark.poll() is None:
+                    benchmark.terminate()
+                    try:
+                        benchmark.wait(timeout=25)
+                    except subprocess.TimeoutExpired:
+                        benchmark.kill()
+                        raise
+            assert benchmark.returncode == 0
         assert not list(Path(root).glob("framewisp-*"))
     result = json.loads(output)
     assert result["session"] == "headless" and result["size"] == [1280, 720]
@@ -543,6 +555,16 @@ def test_display_benchmark(mode: str) -> None:
         assert result["latest"]["reader"]["samples"]
         assert result["multiple"]["other"]["samples"]
         assert result["slow"]["other"]["samples"]
+        disconnected = result["disconnected"]
+        assert (
+            disconnected["reader"]["samples"][-1]["delivered_ns"]
+            > disconnected["other"]["disconnected_ns"]
+        )
+        for name in ("static", "cursor", "animated", "latest", "slow"):
+            reader = result[name]["reader"]
+            assert reader["source_fps"] == pytest.approx(
+                reader["delivered_fps"] + reader["skipped"] / reader["seconds"]
+            )
     else:
         assert result["client"] == mode
         assert len(result["samples_ms"]) == 2
