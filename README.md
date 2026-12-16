@@ -1,4 +1,6 @@
-# <img src="logo.svg" width="40" height="40" alt="" align="middle"> framewisp
+<p align="center"><img src="logo.svg" width="96" height="96" alt=""></p>
+
+# framewisp
 
 Run a Wayland or X11 app without a physical display, save PNG screenshots or MP4 clips, and
 send clicks, drags, and keystrokes from the CLI. The MVP targets this repo's NixOS
