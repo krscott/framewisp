@@ -444,10 +444,11 @@ def capture_source(portal):
     if (root / 'no-video').exists():
         raise attach.CaptureError("No video")
     if (root / 'video').exists():
+        source = (root / 'video').read_text()
         with (root / 'opens').open('a') as log:
             print('opened', file=log)
         try:
-            yield (root / 'video').read_text()
+            yield source
         finally:
             (root / 'ended').touch()
         return
@@ -2627,7 +2628,7 @@ def test_abandoned_subscriptions_stop_startup(
     finally:
         for peer in sockets:
             peer.close()
-    wait_file(tmp_path / "ended")
+    # Retry before the worker has necessarily noticed the disconnects.
     (tmp_path / "video").write_text(IDLE_SOURCE)
     with attached_client.stream() as replacement:
         assert replacement.latest().width == 1000
@@ -2699,15 +2700,16 @@ def test_stream_releases_startup_buffer_and_packs_rows(
 
 
 # R-STREAM-8, R-ATTACH-8
+@pytest.mark.parametrize("pixel_format", ["BGRx", "RGB16"])
 def test_stream_and_screenshot_apply_monitor_orientation(
-    tmp_path: Path, attached_client: Client
+    tmp_path: Path, attached_client: Client, pixel_format: str
 ) -> None:
     from PIL import Image
 
     # A gradient starts black at the top. A half turn preserves the dimensions.
     (tmp_path / "video").write_text(
         "videotestsrc is-live=true pattern=gradient ! "
-        "video/x-raw,format=BGRx,width=800,height=600,framerate=1/300 ! "
+        f"video/x-raw,format={pixel_format},width=800,height=600,framerate=1/300 ! "
         "taginject tags=image-orientation=rotate-180"
     )
     with attached_client.stream() as stream:

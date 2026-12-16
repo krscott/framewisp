@@ -42,7 +42,7 @@ class AttachedGeometry:
         deadline = time.monotonic() + STARTUP_SECONDS
         Gst.init(None)
         with capture_source(self.portal) as source:
-            pipeline, sink = capture_pipeline(source, live=True)
+            pipeline, sink = capture_pipeline(source)
             # Without this, removing the link can look like an idle monitor.
             monitor = pipeline.get_by_name("monitor")
             if monitor is not None:
@@ -240,12 +240,12 @@ def newest_frame(source: str, stop: Event, log: Path) -> Gst.Sample:
         return Gst.Sample.new(buffer.copy_deep(), frame.get_caps(), None, None)
 
 
-def capture_pipeline(source: str, *, live: bool) -> tuple[Gst.Bin, Gst.Element]:
+def capture_pipeline(source: str) -> tuple[Gst.Bin, Gst.Element]:
     # PipeWire can describe output transforms with image-orientation tags.
     # Apply them before measuring pixels for either viewing or pointer input.
-    convert = "videoconvert ! video/x-raw,format=BGRx ! " if live else ""
+    # Convert first because videoflip accepts fewer formats than PipeWire.
     pipeline = Gst.parse_launch(
-        f"{source} ! videoflip video-direction=auto ! {convert}"
+        f"{source} ! videoconvert ! video/x-raw,format=BGRx ! videoflip video-direction=auto ! "
         "appsink name=frames caps=video/x-raw sync=false max-buffers=1 drop=true "
         "enable-last-sample=false wait-on-eos=false"
     )
@@ -259,7 +259,7 @@ def capture_pipeline(source: str, *, live: bool) -> tuple[Gst.Bin, Gst.Element]:
 def latest_sample(source: str, stop: Event, log: Path) -> Generator[Gst.Sample]:
     """Borrow the newest frame seen within FRAME_SETTLE of the first one."""
     Gst.init(None)
-    pipeline, sink = capture_pipeline(source, live=False)
+    pipeline, sink = capture_pipeline(source)
     with playing(pipeline):
         frame, _ = settled_frame(
             pipeline, sink, stop, log, time.monotonic() + SCREENSHOT_TIMEOUT

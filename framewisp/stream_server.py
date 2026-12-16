@@ -270,13 +270,10 @@ class StreamServer:
         self._accept(readers)
 
         def subscribed() -> bool:
-            # Group arrivals during startup. A stalled source must not be
-            # reopened in turn for every caller that has already given up.
+            # Leave arrivals queued until ready. If the first reader leaves,
+            # a replacement gets a fresh attempt and its own startup deadline.
             if self._stop.is_set():
                 return False
-            with suppress(BlockingIOError):
-                for _ in self._read.recv(MAX_SUBSCRIBERS, socket.MSG_DONTWAIT):
-                    self._accept(readers)
             # Before ready, readability means EOF or a premature request.
             for connection in select.select(list(readers), [], [], 0)[0]:
                 readers.pop(connection).close("Wait for the stream to be ready")
