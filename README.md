@@ -228,7 +228,7 @@ remains session-independent.
 | `teach DIRECTORY --goal TEXT` | Capture a lesson of the user performing a task on one desktop monitor into a new directory, without keyboard or pointer access. |
 | `teach-note TEXT` | Add a timestamped explanation to an active teaching session. |
 | `run [--real-env] [--width W] [--height H] [--record FILE] [--console] [--console-position POSITION] [--console-size PIXELS] [--console-cell-scale FACTOR] [--pointer-captions all\|modifiers] [--key-captions all\|non-text] [--compact] [--no-click-pings] -- APP [ARGS...]` | Start the display, optional recording, and app; stay in the foreground. |
-| `attach` | Share your desktop with an attached session (screenshots and input); stay in the foreground. |
+| `attach` | Share one monitor for continuous viewing, screenshots and desktop input. Stay in the foreground. |
 | `--stop-sharing` (no session) | Emergency stop for whichever session is sharing your desktop; leave your apps running. |
 | `record-start [--console] [--console-position POSITION] [--console-size PIXELS] [--console-cell-scale FACTOR] [--pointer-captions all\|modifiers] [--key-captions all\|non-text] [--compact] [--no-click-pings] FILE` | Start a clip in the running session. |
 | `record-stop` | Finalize the clip without stopping the app; print its measured summary as JSON. |
@@ -368,10 +368,11 @@ may already have reached the app, so avoid automatically retrying it.
 See the [click latency benchmark](docs/input-latency.md#click-to-visible-change)
 to compare the client with separate CLI invocations.
 
-### Observe a headless session
+### Observe a headless or attached session
 
 Use `Client.stream()` to follow changes while input runs. Capture begins with
-the first subscription and stops when the last one closes.
+the first subscription and stops when the last one closes. Teaching sessions
+refuse subscriptions.
 
 ```python
 with client.stream() as stream:
@@ -384,7 +385,7 @@ with client.stream() as stream:
 ```
 
 `latest()` can return the same frame repeatedly. `after(frame)` waits for a
-later sequence on this subscription. `captured_after(timestamp_ns)` waits for
+later sequence on this subscription. In headless sessions, `captured_after(timestamp_ns)` waits for
 a presentation strictly later than a `time.monotonic_ns()` reading. Either
 wait returns the newest qualifying frame, skipping intermediate frames, or
 `None` on timeout. Timeouts are in seconds. Use zero to poll. An omitted
@@ -393,8 +394,14 @@ expected result before assuming an action succeeded.
 
 `frame.pixels` is a read-only BGRx memoryview. Even a retained slice keeps the
 full frame alive after shutdown. Release old views when done.
-`frame.cursor_may_be_embedded` is true once recording starts. Cursor pixels can
-remain after recording stops.
+`frame.cursor_may_be_embedded` is true on attached displays and once headless
+recording starts. Cursor pixels can remain after recording stops.
+
+Attached frames have `captured_ns=None`. The runner knows when it received
+the sample, but the portal provides no reliable presentation time.
+`captured_after()` raises `ValueError` on these streams. Check dimensions on
+each frame and pass `frame.geometry_generation` to `client.click()` when
+acting on an attached frame. A missing generation disables guarded clicks.
 
 Open another subscription for concurrent reads. Overlapping requests and
 unrelated frame references raise `ValueError`. Calling `stream.close()` from
@@ -476,7 +483,9 @@ terminal check prevents accidental agent startup; it is not a security boundary
 against programs running under the same user account.
 
 Other processes with access to the attached session's metadata and command
-socket can issue commands. Portal approval grants the desktop share to the
+socket can send input and continuously view the selected monitor and cursor.
+Stopping prevents further delivery. Readers can keep pixels already delivered.
+Portal approval grants the desktop share to the
 attached session; it does not authenticate a particular agent.
 
 Wait for `Attached:`. An agent running under the same user account can now use
@@ -494,8 +503,9 @@ even if that app is on another monitor. Screenshots include everything visible
 on the shared monitor.
 
 Use the original PNG pixels even on scaled desktops. Framewisp measures the
-frame on each screenshot and before every pointer command. This adds the
-capture startup time and a 100 ms wait for the latest frame to each command.
+frame on each screenshot and verifies dimensions before every pointer command.
+While streaming, it checks the live source. Otherwise each pointer command
+includes capture startup and a 100 ms wait for the latest frame.
 It converts both axes to the portal's coordinates, including during drags.
 To guard against a change between observing and acting, take a screenshot
 with `--json` and pass its `geometry_generation` to `move`, `click`, `scroll`

@@ -278,7 +278,7 @@ def test_stream_worker_failure_refuses_only_subscription(
         None,
         None,
     )
-    server = StreamServer(metadata, recording)
+    server = StreamServer.headless(metadata, recording)
     client, peer = socket.socketpair()
     try:
         with client, peer:

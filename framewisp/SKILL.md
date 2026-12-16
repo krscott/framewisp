@@ -674,6 +674,12 @@ works during a Shift gesture. An attached session shares the real pointer and ke
 input can reach any focused app, including one outside the captured monitor.
 Screenshots cover the selected monitor. Attached sessions cannot record.
 
+With the user's approval, `Client.stream()` can continuously view the selected
+monitor and cursor. Readers can keep delivered frames after sharing ends.
+Use `stream.after(frame, timeout=...)` and verify the pixels. Attached capture
+time is unknown. Pass `frame.geometry_generation` to `client.click()` for
+targets chosen from that frame. Teaching refuses subscriptions.
+
 Use native PNG pixels at every scale. In an attached session, `screenshot --json PATH`
 reports `path`, `width`, `height` and `geometry_generation`. Pass the generation to
 `move`, `click`, `drag` or `scroll` with `--geometry-generation NUMBER`. If stale,

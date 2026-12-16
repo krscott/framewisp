@@ -1,19 +1,31 @@
-# Headless display stream protocol
+# Display stream protocol
 
 A subscription uses one Unix stream socket for its whole lifetime. The first
 subscriber starts capture and the last disconnect ends it. Up to eight
-subscriptions share a source capped at 60 capture requests per second.
+subscriptions share a source. The runner requests or pulls at most 60 frames
+per second after startup.
 A slow subscriber skips frames. There is no replay or automatic reconnection.
 
 ## Subscribe
 
-Read `session.json` and require `kind` equal to `headless` and
-`command_protocol` equal to 14. Connect to its `command_socket` and send a
-UTF-8 JSON line with the resolved, absolute session directory.
+Read `session.json` and require `command_protocol` equal to 15. Connect to
+its `command_socket` and send one UTF-8 JSON line. For `kind: headless`, use
+the resolved, absolute session directory.
 
 ```json
 {"command":"stream","session_directory":"/tmp/example"}
 ```
+
+For `kind: attached`, wait for the user to approve continuous viewing and
+the runner to announce readiness. Copy the current `share_token` from the
+metadata. Only the selected monitor is available. Teaching refuses streams.
+
+```json
+{"command":"stream","share_token":"example","parameters":{}}
+```
+
+Ending the share closes all subscriptions. Frames already delivered remain
+readable. Never reconnect automatically or reuse credentials for another share.
 
 Wait for the first capture to succeed before sending any more bytes.
 Allow ten seconds for startup. The success reply is
@@ -30,7 +42,7 @@ Finish reading each reply before making another request on that connection.
 | --- | --- |
 | `{}` | Any sequence, including one already read |
 | `{"after":7}` | `sequence > 7` on this subscription |
-| `{"captured_after_ns":123456789}` | `captured_ns > 123456789` |
+| `{"captured_after_ns":123456789}` | `captured_ns > 123456789` (headless only) |
 
 Add an optional `deadline_ns` to limit a wait. The runner checks the newest
 frame first. If it does not qualify and the deadline has passed, it replies
@@ -54,11 +66,20 @@ Check the file length equals `stride * height` and is at most 128 MiB.
 Map it read-only from offset zero and close the descriptor. Unmap when done.
 Python before 3.13 keeps an extra descriptor per live mapping.
 Rows run top to bottom with four bytes per pixel in blue, green, red, unused
-order. Stride is four times the width. Geometry matches the headless session
-and has generation 1. A change to capture constraints ends the stream.
+order. Stride is four times the width. Headless geometry matches the session
+and has generation 1. A change to headless capture constraints ends the stream.
 
 `sequence` starts at one for a new capture source. `captured_ns` is compositor
 presentation time and `received_ns` is when the runner received the frame.
 `cursor_may_be_embedded` is true if the frame may include the cursor.
 The private compositor can leave cursor pixels behind after recording, so
 uncertainty persists for the rest of that session.
+
+Attached streams take the newest available sample after an initial 100 ms
+settling period. `captured_ns` is null because the source clock is uncertain.
+Use `after` and inspect the pixels. The portal includes the cursor, so
+`cursor_may_be_embedded` is true. Native dimensions can change midstream.
+Use the current frame's positive `geometry_generation` in the parameters of
+pointer commands to guard against a changed mapping. A null generation means
+the mapping was unavailable. A detected monitor layout change requires a
+fresh share for pointer input even if the video keeps flowing.

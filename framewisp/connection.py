@@ -19,7 +19,7 @@ from framewisp.layout import ConsolePanel
 # The version of what a session command and a runner exchange: session metadata,
 # requests and replies. A session command refuses a session that publishes
 # another value, so bump it in any change to their fields or meaning.
-COMMAND_PROTOCOL = 14
+COMMAND_PROTOCOL = 15
 MAX_REQUEST_BYTES = 1024 * 1024
 # Time to send the initial session request, including a stream subscription.
 REQUEST_SECONDS = 2.0

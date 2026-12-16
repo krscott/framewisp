@@ -1,4 +1,4 @@
-"""Pull immutable headless display frames over a dedicated session connection."""
+"""Pull immutable display frames over a dedicated session connection."""
 
 from __future__ import annotations
 
@@ -17,7 +17,12 @@ from dataclasses import dataclass, field
 from threading import Lock
 from typing import Any, Literal, cast
 
-from framewisp.connection import HeadlessSessionMetadata, parse_request_fields
+from framewisp.connection import (
+    DesktopSessionMetadata,
+    SessionMetadata,
+    parse_request_fields,
+    teaching_refusal,
+)
 from framewisp.errors import SessionError
 
 MAX_FRAME_BYTES = 128 * 1024 * 1024
@@ -29,36 +34,46 @@ SEALS = fcntl.F_SEAL_WRITE | fcntl.F_SEAL_GROW | fcntl.F_SEAL_SHRINK | fcntl.F_S
 @dataclass(frozen=True)
 class FrameInfo:
     sequence: int
-    captured_ns: int
+    captured_ns: int | None
     received_ns: int
     width: int
     height: int
     stride: int
     cursor_may_be_embedded: bool
     format: Literal["BGRx"]
-    geometry_generation: int
+    geometry_generation: int | None
 
     def __post_init__(self) -> None:
         for value in (
             self.sequence,
-            self.captured_ns,
             self.received_ns,
             self.width,
             self.height,
             self.stride,
-            self.geometry_generation,
         ):
             if type(value) is not int or value <= 0:
                 raise ValueError("Expected positive integer frame metadata")
         if (
-            self.captured_ns > self.received_ns
+            (
+                self.captured_ns is not None
+                and (
+                    type(self.captured_ns) is not int
+                    or not 0 < self.captured_ns <= self.received_ns
+                )
+            )
+            or (
+                self.geometry_generation is not None
+                and (
+                    type(self.geometry_generation) is not int
+                    or self.geometry_generation <= 0
+                )
+            )
             or self.format != "BGRx"
             or self.stride != self.width * 4
             or self.stride * self.height > MAX_FRAME_BYTES
-            or self.geometry_generation != 1
             or type(self.cursor_may_be_embedded) is not bool
         ):
-            raise ValueError("Invalid headless frame metadata")
+            raise ValueError("Invalid frame metadata")
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -120,7 +135,7 @@ def _deadline(timeout: float | None) -> int | None:
 class Stream:
     """One synchronous subscription. Close from any thread to interrupt a wait."""
 
-    def __init__(self, connection: socket.socket, size: tuple[int, int]):
+    def __init__(self, connection: socket.socket, size: tuple[int, int] | None):
         self._connection = connection
         self._size = size
         self._subscription = object()
@@ -149,6 +164,10 @@ class Stream:
         self, timestamp_ns: int, *, timeout: float | None = None
     ) -> Frame | None:
         """Wait for presentation strictly after a monotonic timestamp in nanoseconds."""
+        if self._size is None:
+            raise ValueError(
+                "Attached capture time is unknown. Use after(frame) and verify the pixels."
+            )
         if type(timestamp_ns) is not int or not 0 <= timestamp_ns < 2**63:
             raise ValueError("Use nonnegative monotonic nanoseconds")
         return self._request({"captured_after_ns": timestamp_ns}, timeout)
@@ -181,11 +200,17 @@ class Stream:
                     raise ValueError("Expected a frame and one descriptor")
                 fields = cast(dict[str, Any], data)
                 info = FrameInfo(**fields)
-                if (
+                if self._size is None:
+                    if info.captured_ns is not None or not info.cursor_may_be_embedded:
+                        raise ValueError("Invalid attached frame metadata")
+                elif (
                     (info.width, info.height) != self._size
-                    or info.sequence <= condition.get("after", 0)
+                    or info.geometry_generation != 1
+                    or info.captured_ns is None
                     or info.captured_ns <= condition.get("captured_after_ns", 0)
                 ):
+                    raise ValueError("Invalid headless frame metadata")
+                if info.sequence <= condition.get("after", 0):
                     raise ValueError("Frame does not match the request")
                 size = info.height * info.stride
                 if (
@@ -215,22 +240,27 @@ class Stream:
 
 
 @contextmanager
-def subscribe(session: HeadlessSessionMetadata) -> Generator[Stream]:
+def subscribe(session: SessionMetadata) -> Generator[Stream]:
+    size = None
+    request: dict[str, object] = {"command": "stream"}
+    if isinstance(session, DesktopSessionMetadata):
+        if session.kind == "teaching":
+            raise SessionError(teaching_refusal("stream"))
+        request.update(share_token=session.share_token, parameters={})
+    else:
+        request["session_directory"] = str(session.session_directory)
+        size = session.width, session.height
     with socket.socket(socket.AF_UNIX) as connection:
         try:
             connection.settimeout(STARTUP_SECONDS)
             connection.connect(str(session.command_socket))
-            request = {
-                "command": "stream",
-                "session_directory": str(session.session_directory),
-            }
             connection.sendall((json.dumps(request) + "\n").encode())
             with _response(connection) as (data, fd):
                 if data != {"ready": True} or fd is not None:
                     raise ValueError("Invalid stream handshake")
         except (OSError, ValueError, TypeError, KeyError) as error:
             raise SessionError(f"Cannot open display stream: {error}") from error
-        stream = Stream(connection, (session.width, session.height))
+        stream = Stream(connection, size)
         try:
             yield stream
         finally:
