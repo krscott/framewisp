@@ -1258,11 +1258,19 @@ def test_stop_sharing_cancels_long_input_and_waits_for_cleanup(
 
 
 # R-ATTACH-1
+@pytest.mark.parametrize("options", [[], ["--low-latency"]])
 def test_attach_requires_user_terminal(
-    tmp_path: Path, private_xdg_runtime_dir: Path
+    tmp_path: Path, private_xdg_runtime_dir: Path, options: list[str]
 ) -> None:
     result = subprocess.run(
-        [sys.executable, "-m", "framewisp", str(tmp_path / "session"), "attach"],
+        [
+            sys.executable,
+            "-m",
+            "framewisp",
+            str(tmp_path / "session"),
+            "attach",
+            *options,
+        ],
         capture_output=True,
         text=True,
         check=False,
@@ -1270,6 +1278,10 @@ def test_attach_requires_user_terminal(
     )
     assert result.returncode == 1
     assert "Agents: do not allocate a PTY" in result.stderr
+    assert (
+        shlex.join(["framewisp", str(tmp_path / "session"), "attach", *options])
+        in result.stderr
+    )
     assert not (tmp_path / "session").exists()
     assert not (private_xdg_runtime_dir / "framewisp").exists()
 
@@ -2699,8 +2711,41 @@ def test_stream_releases_startup_buffer_and_packs_rows(
             assert live.pixels() == bytes([value]) * 8 + bytes([value + 1]) * 8
 
 
+# R-STREAM-9
+def test_pipewire_latency_request_is_limited_to_opted_in_streams() -> None:
+    from gi.repository import Gst
+
+    Gst.init(None)
+    for mode in ("screenshot", "stream", "low-latency"):
+        pipeline, _ = desktop_capture.capture_pipeline(
+            "pipewiresrc name=monitor", mode=mode
+        )
+        monitor = pipeline.get_by_name("monitor")
+        assert monitor is not None
+        props = monitor.get_property("stream-properties")
+        if mode == "low-latency":
+            assert props.get_string("node.latency") == "1/60"
+        else:
+            assert props is None or not props.has_field("node.latency")
+
+
+# R-STREAM-2
+def test_bgra_stream_preserves_native_color_without_conversion() -> None:
+    from gi.repository import Gst
+
+    Gst.init(None)
+    pipeline, sink = desktop_capture.capture_pipeline(
+        "videotestsrc is-live=true pattern=red ! video/x-raw,format=BGRA,width=16,height=16",
+        mode="stream",
+    )
+    with desktop_capture.playing(pipeline):
+        sample = sink.emit("try-pull-sample", Gst.SECOND)
+        assert sample.get_caps().get_structure(0).get_string("format") == "BGRA"
+        assert sample.get_buffer().extract_dup(0, 3) == b"\x00\x00\xff"
+
+
 # R-STREAM-8, R-ATTACH-8
-@pytest.mark.parametrize("pixel_format", ["BGRx", "RGB16"])
+@pytest.mark.parametrize("pixel_format", ["BGRx", "BGRA", "RGB16"])
 def test_stream_and_screenshot_apply_monitor_orientation(
     tmp_path: Path, attached_client: Client, pixel_format: str
 ) -> None:

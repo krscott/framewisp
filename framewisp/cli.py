@@ -155,8 +155,13 @@ def main() -> None:
         help="JSON file with steps and an optional screenshot",
     )
 
-    commands.add_parser(
+    attach = commands.add_parser(
         "attach", help="share an existing desktop through its permission dialog"
+    )
+    attach.add_argument(
+        "--low-latency",
+        action="store_true",
+        help="request faster PipeWire capture while streaming (may increase CPU use)",
     )
     teach = commands.add_parser(
         "teach",
@@ -588,7 +593,7 @@ def dispatch_lifecycle(session_dir: Path, args: argparse.Namespace) -> int:
             return attach_session(
                 session_dir, teaching=Teaching(args.directory, args.goal)
             )
-        return attach_session(session_dir)
+        return attach_session(session_dir, low_latency=args.low_latency)
     if args.command == "recover":
         return recover_session(session_dir)
     app_command: list[str] = args.app_command

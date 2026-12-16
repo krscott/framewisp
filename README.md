@@ -229,7 +229,7 @@ remains session-independent.
 | `teach DIRECTORY --goal TEXT` | Capture a lesson of the user performing a task on one desktop monitor into a new directory, without keyboard or pointer access. |
 | `teach-note TEXT` | Add a timestamped explanation to an active teaching session. |
 | `run [--real-env] [--width W] [--height H] [--record FILE] [--console] [--console-position POSITION] [--console-size PIXELS] [--console-cell-scale FACTOR] [--pointer-captions all\|modifiers] [--key-captions all\|non-text] [--compact] [--no-click-pings] -- APP [ARGS...]` | Start the display, optional recording, and app; stay in the foreground. |
-| `attach` | Share one monitor for continuous viewing, screenshots and desktop input. Stay in the foreground. |
+| `attach [--low-latency]` | Share one monitor for continuous viewing, screenshots and desktop input. Stay in the foreground. |
 | `--stop-sharing` (no session) | Emergency stop for whichever session is sharing your desktop; leave your apps running. |
 | `record-start [--console] [--console-position POSITION] [--console-size PIXELS] [--console-cell-scale FACTOR] [--pointer-captions all\|modifiers] [--key-captions all\|non-text] [--compact] [--no-click-pings] FILE` | Start a clip in the running session. |
 | `record-stop` | Finalize the clip without stopping the app; print its measured summary as JSON. |
@@ -474,6 +474,12 @@ Sharing starts only from an interactive terminal on the user's desktop
 ```sh
 framewisp /tmp/debug-app attach
 ```
+
+For faster feedback, use `attach --low-latency`. While a display stream is
+open, Framewisp asks PipeWire for a 1/60 second scheduling interval. Actual
+timing depends on the desktop. This can substantially increase CPU use even
+on a static screen. The setting applies to all readers of this share and
+leaves screenshot capture and input delays unchanged.
 
 Read the instructions and type `ATTACH` to confirm your stop bindings are configured
 and you understand the access. Then approve keyboard/pointer access and select one
