@@ -13,10 +13,10 @@ from threading import Event, Thread
 
 import pytest
 from gi.repository import Gio, GLib
-from test_attach import input_without_bus, request
+from test_attach import input_without_bus, request, stub_portal
 
 from framewisp.desktop import stop_sharing
-from framewisp.portal import DesktopPortal, dispatch_events
+from framewisp.portal import dispatch_events
 from framewisp.tray import (
     ITEM,
     ITEM_PATH,
@@ -339,13 +339,8 @@ def test_menu_cancels_held_input(
     indicator: SharingIndicator,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    calls: list[tuple[str, tuple[object, ...]]] = []
+    calls = stub_portal(monkeypatch)
     failures: list[BaseException] = []
-
-    def send(self: DesktopPortal, method: str, signature: str, *values: object) -> None:
-        calls.append((method, values))
-
-    monkeypatch.setattr(DesktopPortal, "input", send)
     inputs = input_without_bus(indicator.stop)
 
     def drag() -> None:
@@ -465,6 +460,7 @@ class Portal:
     interruption = DesktopPortal.interruption
     def __init__(self, stop):
         self.lost = None
+        self.stop = stop
         self.size = (800, 600)
         self.node = 1
         address = Gio.dbus_address_get_for_bus_sync(Gio.BusType.SESSION, None)

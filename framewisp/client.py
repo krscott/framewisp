@@ -3,6 +3,7 @@
 from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
+from types import EllipsisType
 
 from framewisp.actions import InputAction
 from framewisp.connection import (
@@ -95,13 +96,17 @@ class Client:
         with subscribe(session) as stream:
             yield stream
 
-    def click(self, x: int, y: int, *, geometry_generation: int | None = None) -> None:
+    def click(
+        self, x: int, y: int, *, geometry_generation: int | None | EllipsisType = ...
+    ) -> None:
         """Send one left click, optionally checking an attached screenshot's mapping."""
         session = self._session()
         action = InputAction.parse(
             "click", dict(x=x, y=y, button="left", count=1, modifier=[])
         )
-        if geometry_generation is not None:
+        if geometry_generation is None:
+            raise SessionError("The screenshot has no verified geometry generation.")
+        if geometry_generation is not ...:
             action.parameters["geometry_generation"] = geometry_generation
         send_input(session, "click", action.parameters, timeout=_TIMEOUT)
 

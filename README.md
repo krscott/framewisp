@@ -494,12 +494,14 @@ even if that app is on another monitor. Screenshots include everything visible
 on the shared monitor.
 
 Use the original PNG pixels even on scaled desktops. Framewisp measures the
-frame on each screenshot or, if needed, before the first pointer command.
+frame on each screenshot and before every pointer command. This adds the
+capture startup time and a 100 ms wait for the latest frame to each command.
 It converts both axes to the portal's coordinates, including during drags.
 To guard against a change between observing and acting, take a screenshot
 with `--json` and pass its `geometry_generation` to `move`, `click`, `scroll`
 or `drag` with `--geometry-generation NUMBER`. In Python, pass the value
 returned by `client.screenshot(path)` to `client.click(x, y, geometry_generation=value)`.
+Passing `None` explicitly refuses the click. Omit the keyword for an unguarded click.
 A stale generation means you need a fresh screenshot and new targets.
 
 A null generation (`None` in Python) means attached pointer input is unavailable.

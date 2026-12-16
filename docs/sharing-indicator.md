@@ -64,7 +64,8 @@ type ATTACH, and approve sharing for one monitor. Never automate user consent.
    checked on any desktop.
 10. At 100%, 150% and 200% scale, share the monitor showing `framewisp-demo`
     (R-ATTACH-8, R-ATTACH-9). Run `framewisp SESSION screenshot --json screen.png`.
-    Check the reported dimensions against the PNG. Use its native pixels and
+    Check the first generation is non-null and the dimensions match the PNG.
+    Use its native pixels and
     `--geometry-generation NUMBER` on each pointer command. Move to a corner,
     click the checkbox, scroll the list and drag the slider. Confirm each result
     in a fresh screenshot. Try a click at X equal to the PNG width and one with
