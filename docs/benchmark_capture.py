@@ -2,16 +2,14 @@
 
 import argparse
 import json
-import math
 import signal
-import statistics
 import sys
 import tempfile
 import time
 from pathlib import Path
 from threading import Event
 
-from benchmark_control_loop import matches, running_target
+from benchmark_control_loop import percentiles, read_counter, running_target
 from PIL import Image
 
 from framewisp.capture import Capture, capture
@@ -76,7 +74,7 @@ def measure(
     gaps = [
         b["presented_ns"] - a["presented_ns"] for a, b in zip(measured, measured[1:])
     ]
-    ages = sorted((s["received_ns"] - s["presented_ns"]) / 1e6 for s in measured)
+    ages = [(s["received_ns"] - s["presented_ns"]) / 1e6 for s in measured]
     changes = sum(a["counter"] != b["counter"] for a, b in zip(measured, measured[1:]))
     if min(gaps) < 0 or not sum(gaps) or not changes:
         raise RuntimeError("Missing counter changes or invalid presentation clock")
@@ -88,9 +86,7 @@ def measure(
         changed_fps=changes * 1e9 / sum(gaps),
         fps=(samples - 1) * 1e9 / sum(gaps),
         max_gap_ms=max(gaps) / 1e6,
-        age_ms=dict(
-            p50=statistics.median(ages), p95=ages[math.ceil(samples * 0.95) - 1]
-        ),
+        age_ms=percentiles(ages),
         frames=measured,
     )
 
@@ -143,7 +139,7 @@ def main() -> None:
                 client.screenshot(screenshot)
                 with Image.open(screenshot) as image:
                     reference = image.convert("RGB")
-                if matches(reference, INITIAL):
+                if read_counter(reference) == INITIAL:
                     break
                 if time.monotonic() > deadline:
                     raise TimeoutError("GTK counter did not appear")
