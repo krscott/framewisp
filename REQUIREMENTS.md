@@ -523,6 +523,15 @@ investigate or ask; never invent a rationale.
 
   Rationale: An old target can still fall inside a resized display.
 
+- **R-ATTACH-10** [test] After moving the pointer, an attached `click` waits
+  50 ms before the first button press, or 5 ms with `attach --low-latency`.
+  This choice applies throughout the share, including between subscriptions.
+  Timing stays the same for modifiers, drags, scrolling and the interval
+  between clicks in a double-click.
+
+  Rationale: The portal can acknowledge motion before the desktop applies it.
+  Even a low-latency click needs time for the pointer to reach its target.
+
 ## Teaching and lessons (TEACH)
 
 - **R-TEACH-1** [test] Teaching requests screen sharing without requesting

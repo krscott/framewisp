@@ -475,11 +475,16 @@ Sharing starts only from an interactive terminal on the user's desktop
 framewisp /tmp/debug-app attach
 ```
 
-For faster feedback, use `attach --low-latency`. While a display stream is
-open, Framewisp asks PipeWire for a 1/60 second scheduling interval. Actual
-timing depends on the desktop. This can substantially increase CPU use even
-on a static screen. The setting applies to all readers of this share and
-leaves screenshot capture and input delays unchanged.
+For faster feedback, use `attach --low-latency`. Throughout the share, each
+`click` waits 5 ms instead of 50 ms between moving the pointer and pressing
+the button. If clicks land at the previous pointer position, stop sharing
+and attach again without the flag. Drag, scroll and modifier timing stay
+unchanged.
+
+While a display stream is open, the flag also asks PipeWire for a 1/60 second
+scheduling interval for all readers. Actual timing depends on the desktop.
+This can substantially increase CPU use even on a static screen. One-shot
+screenshots keep their usual timing.
 
 Read the instructions and type `ATTACH` to confirm your stop bindings are configured
 and you understand the access. Then approve keyboard/pointer access and select one
