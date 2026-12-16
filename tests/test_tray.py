@@ -407,7 +407,6 @@ def test_indicator_process_exit_removes_item(
     script = """
 from threading import Event
 from gi.repository import Gio, GLib
-from PIL import Image
 from framewisp.tray import SharingIndicator
 address = Gio.dbus_address_get_for_bus_sync(Gio.BusType.SESSION, None)
 bus = Gio.DBusConnection.new_for_address_sync(address,
