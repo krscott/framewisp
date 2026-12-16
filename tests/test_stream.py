@@ -7,12 +7,13 @@ import socket
 import subprocess
 import sys
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from dataclasses import replace
 from pathlib import Path
 from threading import Event
+from typing import NoReturn
 
 import pytest
 from PIL import Image
@@ -26,7 +27,7 @@ from framewisp.connection import (
 )
 from framewisp.errors import SessionError
 from framewisp.stream import SEALS, Frame, FrameInfo, Stream
-from framewisp.stream_server import MAX_SUBSCRIBERS, Request, Subscriber
+from framewisp.stream_server import MAX_SUBSCRIBERS, Request, StreamServer, Subscriber
 
 
 @pytest.fixture
@@ -412,6 +413,40 @@ def test_resize_ends_stream_only(private_display: HeadlessSessionMetadata) -> No
         counter(restored, 21845)
         client.click(320, 180)
         counter(restored, 21846)
+
+
+# R-STREAM-1, R-STREAM-5
+@pytest.mark.parametrize("overlap", [True, False])
+def test_share_startup_only_while_subscribed(overlap: bool) -> None:
+    first, initial = socket.socketpair()
+    second, incoming = socket.socketpair()
+    attempts = 0
+
+    def open_source(subscribed: Callable[[], bool]) -> NoReturn:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            if not overlap:
+                first.close()
+            streams.subscribe(incoming)
+            subscribed()
+            first.close()
+            if not subscribed():
+                raise InterruptedError
+        raise RuntimeError(f"failure on attempt {attempts}")
+
+    streams = StreamServer(open_source, Event())
+    with first, second:
+        try:
+            streams.subscribe(initial)
+            second.settimeout(2)
+            expected = 1 if overlap else 2
+            assert (
+                f"failure on attempt {expected}"
+                in json.loads(second.recv(4096))["error"]
+            )
+        finally:
+            streams.close()
 
 
 def test_capture_error_queued_after_timeout() -> None:
