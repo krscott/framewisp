@@ -175,8 +175,8 @@ class AttachedGeometry:
                     current = self.observe(frame_size(frame))
         except InterruptedError:
             raise
-        except (CaptureError, GLib.Error, OSError) as error:
-            raise ValueError(f"Cannot verify pointer coordinates: {error}") from error
+        except (GLib.Error, OSError) as error:
+            raise CaptureError(str(error)) from error
         self.check_layout()
         if current.geometry_generation is None:
             raise ValueError(
@@ -465,7 +465,7 @@ def latest_sample(source: str, stop: Event, log: Path) -> Generator[Gst.Sample]:
     assert sink is not None
     with playing(pipeline):
         deadline = time.monotonic() + SCREENSHOT_TIMEOUT
-        while (frame := sink.emit("try-pull-sample", 0)) is None:
+        while (frame := sink.emit("try-pull-sample", 50 * Gst.MSECOND)) is None:
             if finished(pipeline, None, stop, log, deadline):
                 frame = sink.emit("try-pull-sample", 0)
                 if frame is None:
@@ -474,6 +474,8 @@ def latest_sample(source: str, stop: Event, log: Path) -> Generator[Gst.Sample]:
         if stop.wait(FRAME_SETTLE):
             raise InterruptedError(COMMAND_CANCELLED)
         frame = sink.emit("try-pull-sample", 0) or frame
+        # A leftover frame is unsafe if the source failed while settling.
+        finished(pipeline, None, stop, log, deadline)
         assert isinstance(frame, Gst.Sample)
         yield frame
 
@@ -495,15 +497,17 @@ def finished(
     log: Path,
     deadline: float,
 ) -> bool:
-    """Wait briefly for end of stream. Raise on failure, timeout, or stop."""
+    """Check for end of stream. Raise on failure, timeout, or stop."""
     if stop.is_set():
         raise InterruptedError(COMMAND_CANCELLED)
     if time.monotonic() >= deadline:
         raise CaptureError("Desktop capture timed out.")
     bus = pipeline.get_bus()
     assert bus is not None
+    # Capture already waits for samples. Only encoding waits on the bus.
+    timeout = 0 if sink is None else 50 * Gst.MSECOND
     message = bus.timed_pop_filtered(
-        50 * Gst.MSECOND, Gst.MessageType.EOS | Gst.MessageType.ERROR
+        timeout, Gst.MessageType.EOS | Gst.MessageType.ERROR
     )
     if message is None:
         return False
@@ -781,6 +785,9 @@ def _share_desktop(
                     and stop.wait(STOP_GRACE)
                 ):
                     return portal.lost or COMMAND_CANCELLED
+                if isinstance(failure, CaptureError) and command != "screenshot":
+                    # A failed pointer check leaves keyboard access available.
+                    return f"Cannot verify pointer coordinates: {failure}"
                 # Record the redacted error: the raw one can include typed text.
                 error = input_error(command, failure)
                 failures.append(RuntimeError(error))

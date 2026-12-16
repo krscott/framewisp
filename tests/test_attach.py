@@ -440,6 +440,9 @@ from contextlib import contextmanager
 def capture_source(portal):
     if (root / 'no-video').exists():
         raise attach.CaptureError("No video")
+    if (root / 'failed-stream').exists():
+        yield 'videotestsrc num-buffers=3 is-live=true ! video/x-raw,width=800,height=600,framerate=30/1 ! identity error-after=2'
+        return
     size = root / 'pixels'
     w, h = size.read_text().split('x') if size.exists() else (800, 600)
     yield f'videotestsrc num-buffers=1 ! video/x-raw,width={w},height={h}'
@@ -1707,16 +1710,6 @@ def test_capture_error_falls_back_when_capture_log_cannot_be_written(
     assert f"could not write {unwritable}:" in message
 
 
-class CapturePortal:
-    node = 1
-    size = (800, 600)
-    stop = Event()
-    layout_changed = Event()
-
-    def capture_fd(self) -> int:
-        return os.open(os.devnull, os.O_RDONLY)
-
-
 # R-CONTROL-2
 def test_truncate_failure_fails_only_that_command(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -1740,7 +1733,7 @@ def test_truncate_failure_fails_only_that_command(
     assert len(closed) == 1
 
 
-# R-CONTROL-2
+# R-CONTROL-2, R-ATTACH-9
 @pytest.mark.parametrize("failure", [None, RuntimeError("screenshot failed")])
 def test_failure_closing_the_destination_fails_only_that_command(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: Exception | None
@@ -1760,15 +1753,13 @@ def test_failure_closing_the_destination_fails_only_that_command(
         if failure is not None:
             raise failure
 
-    frame = newest_frame("videotestsrc num-buffers=1", Event(), tmp_path / "log")
-    monkeypatch.setattr(attach, "newest_frame", Mock(return_value=frame))
+    stub_portal(monkeypatch)
     monkeypatch.setattr(attach, "write_png", write)
     monkeypatch.setattr(os, "close", fail_on_output)
-    portal = cast(DesktopPortal, CapturePortal())
     # A fatal screenshot failure stays fatal, whatever closing the file does.
     expected = RuntimeError if failure is not None else ValueError
-    geometry = AttachedGeometry(portal, tmp_path / "log")
-    old = geometry.observe((800, 600))
+    geometry = input_without_bus(Event()).geometry
+    old = geometry.observe((1200, 900))
     with pytest.raises(expected):
         attach.save_screenshot(geometry, tmp_path / "x.png")
     assert geometry.current is not None
@@ -2332,6 +2323,10 @@ def test_attached_geometry_changes(
     client = Client(directory)
     path = tmp_path / "screen.png"
     first = client.screenshot(path)
+    (tmp_path / "failed-stream").touch()
+    with pytest.raises(SessionError, match="Cannot verify.*Desktop capture failed"):
+        client.click(1, 1, geometry_generation=first)
+    (tmp_path / "failed-stream").unlink()
     (tmp_path / "pixels").write_text("1200x900")
     # No monitor event or intervening screenshot announces renegotiation.
     with pytest.raises(SessionError, match="Stale geometry"):
