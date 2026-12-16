@@ -170,7 +170,7 @@ investigate or ask; never invent a rationale.
 
 ## Display streams (STREAM)
 
-- **R-STREAM-1** [test] Subscribers to a headless session share one live
+- **R-STREAM-1** [test] Subscribers to a headless or attached session share one live
   display stream. Capture starts on demand and ends with the last subscription.
   A waiting or stalled subscriber cannot hold up input, stop or another reader.
 
@@ -185,7 +185,7 @@ investigate or ask; never invent a rationale.
   after the app exits. Reusing its pixels would silently change the evidence.
 
 - **R-STREAM-3** [test] A subscriber can read the latest frame or wait for a
-  strictly later sequence or capture time. An idle display needs no repeated
+  strictly later sequence or, when known, capture time. An idle display needs no repeated
   frames. Receipt time never substitutes for capture time.
 
   Rationale: A frame received after an action may have been presented before
@@ -208,6 +208,22 @@ investigate or ask; never invent a rationale.
 
   Rationale: A cursor can hide pixels that an agent checks. Stopping a
   recording does not guarantee those pixels have been repainted.
+
+- **R-STREAM-7** [test] An attached subscription requires the current share
+  token and a ready session. Only the runner opens the approved monitor's
+  capture source. Teaching sessions refuse subscriptions. Ending or revoking
+  the share ends delivery, including pending waits.
+
+  Rationale: A subscription must stay within the user's approval even if the
+  same directory or socket is reused.
+
+- **R-STREAM-8** [test] Attached streams skip a leftover initial frame when
+  a newer one arrives within 100 ms. Frames follow native size changes and
+  use the same geometry generations as screenshots. While streaming, pointer
+  input verifies geometry against the live source without starting another capture.
+
+  Rationale: An agent acting on a frame needs current coordinates without the
+  delay and stale initial samples of reopening the source.
 
 ## Input (INPUT)
 
@@ -464,8 +480,8 @@ investigate or ask; never invent a rationale.
   Rationale: The user may have no visible terminal when they need to take back
   the desktop.
 
-- **R-ATTACH-5** [test] Before the user confirms, `attach` names
-  `framewisp --stop-sharing` and Ctrl+C as ways to stop.
+- **R-ATTACH-5** [test] Before the user confirms, `attach` explains continuous
+  viewing and names `framewisp --stop-sharing` and Ctrl+C as ways to stop.
 
   Rationale: The user needs to know how to end the desktop share before
   granting it, whether or not a sharing indicator appears.

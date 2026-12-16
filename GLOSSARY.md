@@ -156,7 +156,7 @@ or until the reader disconnects.
 
 **Stream frame**:
 One still of the display with its dimensions, pixel layout, sequence and
-timing. Its capture time describes when the display presented it. Its receipt
+timing. Its capture time, when known, describes when the display presented it. Its receipt
 time describes when the runner received it.
 
 **Geometry generation**:

@@ -89,10 +89,8 @@ class Client:
 
     @contextmanager
     def stream(self) -> Generator[Stream]:
-        """Open one subscription to the current headless session."""
+        """Open one subscription to the current headless or attached session."""
         session = self._session()
-        if isinstance(session, DesktopSessionMetadata):
-            raise SessionError("Display streaming requires a headless session.")
         with subscribe(session) as stream:
             yield stream
 

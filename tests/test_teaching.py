@@ -74,7 +74,17 @@ def test_teaching_portal_requests_only_screen_access(
 # R-TEACH-1
 @pytest.mark.parametrize(
     "command",
-    ["click", "key", "type", "move", "drag", "scroll", "batch", "record-start"],
+    [
+        "click",
+        "key",
+        "type",
+        "move",
+        "drag",
+        "scroll",
+        "batch",
+        "record-start",
+        "stream",
+    ],
 )
 def test_teaching_rejects_commands_but_screenshot_and_note(command: str) -> None:
     line = json.dumps(

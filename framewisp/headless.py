@@ -299,7 +299,7 @@ def _run_session(
                 ),
             )
             stack.callback(inputs.close)
-            streams = StreamServer(session, recording)
+            streams = StreamServer.headless(session, recording)
             stack.callback(streams.close)
 
             def write_metadata() -> None:

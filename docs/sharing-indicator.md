@@ -73,3 +73,15 @@ type ATTACH, and approve sharing for one monitor. Never automate user consent.
 11. Change the scale or resolution while sharing. Check that a new screenshot
     reports a null generation, pointer commands fail and typing into a focused
     demo field still works. Reattach with fresh approval and repeat step 10.
+12. On COSMIC, then GNOME and KDE where available, repeat step 10 at fractional
+    scale with two Python readers using [Client.stream()](../README.md#observe-a-headless-or-attached-session).
+    Check the consent text mentions continuous viewing before confirming.
+    Confirm the first frame matches the selected monitor, including the cursor,
+    and its dimensions match a PNG. Leave one reader idle. Verify the other
+    sees intermediate positions during a long drag. Change resolution and
+    check the new frame dimensions and rejection of the old click generation.
+13. With a reader waiting in `after()`, revoke permission from the desktop.
+    Check that both readers stop, a retained view is still readable, and
+    neither subscription follows a new share. Repeat with the emergency
+    shortcut and terminal closure. Check capture ends after the last reader
+    closes while screenshot and keyboard commands still work.

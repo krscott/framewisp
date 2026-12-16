@@ -25,20 +25,14 @@ from unittest.mock import Mock
 import pytest
 from gi.repository import GLib
 
-from framewisp import attach
+from framewisp import attach, desktop_capture
 from framewisp.actions import InputAction
 from framewisp.attach import (
     BUTTONS,
-    COMMAND_CANCELLED,
     KEYCODES,
-    AttachedGeometry,
     AttachedInput,
-    CaptureError,
     attach_session,
-    newest_frame,
-    open_destination,
     share_desktop,
-    write_png,
 )
 from framewisp.client import Client
 from framewisp.connection import (
@@ -46,6 +40,14 @@ from framewisp.connection import (
     DesktopSessionMetadata,
     read_session_metadata,
     request_desktop,
+)
+from framewisp.desktop_capture import (
+    COMMAND_CANCELLED,
+    AttachedGeometry,
+    CaptureError,
+    newest_frame,
+    open_destination,
+    write_png,
 )
 from framewisp.keys import CLICK_BUTTONS
 
@@ -87,7 +89,7 @@ def stub_portal(
         yield "videotestsrc num-buffers=1 ! video/x-raw,width=800,height=600"
 
     monkeypatch.setattr(DesktopPortal, "input", send)
-    monkeypatch.setattr(attach, "capture_source", source)
+    monkeypatch.setattr(desktop_capture, "capture_source", source)
     return calls
 
 
@@ -377,6 +379,7 @@ import time
 import weakref
 from pathlib import Path
 import framewisp.attach as attach
+import framewisp.desktop_capture as desktop_capture
 from framewisp.portal import DesktopPortal
 from gi.repository import Gio, GLib
 test_bus = Gio.TestDBus.new(Gio.TestDBusFlags.NONE)
@@ -440,13 +443,31 @@ from contextlib import contextmanager
 def capture_source(portal):
     if (root / 'no-video').exists():
         raise attach.CaptureError("No video")
+    if (root / 'video').exists():
+        source = (root / 'video').read_text()
+        with (root / 'opens').open('a') as log:
+            print('opened', file=log)
+        try:
+            yield source
+        finally:
+            (root / 'ended').touch()
+        return
     if (root / 'failed-stream').exists():
         yield 'videotestsrc num-buffers=3 is-live=true ! video/x-raw,width=800,height=600,framerate=30/1 ! identity error-after=2'
         return
     size = root / 'pixels'
     w, h = size.read_text().split('x') if size.exists() else (800, 600)
     yield f'videotestsrc num-buffers=1 ! video/x-raw,width={w},height={h}'
-attach.capture_source = capture_source
+desktop_capture.capture_source = capture_source
+original_playing = desktop_capture.playing
+@contextmanager
+def playing(pipeline):
+    with original_playing(pipeline):
+        changing = pipeline.get_by_name('changing')
+        if changing is not None:
+            Portal.active().changing = changing
+        yield
+desktop_capture.playing = playing
 lesson = None
 if (root / 'teach').exists():
     from framewisp.teaching import Teaching
@@ -519,6 +540,10 @@ revoke_at = None
 pending_signal = None
 injected_error = False
 def dispatch():
+    if (root / 'resize').exists():
+        from gi.repository import Gst
+        (root / 'resize').unlink()
+        Portal.active().changing.set_property('caps', Gst.Caps.from_string('video/x-raw,width=1200,height=900'))
     if (root / 'layout-change').exists():
         Portal.active().layout_changed.set()
         (root / 'changed').touch()
@@ -579,11 +604,11 @@ def save_screenshot(geometry, destination):
         lesson.source_ended.set()
         revoke_at = time.monotonic() + .1
         (root / 'revoke').touch()
-        return attach.newest_frame('videotestsrc num-buffers=0', portal.stop, root / 'capture.log')
+        return desktop_capture.newest_frame('videotestsrc num-buffers=0', portal.stop, root / 'capture.log')
     if (root / 'error-screenshot').exists():
         stop, log = portal.stop, geometry.log
         try:
-            return attach.newest_frame('videotestsrc ! identity error-after=1', stop, log)
+            return desktop_capture.newest_frame('videotestsrc ! identity error-after=1', stop, log)
         finally:
             if lesson is not None:
                 lesson.source_ended.set()
@@ -1754,14 +1779,14 @@ def test_failure_closing_the_destination_fails_only_that_command(
             raise failure
 
     stub_portal(monkeypatch)
-    monkeypatch.setattr(attach, "write_png", write)
+    monkeypatch.setattr(desktop_capture, "write_png", write)
     monkeypatch.setattr(os, "close", fail_on_output)
     # A fatal screenshot failure stays fatal, whatever closing the file does.
     expected = RuntimeError if failure is not None else ValueError
     geometry = input_without_bus(Event()).geometry
     old = geometry.observe((1200, 900))
     with pytest.raises(expected):
-        attach.save_screenshot(geometry, tmp_path / "x.png")
+        desktop_capture.save_screenshot(geometry, tmp_path / "x.png")
     assert geometry.current is not None
     assert geometry.current.geometry_generation != old.geometry_generation
 
@@ -2044,6 +2069,7 @@ def test_terminal_names_stop_methods_before_confirmation(
     _process, _master, printed = terminal_prompt
     assert b"framewisp --stop-sharing" in printed
     assert b"Ctrl+C" in printed
+    assert b"continuously view" in printed and b"keep frames" in printed
     assert not (tmp_path / "waiting").exists()
 
 
@@ -2116,8 +2142,14 @@ def test_closing_terminal_disconnects(
     wait_file(tmp_path / "waiting")
     (tmp_path / "approve").touch()
     read_terminal(master, b"Attached:")
-    os.close(master)
-    process.wait(timeout=5)
+    (tmp_path / "video").write_text(IDLE_SOURCE)
+    with Client(tmp_path / "session").stream() as stream:
+        retained = stream.latest()
+        os.close(master)
+        process.wait(timeout=5)
+        with pytest.raises(SessionError):
+            stream.latest()
+        assert bytes(retained.pixels[:3]) == b"\x00\x00\xff"
     assert (tmp_path / "closed").exists()
     assert not (tmp_path / "session/session.json").exists()
 
@@ -2404,3 +2436,291 @@ def test_unverified_geometry_preserves_keyboard_and_screenshots(
     else:
         assert generation is not None
         client.click(10, 10, geometry_generation=generation)
+
+
+IDLE_SOURCE = "videotestsrc is-live=true pattern=red ! video/x-raw,width=1000,height=750,framerate=1/300"
+
+
+@pytest.fixture
+def attached_client(tmp_path: Path, runner: subprocess.Popen[str]) -> Client:
+    (tmp_path / "video").write_text(IDLE_SOURCE)
+    (tmp_path / "approve").touch()
+    assert runner.stdout is not None
+    read_terminal(runner.stdout.fileno(), b"Attached:")
+    return Client(tmp_path / "session")
+
+
+# R-STREAM-7
+def test_stream_checks_share_and_consent(
+    tmp_path: Path, runner: subprocess.Popen[str]
+) -> None:
+    directory = tmp_path / "session"
+    client = Client(directory)
+    with (
+        pytest.raises(SessionError, match="waiting for desktop permission"),
+        client.stream(),
+    ):
+        pytest.fail("started before consent")
+    (tmp_path / "video").write_text(IDLE_SOURCE)
+    (tmp_path / "approve").touch()
+    assert runner.stdout is not None
+    read_terminal(runner.stdout.fileno(), b"Attached:")
+    bad = dict(command="stream", parameters={}, share_token="old-share")
+    assert "has ended" in str(
+        request_reply(directory, json.dumps(bad).encode())["error"]
+    )
+    assert not (tmp_path / "opens").exists()
+
+
+# R-STREAM-1, R-STREAM-2, R-STREAM-3, R-STREAM-6, R-STREAM-8
+def test_shared_attached_stream(tmp_path: Path, attached_client: Client) -> None:
+    with attached_client.stream() as one, attached_client.stream() as two:
+        first = one.latest()
+        assert first.captured_ns is None and first.cursor_may_be_embedded
+        assert 0 < first.received_ns <= time.monotonic_ns()
+        assert first.pixels.readonly and bytes(first.pixels[:3]) == b"\x00\x00\xff"
+        assert (first.width, first.height, first.stride) == (1000, 750, 4000)
+        assert first.geometry_generation is not None
+        with pytest.raises(ValueError, match="unknown"):
+            one.captured_after(0)
+        assert one.after(first, timeout=0.05) is None
+        other = two.latest()
+        assert other.received_ns == first.received_ns
+        assert other.geometry_generation == first.geometry_generation
+        attached_client.click(999, 749, geometry_generation=first.geometry_generation)
+        assert "(1, 799.2, 599.2)" in (tmp_path / "events").read_text()
+        assert (tmp_path / "opens").read_text().splitlines() == ["opened"]
+        two.close()
+        assert one.latest() == first
+        assert not (tmp_path / "ended").exists()
+    wait_file(tmp_path / "ended")
+    assert bytes(first.pixels[:3]) == b"\x00\x00\xff"
+    assert attached_client.screenshot(tmp_path / "s.png") == first.geometry_generation
+
+
+# R-STREAM-1, R-STREAM-8, R-ATTACH-9
+def test_stream_resize_during_input(tmp_path: Path, attached_client: Client) -> None:
+    (tmp_path / "video").write_text(
+        'videotestsrc is-live=true ! capsfilter name=changing caps="video/x-raw,width=800,height=600"'
+    )
+    with attached_client.stream() as stream:
+        original = stream.latest()
+        assert (original.width, original.height) == (800, 600)
+        (tmp_path / "resize").touch()
+        frame = original
+        until = time.monotonic() + 5
+        while frame.width == original.width:
+            assert time.monotonic() < until
+            following = stream.after(frame, timeout=2)
+            assert following is not None
+            frame = following
+        assert frame.height == 900 and frame.width == 1200
+        assert frame.geometry_generation != original.geometry_generation
+        with pytest.raises(SessionError, match="Stale geometry"):
+            attached_client.click(
+                3, 3, geometry_generation=original.geometry_generation
+            )
+        assert not (tmp_path / "events").exists()
+        attached_client.click(3, 3, geometry_generation=frame.geometry_generation)
+        assert "(1, 2.0, 2.0)" in (tmp_path / "events").read_text()
+        (tmp_path / "layout-change").touch()
+        wait_file(tmp_path / "changed")
+        with pytest.raises(SessionError, match="Attach again"):
+            attached_client.click(1, 1)
+        fresh = stream.after(stream.latest(), timeout=2)
+        assert fresh is not None and fresh.geometry_generation is None
+
+
+# R-STREAM-5, R-STREAM-7
+def test_attached_stream_failure_isolated(
+    tmp_path: Path, attached_client: Client
+) -> None:
+    (tmp_path / "video").write_text("videotestsrc num-buffers=0")
+    with pytest.raises(SessionError, match="ended"), attached_client.stream():
+        pytest.fail("stream started without frames")
+    (tmp_path / "video").write_text(
+        "videotestsrc is-live=true ! video/x-raw,framerate=10/1 ! identity error-after=7"
+    )
+    with attached_client.stream() as stream:
+        frame = stream.latest()
+        with pytest.raises(SessionError, match="capture failed"):
+            while True:
+                later = stream.after(frame, timeout=2)
+                assert later is not None
+                frame = later
+    (tmp_path / "video").write_text(IDLE_SOURCE)
+    with attached_client.stream() as again:
+        assert again.latest().sequence == 1
+        attached_client.click(1, 1)
+
+
+# R-STREAM-1, R-STREAM-2, R-STREAM-4, R-STREAM-7
+@pytest.mark.parametrize("end", ["revoke", "stop"])
+def test_attached_stream_stop_and_revocation(
+    tmp_path: Path, attached_client: Client, runner: subprocess.Popen[str], end: str
+) -> None:
+    with attached_client.stream() as stream, attached_client.stream() as stalled:
+        first = stream.latest()
+        stalled.latest()
+        errors: list[SessionError] = []
+
+        def wait() -> None:
+            try:
+                stream.after(first, timeout=5)
+            except SessionError as error:
+                errors.append(error)
+
+        thread = Thread(target=wait)
+        thread.start()
+        if end == "revoke":
+            (tmp_path / "revoke").touch()
+        else:
+            assert stop_sharing() == 0
+        assert runner.wait(timeout=3) == 0
+        thread.join(timeout=1)
+        assert not thread.is_alive() and errors
+        with pytest.raises(SessionError):
+            stalled.latest()
+        assert bytes(first.pixels[:3]) == b"\x00\x00\xff"
+
+
+# R-STREAM-1, R-STREAM-8
+def test_stream_skips_stale_frame_while_input_is_held(
+    tmp_path: Path, attached_client: Client
+) -> None:
+    (tmp_path / "video").write_text(
+        "videotestsrc pattern=red num-buffers=1 ! c. "
+        "videotestsrc pattern=blue is-live=true ! identity sleep-time=20000 ! c. "
+        "concat name=c ! video/x-raw,width=800,height=600"
+    )
+    session = desktop_session(tmp_path / "session")
+    request = dict(
+        command="key",
+        parameters=dict(chord="a", hold=60),
+        share_token=session.share_token,
+    )
+    with socket.socket(socket.AF_UNIX) as key:
+        key.connect(str(session.command_socket))
+        key.sendall((json.dumps(request) + "\n").encode())
+        wait_file(tmp_path / "events")
+        with attached_client.stream() as stream:
+            first = stream.latest()
+            assert bytes(first.pixels[:3]) == b"\xff\x00\x00"
+            assert stream.after(first, timeout=2) is not None
+            assert not select.select([key], [], [], 0)[0]
+
+
+# R-STREAM-1, R-STREAM-5
+def test_abandoned_subscriptions_stop_startup(
+    tmp_path: Path, attached_client: Client
+) -> None:
+    (tmp_path / "video").write_text("appsrc is-live=true")
+    session = desktop_session(tmp_path / "session")
+    request = dict(command="stream", parameters={}, share_token=session.share_token)
+    sockets: list[socket.socket] = []
+    try:
+        for _ in range(4):
+            peer = socket.socket(socket.AF_UNIX)
+            sockets.append(peer)
+            peer.connect(str(session.command_socket))
+            peer.sendall((json.dumps(request) + "\n").encode())
+        wait_file(tmp_path / "opens")
+    finally:
+        for peer in sockets:
+            peer.close()
+    # Retry before the worker has necessarily noticed the disconnects.
+    (tmp_path / "video").write_text(IDLE_SOURCE)
+    with attached_client.stream() as replacement:
+        assert replacement.latest().width == 1000
+    assert (tmp_path / "opens").read_text().splitlines() == ["opened", "opened"]
+
+
+# R-STREAM-1, R-STREAM-2, R-STREAM-8
+def test_stream_releases_startup_buffer_and_packs_rows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from gi.repository import Gst, GstVideo
+
+    Gst.init(None)
+    caps = Gst.Caps.from_string(
+        "video/x-raw,format=BGRx,width=2,height=2,framerate=30/1"
+    )
+    pool = Gst.BufferPool.new()
+    config = pool.get_config()
+    Gst.BufferPool.config_set_params(config, caps, 32, 2, 2)
+    assert pool.set_config(config) and pool.set_active(True)
+    params = Gst.BufferPoolAcquireParams()
+    params.flags = Gst.BufferPoolAcquireFlags.DONTWAIT
+
+    def push(producer: Gst.Element, value: int) -> None:
+        status, buffer = pool.acquire_buffer(params)
+        assert status == Gst.FlowReturn.OK
+        GstVideo.buffer_add_video_meta_full(
+            buffer,
+            GstVideo.VideoFrameFlags.NONE,
+            GstVideo.VideoFormat.BGRX,
+            2,
+            2,
+            1,
+            [4, 0, 0, 0],
+            [16, 0, 0, 0],
+        )
+        buffer.fill(4, bytes([value]) * 8)
+        buffer.fill(20, bytes([value + 1]) * 8)
+        assert producer.emit("push-buffer", buffer) == Gst.FlowReturn.OK
+
+    @contextmanager
+    def source(_portal: DesktopPortal) -> Generator[str]:
+        yield "appsrc name=producer is-live=true format=time"
+
+    playing = desktop_capture.playing
+
+    @contextmanager
+    def feeding(pipeline: Gst.Bin) -> Generator[None]:
+        producer = pipeline.get_by_name("producer")
+        assert producer is not None
+        producer.set_property("caps", caps)
+        with playing(pipeline):
+            push(producer, 1)
+            yield
+
+    monkeypatch.setattr(desktop_capture, "capture_source", source)
+    monkeypatch.setattr(desktop_capture, "playing", feeding)
+    geometry = input_without_bus(Event()).geometry
+    with geometry.stream(lambda: True) as live:
+        producer = live.pipeline.get_by_name("producer")
+        assert producer is not None
+        for value in range(2, 5):
+            push(producer, value)
+            deadline = time.monotonic() + 2
+            while not live.advance(False):
+                assert time.monotonic() < deadline
+                time.sleep(0.005)
+            assert live.pixels() == bytes([value]) * 8 + bytes([value + 1]) * 8
+
+
+# R-STREAM-8, R-ATTACH-8
+@pytest.mark.parametrize("pixel_format", ["BGRx", "RGB16"])
+def test_stream_and_screenshot_apply_monitor_orientation(
+    tmp_path: Path, attached_client: Client, pixel_format: str
+) -> None:
+    from PIL import Image
+
+    # A gradient starts black at the top. A half turn preserves the dimensions.
+    (tmp_path / "video").write_text(
+        "videotestsrc is-live=true pattern=gradient ! "
+        f"video/x-raw,format={pixel_format},width=800,height=600,framerate=1/300 ! "
+        "taginject tags=image-orientation=rotate-180"
+    )
+    with attached_client.stream() as stream:
+        frame = stream.latest()
+        assert frame.pixels[0] > 200 and frame.pixels[-4] < 20
+        path = tmp_path / "rotated.png"
+        assert attached_client.screenshot(path) == frame.geometry_generation
+        with Image.open(path) as image:
+            assert (
+                image.convert("RGB").tobytes()
+                == Image.frombytes(
+                    "RGB", (800, 600), bytes(frame.pixels), "raw", "BGRX"
+                ).tobytes()
+            )
