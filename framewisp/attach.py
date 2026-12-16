@@ -750,7 +750,7 @@ def _share_desktop(
                                 failures.append(failure)
                         portal.close()
                         if streams is not None:
-                            streams.close()
+                            streams.close(timeout=0.2)
                         server.join(timeout=0.2)
                         deadline = time.monotonic() + 0.2
                         for worker in workers:

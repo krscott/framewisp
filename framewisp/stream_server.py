@@ -182,7 +182,7 @@ class StreamServer:
         stop = Event()
 
         @contextmanager
-        def open_source() -> Generator[HeadlessSource]:
+        def open_source(_subscribed: Callable[[], bool]) -> Generator[HeadlessSource]:
             # Load the Wayland bindings only for a headless subscription.
             from framewisp.capture import capture
 
@@ -192,7 +192,9 @@ class StreamServer:
         return cls(open_source, stop)
 
     def __init__(
-        self, open_source: Callable[[], AbstractContextManager[Source]], stop: Event
+        self,
+        open_source: Callable[[Callable[[], bool]], AbstractContextManager[Source]],
+        stop: Event,
     ):
         self._open_source = open_source
         self._lock = Lock()
@@ -229,13 +231,16 @@ class StreamServer:
         else:
             self._write.send(b"+")
 
-    def close(self) -> None:
+    def close(self, *, timeout: float | None = None) -> None:
         self._stop.set()
         with self._lock:
             self._write.close()
-        if self._worker is not None:
-            self._worker.join(timeout=0.2)
-        self._read.close()
+        if self._worker is None:
+            self._read.close()
+        else:
+            self._worker.join(timeout=timeout)
+
+    def _discard_pending(self) -> None:
         while True:
             try:
                 self._incoming.get_nowait().close()
@@ -252,17 +257,36 @@ class StreamServer:
         readers[connection] = reader
 
     def _run(self) -> None:
-        while not self._stop.is_set() and self._read.recv(1):
-            if not self._stop.is_set():
-                self._stream()
+        with self._read:
+            while not self._stop.is_set() and self._read.recv(1):
+                if not self._stop.is_set():
+                    self._stream()
+            with self._lock:
+                self._discard_pending()
 
     def _stream(self) -> None:
         # Drop the source and its last buffer before waiting for a new reader.
         readers: dict[socket.socket, Subscriber] = {}
         self._accept(readers)
+
+        def subscribed() -> bool:
+            # Group arrivals during startup. A stalled source must not be
+            # reopened in turn for every caller that has already given up.
+            if self._stop.is_set():
+                return False
+            with suppress(BlockingIOError):
+                for _ in self._read.recv(MAX_SUBSCRIBERS, socket.MSG_DONTWAIT):
+                    self._accept(readers)
+            # Before ready, readability means EOF or a premature request.
+            for connection in select.select(list(readers), [], [], 0)[0]:
+                readers.pop(connection).close("Wait for the stream to be ready")
+            return bool(readers)
+
         error = "Session stopped"
         try:
-            with self._open_source() as source:
+            if not subscribed():
+                return
+            with self._open_source(subscribed) as source:
                 self._serve(source, readers)
         except Exception as failure:
             # A broken capture must never tear down the session.

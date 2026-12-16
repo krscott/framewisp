@@ -102,6 +102,7 @@ buildPythonPackage {
   buildInputs = [
     gtk4
     gst_all_1.gstreamer
+    gst_all_1.gst-plugins-base
   ];
 
   dontWrapGApps = true;

@@ -19,6 +19,7 @@ Framewisp's Python CLI manages the session and calls these tools:
 | wtype | Types non-ASCII text through a Wayland virtual keyboard with a matching keymap. |
 | grim | Captures the Wayland display as a PNG. Screenshots do not use VNC. |
 | PyWayland 0.4.19 or newer | Streams native display pixels from a private compositor supporting `ext-image-copy-capture-v1`. |
+| PipeWire and GStreamer with GstVideo | Stream the approved desktop monitor. Attached streaming requires a `pipewiresrc` with `on-disconnect` support. |
 | wf-recorder | Records the display as silent H.264 MP4 when requested, using its FFmpeg libraries. |
 | xdg-desktop-portal / xdg-desktop-portal-gtk | Open the app's portal file dialogs on the private display. |
 | GTK 4.10 or newer, GLib, and PyGObject | Provide the bundled demo app and test apps, event loops, Python bindings and monitor change notifications for attached input. |
@@ -372,7 +373,7 @@ to compare the client with separate CLI invocations.
 
 Use `Client.stream()` to follow changes while input runs. Capture begins with
 the first subscription and stops when the last one closes. Teaching sessions
-refuse subscriptions.
+refuse subscriptions. This example uses a headless session.
 
 ```python
 with client.stream() as stream:
@@ -400,8 +401,8 @@ recording starts. Cursor pixels can remain after recording stops.
 Attached frames have `captured_ns=None`. The runner knows when it received
 the sample, but the portal provides no reliable presentation time.
 `captured_after()` raises `ValueError` on these streams. Check dimensions on
-each frame and pass `frame.geometry_generation` to `client.click()` when
-acting on an attached frame. A missing generation disables guarded clicks.
+each frame before indexing pixels. Use `client.click(x, y, geometry_generation=before.geometry_generation)`
+for targets chosen from an attached frame. A missing generation disables guarded clicks.
 
 Open another subscription for concurrent reads. Overlapping requests and
 unrelated frame references raise `ValueError`. Calling `stream.close()` from

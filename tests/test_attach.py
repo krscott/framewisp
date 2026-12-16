@@ -2607,3 +2607,118 @@ def test_stream_skips_stale_frame_while_input_is_held(
             assert bytes(first.pixels[:3]) == b"\xff\x00\x00"
             assert stream.after(first, timeout=2) is not None
             assert not select.select([key], [], [], 0)[0]
+
+
+# R-STREAM-1, R-STREAM-5
+def test_abandoned_subscriptions_stop_startup(
+    tmp_path: Path, attached_client: Client
+) -> None:
+    (tmp_path / "video").write_text("appsrc is-live=true")
+    session = desktop_session(tmp_path / "session")
+    request = dict(command="stream", parameters={}, share_token=session.share_token)
+    sockets: list[socket.socket] = []
+    try:
+        for _ in range(4):
+            peer = socket.socket(socket.AF_UNIX)
+            sockets.append(peer)
+            peer.connect(str(session.command_socket))
+            peer.sendall((json.dumps(request) + "\n").encode())
+        wait_file(tmp_path / "opens")
+    finally:
+        for peer in sockets:
+            peer.close()
+    wait_file(tmp_path / "ended")
+    (tmp_path / "video").write_text(IDLE_SOURCE)
+    with attached_client.stream() as replacement:
+        assert replacement.latest().width == 1000
+    assert (tmp_path / "opens").read_text().splitlines() == ["opened", "opened"]
+
+
+# R-STREAM-1, R-STREAM-2, R-STREAM-8
+def test_stream_releases_startup_buffer_and_packs_rows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from gi.repository import Gst, GstVideo
+
+    Gst.init(None)
+    caps = Gst.Caps.from_string(
+        "video/x-raw,format=BGRx,width=2,height=2,framerate=30/1"
+    )
+    pool = Gst.BufferPool.new()
+    config = pool.get_config()
+    Gst.BufferPool.config_set_params(config, caps, 32, 2, 2)
+    assert pool.set_config(config) and pool.set_active(True)
+    params = Gst.BufferPoolAcquireParams()
+    params.flags = Gst.BufferPoolAcquireFlags.DONTWAIT
+
+    def push(producer: Gst.Element, value: int) -> None:
+        status, buffer = pool.acquire_buffer(params)
+        assert status == Gst.FlowReturn.OK
+        GstVideo.buffer_add_video_meta_full(
+            buffer,
+            GstVideo.VideoFrameFlags.NONE,
+            GstVideo.VideoFormat.BGRX,
+            2,
+            2,
+            1,
+            [4, 0, 0, 0],
+            [16, 0, 0, 0],
+        )
+        buffer.fill(4, bytes([value]) * 8)
+        buffer.fill(20, bytes([value + 1]) * 8)
+        assert producer.emit("push-buffer", buffer) == Gst.FlowReturn.OK
+
+    @contextmanager
+    def source(_portal: DesktopPortal) -> Generator[str]:
+        yield "appsrc name=producer is-live=true format=time"
+
+    playing = desktop_capture.playing
+
+    @contextmanager
+    def feeding(pipeline: Gst.Bin) -> Generator[None]:
+        producer = pipeline.get_by_name("producer")
+        assert producer is not None
+        producer.set_property("caps", caps)
+        with playing(pipeline):
+            push(producer, 1)
+            yield
+
+    monkeypatch.setattr(desktop_capture, "capture_source", source)
+    monkeypatch.setattr(desktop_capture, "playing", feeding)
+    geometry = input_without_bus(Event()).geometry
+    with geometry.stream(lambda: True) as live:
+        producer = live.pipeline.get_by_name("producer")
+        assert producer is not None
+        for value in range(2, 5):
+            push(producer, value)
+            deadline = time.monotonic() + 2
+            while not live.advance(False):
+                assert time.monotonic() < deadline
+                time.sleep(0.005)
+            assert live.pixels() == bytes([value]) * 8 + bytes([value + 1]) * 8
+
+
+# R-STREAM-8, R-ATTACH-8
+def test_stream_and_screenshot_apply_monitor_orientation(
+    tmp_path: Path, attached_client: Client
+) -> None:
+    from PIL import Image
+
+    # A gradient starts black at the top. A half turn preserves the dimensions.
+    (tmp_path / "video").write_text(
+        "videotestsrc is-live=true pattern=gradient ! "
+        "video/x-raw,format=BGRx,width=800,height=600,framerate=1/300 ! "
+        "taginject tags=image-orientation=rotate-180"
+    )
+    with attached_client.stream() as stream:
+        frame = stream.latest()
+        assert frame.pixels[0] > 200 and frame.pixels[-4] < 20
+        path = tmp_path / "rotated.png"
+        assert attached_client.screenshot(path) == frame.geometry_generation
+        with Image.open(path) as image:
+            assert (
+                image.convert("RGB").tobytes()
+                == Image.frombytes(
+                    "RGB", (800, 600), bytes(frame.pixels), "raw", "BGRX"
+                ).tobytes()
+            )

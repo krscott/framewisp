@@ -7,7 +7,7 @@ import os
 import secrets
 import stat
 import time
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager, suppress
 from pathlib import Path
 from threading import Event, Lock
@@ -15,7 +15,8 @@ from threading import Event, Lock
 import gi
 
 gi.require_version("Gst", "1.0")
-from gi.repository import GLib, Gst
+gi.require_version("GstVideo", "1.0")
+from gi.repository import GLib, Gst, GstVideo
 
 from framewisp.connection import AttachedScreenshot
 from framewisp.portal import DesktopPortal
@@ -36,24 +37,27 @@ class AttachedGeometry:
         self._live: DesktopSource | None = None
 
     @contextmanager
-    def stream(self) -> Generator[DesktopSource]:
+    def stream(self, subscribed: Callable[[], bool]) -> Generator[DesktopSource]:
         stop = self.portal.stop
         deadline = time.monotonic() + STARTUP_SECONDS
         Gst.init(None)
         with capture_source(self.portal) as source:
-            pipeline = Gst.parse_launch(
-                f"{source} ! videoconvert ! video/x-raw,format=BGRx ! "
-                "appsink name=frames sync=false max-buffers=1 drop=true "
-                "enable-last-sample=false wait-on-eos=false"
-            )
-            assert isinstance(pipeline, Gst.Bin)
-            sink = pipeline.get_by_name("frames")
-            assert sink is not None
+            pipeline, sink = capture_pipeline(source, live=True)
+            # Without this, removing the link can look like an idle monitor.
+            monitor = pipeline.get_by_name("monitor")
+            if monitor is not None:
+                monitor.set_property("on-disconnect", "error")
             with playing(pipeline):
-                frame, received = settled_frame(
-                    pipeline, sink, stop, self.log, deadline, live=True
+                # Do not pin the startup sample across yield. A two-buffer
+                # producer needs it back as soon as the next sample arrives.
+                live = DesktopSource(
+                    self,
+                    pipeline,
+                    sink,
+                    *settled_frame(
+                        pipeline, sink, stop, self.log, deadline, subscribed=subscribed
+                    ),
                 )
-                live = DesktopSource(self, pipeline, sink, frame, received)
                 with self._lock:
                     self._live = live
                 try:
@@ -157,7 +161,7 @@ def capture_source(portal: DesktopPortal) -> Generator[str]:
     # Capture lives in the runner: even SIGKILL closes every capture FD.
     descriptor = portal.capture_fd()
     try:
-        yield f"pipewiresrc fd={descriptor} path={portal.node}"
+        yield f"pipewiresrc name=monitor fd={descriptor} path={portal.node}"
     finally:
         os.close(descriptor)
 
@@ -236,18 +240,26 @@ def newest_frame(source: str, stop: Event, log: Path) -> Gst.Sample:
         return Gst.Sample.new(buffer.copy_deep(), frame.get_caps(), None, None)
 
 
-@contextmanager
-def latest_sample(source: str, stop: Event, log: Path) -> Generator[Gst.Sample]:
-    """Borrow the newest frame seen within FRAME_SETTLE of the first one."""
-    Gst.init(None)
+def capture_pipeline(source: str, *, live: bool) -> tuple[Gst.Bin, Gst.Element]:
+    # PipeWire can describe output transforms with image-orientation tags.
+    # Apply them before measuring pixels for either viewing or pointer input.
+    convert = "videoconvert ! video/x-raw,format=BGRx ! " if live else ""
     pipeline = Gst.parse_launch(
-        # Raw caps keep frames in system memory, as videoconvert needs.
-        f"{source} ! appsink name=frames caps=video/x-raw sync=false"
-        " max-buffers=1 drop=true"
+        f"{source} ! videoflip video-direction=auto ! {convert}"
+        "appsink name=frames caps=video/x-raw sync=false max-buffers=1 drop=true "
+        "enable-last-sample=false wait-on-eos=false"
     )
     assert isinstance(pipeline, Gst.Bin)
     sink = pipeline.get_by_name("frames")
     assert sink is not None
+    return pipeline, sink
+
+
+@contextmanager
+def latest_sample(source: str, stop: Event, log: Path) -> Generator[Gst.Sample]:
+    """Borrow the newest frame seen within FRAME_SETTLE of the first one."""
+    Gst.init(None)
+    pipeline, sink = capture_pipeline(source, live=False)
     with playing(pipeline):
         frame, _ = settled_frame(
             pipeline, sink, stop, log, time.monotonic() + SCREENSHOT_TIMEOUT
@@ -262,12 +274,14 @@ def settled_frame(
     log: Path,
     deadline: float,
     *,
-    live: bool = False,
+    subscribed: Callable[[], bool] | None = None,
 ) -> tuple[Gst.Sample, int]:
     while (frame := sink.emit("try-pull-sample", 50 * Gst.MSECOND)) is None:
+        if subscribed is not None and not subscribed():
+            raise InterruptedError(COMMAND_CANCELLED)
         if finished(pipeline, None, stop, log, deadline):
             frame = sink.emit("try-pull-sample", 0)
-            if frame is None or live:
+            if frame is None or subscribed is not None:
                 raise CaptureError("Desktop capture ended before startup.")
             break
     received = time.monotonic_ns()
@@ -277,7 +291,7 @@ def settled_frame(
     if newer is not None:
         frame, received = newer, time.monotonic_ns()
     # A leftover frame is unsafe if the source failed while settling.
-    if finished(pipeline, None, stop, log, deadline) and live:
+    if finished(pipeline, None, stop, log, deadline) and subscribed is not None:
         raise CaptureError("Desktop stream ended during startup.")
     assert isinstance(frame, Gst.Sample)
     return frame, received
@@ -357,10 +371,21 @@ class DesktopSource:
         if size > MAX_FRAME_BYTES:
             raise CaptureError("Frame exceeds 128 MiB. Share a smaller monitor.")
         buffer = frame.get_buffer()
-        if buffer is None or buffer.get_size() != size:
-            raise CaptureError(
-                "Expected tightly packed BGRx pixels from desktop capture."
-            )
+        if buffer is None:
+            raise CaptureError("Desktop frame has no buffer.")
+        meta = GstVideo.buffer_get_video_meta(buffer)
+        row = width * 4
+        offset, stride = (meta.offset[0], meta.stride[0]) if meta else (0, row)
+        last = offset + (height - 1) * stride
+        if (
+            abs(stride) < row
+            or min(offset, last) < 0
+            or max(offset, last) + row > buffer.get_size()
+            or (meta is None and buffer.get_size() != size)
+        ):
+            raise CaptureError("Invalid desktop frame stride or buffer size.")
+        self.offset = offset
+        self.stride = stride
         self.buffer = buffer
         self.received_ns = received
         self.display = self.geometry.observe((width, height))
@@ -393,7 +418,15 @@ class DesktopSource:
         return True
 
     def pixels(self) -> bytes:
-        return self.buffer.extract_dup(0, self.buffer.get_size())
+        row = self.display.width * 4
+        height = self.display.height
+        if self.stride == row:
+            return self.buffer.extract_dup(self.offset, row * height)
+        # Publish only visible pixels, never allocator padding.
+        return b"".join(
+            self.buffer.extract_dup(self.offset + y * self.stride, row)
+            for y in range(height)
+        )
 
     def info(self, sequence: int) -> FrameInfo:
         return FrameInfo(

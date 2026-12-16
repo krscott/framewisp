@@ -77,6 +77,8 @@ uncertainty persists for the rest of that session.
 
 Attached streams take the newest available sample after an initial 100 ms
 settling period. `captured_ns` is null because the source clock is uncertain.
+`received_ns` marks when the runner pulled the sample from GStreamer. Even a
+sample pulled after an action may show the desktop before that action.
 Use `after` and inspect the pixels. The portal includes the cursor, so
 `cursor_may_be_embedded` is true. Native dimensions can change midstream.
 Use the current frame's positive `geometry_generation` in the parameters of
