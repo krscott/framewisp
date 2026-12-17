@@ -617,14 +617,13 @@ Remove this note when a service sends them only to eligible processes.
   and only while it runs as the user of a login session that is a local,
   graphical login at a seat, is the active one there and is not reported
   locked. The process must run in that login session, or in its user's service
-  manager while that is the user's only login session, apart from ended ones,
-  with a seat or a graphical desktop. A process framewisp cannot place this way
-  is refused.
+  manager while that is the user's only graphical login session, apart from
+  ended ones. A process framewisp cannot place this way is refused.
 
-  Rationale: Activity reports reveal when someone uses the seat. Other users,
-  processes in other login sessions, and a seat switched away or locked must
-  not learn it. Desktops start terminals through the service manager, outside
-  any login session, so those are refused only when the user's seat would be
+  Rationale: Activity reports reveal when someone uses the seat. Other users
+  must not learn it, and no one may while the user's seat is switched away or
+  locked. Desktops start terminals through the service manager, outside
+  any login session, so those are refused only when the user's desktop would be
   unknown. Any process of the user can start one there, so the user's own
   processes, even from a remote login, are not a boundary. A seat counts as
   locked only when its desktop reports that to logind, which some desktops,

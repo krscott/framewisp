@@ -10,12 +10,12 @@ is refused.
 
 Terminals and apps that a desktop starts through the user's service manager
 (user@UID.service) are in no login session. Such a peer is placed in the user's
-only login session with a seat or a graphical desktop, and refused when there
-is none or more than one, since its seat is then unknown. Any process of the
-user can start one there, for example with `systemd-run --user` from a remote
-shell, so the user's own processes are not a boundary. Other users, processes
-in other login sessions and a switched-away or locked seat are. A seat counts as
-locked only when the desktop tells logind (LockedHint).
+only graphical login session that has not ended, and refused when there is
+none or more than one, since the desktop it serves is then unknown. Any process
+of the user can start one there, for example with `systemd-run --user` from a
+remote shell, so the user's own processes are not a boundary. Other users are,
+and no one qualifies while the user's seat is switched away or locked. A seat
+counts as locked only when the desktop tells logind (LockedHint).
 """
 
 # pyright: reportMissingModuleSource=false
@@ -56,7 +56,7 @@ class LoginSession:
     type: str
     session_class: str
     remote: bool
-    # "active" only while it is the active login session on its seat.
+    # For a login session at a seat, "active" only while it is the active one there.
     state: str
     locked: bool
 
@@ -139,17 +139,17 @@ def decide(uid: int, placement: Placement) -> Eligible | Ineligible:
         return _judge(uid, placement.login_session)
     if placement.uid != uid:
         return Ineligible("the peer runs as another user than its service manager")
-    seated = [
+    graphical = [
         login
         for login in placement.login_sessions
-        if login.state != "closing" and (login.seat or login.type in GRAPHICAL)
+        if login.state != "closing" and login.type in GRAPHICAL
     ]
-    if len(seated) != 1:
+    if len(graphical) != 1:
         return Ineligible(
-            "cannot tell which seat the peer serves: its user has "
-            f"{len(seated)} login sessions with a seat or a graphical desktop"
+            "cannot tell which desktop the peer serves: its user has "
+            f"{len(graphical)} graphical login sessions"
         )
-    return _judge(uid, seated[0])
+    return _judge(uid, graphical[0])
 
 
 def _judge(uid: int, login: LoginSession) -> Eligible | Ineligible:
@@ -190,17 +190,18 @@ def _place(bus: Gio.DBusConnection | None, pid: int) -> Placement | Ineligible:
     try:
         if bus is None:
             bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
-        if _bus_pid(bus) != os.getpid():
+        # Peer PIDs come from /proc/self/fdinfo, in the namespace /proc shows.
+        if _bus_pid(bus) != int(Path("/proc/self").readlink().name):
             return Ineligible("the checker is in another PID namespace than the bus")
         try:
-            (path,) = _call(bus, MANAGER_PATH, MANAGER, "GetSessionByPID", pid)
+            path = _lookup(bus, "GetSessionByPID", pid)
         except GLib.Error as error:
             if Gio.dbus_error_get_remote_error(error) != f"{LOGIND}.NoSessionForPID":
                 raise
         else:
             return InLoginSession(_login_session(bus, path))
         try:
-            (path,) = _call(bus, MANAGER_PATH, MANAGER, "GetUserByPID", pid)
+            path = _lookup(bus, "GetUserByPID", pid)
         except GLib.Error as error:
             if Gio.dbus_error_get_remote_error(error) != f"{LOGIND}.NoUserForPID":
                 raise
@@ -219,13 +220,16 @@ def _place(bus: Gio.DBusConnection | None, pid: int) -> Placement | Ineligible:
 
 
 def _bus_pid(bus: Gio.DBusConnection) -> int:
-    """Return our PID as the bus, and so logind, sees it."""
+    """Return our PID as the bus, and so logind, sees it, or -1 without a bus name."""
+    name = bus.get_unique_name()
+    if name is None:
+        return -1
     (pid,) = bus.call_sync(
         "org.freedesktop.DBus",
         "/org/freedesktop/DBus",
         "org.freedesktop.DBus",
         "GetConnectionUnixProcessID",
-        GLib.Variant("(s)", (bus.get_unique_name(),)),
+        GLib.Variant("(s)", (name,)),
         GLib.VariantType("(u)"),
         Gio.DBusCallFlags.NONE,
         TIMEOUT,
@@ -248,13 +252,12 @@ def _login_session(bus: Gio.DBusConnection, path: str) -> LoginSession:
     )
 
 
-def _call(
-    bus: Gio.DBusConnection, path: str, interface: str, method: str, pid: int
-) -> Any:
-    return bus.call_sync(
+def _lookup(bus: Gio.DBusConnection, method: str, pid: int) -> str:
+    """Return the object path logind's `method` gives for `pid`."""
+    (path,) = bus.call_sync(
         LOGIND,
-        path,
-        interface,
+        MANAGER_PATH,
+        MANAGER,
         method,
         GLib.Variant("(u)", (pid,)),
         GLib.VariantType("(o)"),
@@ -262,6 +265,7 @@ def _call(
         TIMEOUT,
         None,
     ).unpack()
+    return str(path)
 
 
 def _properties(bus: Gio.DBusConnection, path: str, interface: str) -> GLib.Variant:

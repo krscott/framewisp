@@ -58,6 +58,8 @@ OTHER_SEAT = replace(DESKTOP, id="5", seat="seat1")
         InLoginSession(DESKTOP),
         InServiceManager(UID, (SERVICE_MANAGER, DESKTOP, SSH)),
         InServiceManager(UID, (DESKTOP, replace(OTHER_SEAT, state="closing"))),
+        # A text console on the same or another seat serves no desktop.
+        InServiceManager(UID, (DESKTOP, replace(OTHER_SEAT, type="tty"))),
     ],
 )
 def test_eligible(placement: Placement) -> None:
@@ -354,6 +356,7 @@ def test_refuses_peer_that_exits_during_check(
 
 
 # R-ACTIVITY-1
+@needs_pidfd
 def test_refuses_peer_that_exited(address: str, bus: Gio.DBusConnection) -> None:
     with peer() as (connection, child):
         child.kill()
