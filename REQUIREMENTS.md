@@ -535,9 +535,9 @@ investigate or ask; never invent a rationale.
 
 ## Takeovers (TAKEOVER)
 
-TODO: Attached sessions do not apply these rules yet, and the tests cover only
-the policy. Remove this note when an attached session applies them and its
-tests cover each requirement.
+TODO: Attached sessions do not read physical input or apply these rules yet,
+and the tests cover only the policy and activity reports. Remove this note when
+an attached session applies them and its tests cover each requirement.
 
 - **R-TAKEOVER-1** [test] Physical input while actions are enabled is a
   takeover, which pauses the attached session's actions or, under
@@ -565,6 +565,19 @@ tests cover each requirement.
 
   Rationale: The user needs a way to hold the agent off without ending the
   desktop share, including on desktops where takeovers cannot be detected.
+
+- **R-TAKEOVER-5** [test] framewisp learns of physical input only through
+  activity reports. The first input after a quiet second is reported at once.
+  Later input is reported within 250 ms, at most once per 250 ms, at a time that
+  does not depend on when within that period it occurred. framewisp never learns
+  which key, button or device produced input, or where the pointer is, and
+  keeps no record of input beyond its latest report.
+
+  Rationale: The takeover rules need no more, and the timing of individual
+  keystrokes can reveal what the user types. Reporting the first input at once
+  keeps a takeover immediate. The delay of later input can only make a pause
+  last longer or bring a suspension forward, which holds the agent back rather
+  than letting it act during the user's input.
 
 ## Teaching and lessons (TEACH)
 

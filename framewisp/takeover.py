@@ -2,8 +2,10 @@
 
 The policy sees only whether physical input occurred and whether any key or
 button is held. Callers pass monotonic times in seconds, observe each input,
-including each release, when it happens, and observe a current sample before
-acting on the resulting state.
+including each release, when it happens or later, and observe a current sample
+before acting on the resulting state. An activity report, which covers input up
+to its time, can be observed at that time: observing input late never ends a
+pause early.
 """
 
 from dataclasses import dataclass
