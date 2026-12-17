@@ -459,7 +459,8 @@ class TerminalControl:
     def readable(self) -> bool:
         return bool(select.select([self.terminal], [], [], 0)[0])
 
-    def poll(self, state: ActionStateName) -> None:
+    def poll(self, state: ActionStateName | None) -> None:
+        """Act on lines typed since the last poll; `state` is `gate.state()`."""
         now = self.clock()
         if state != "suspended":
             self.resumable = None
@@ -612,7 +613,8 @@ def _share_desktop(
     # Why a started share ended, for the summary printed when it stops.
     reasons: list[str] = []
     control: TerminalControl | None = None
-    shown: ActionStateName = "enabled"
+    # The action state last announced, or None before actions start.
+    shown: ActionStateName | None = None
 
     def request_stop(signum: int, frame: FrameType | None) -> None:
         stop.set()
@@ -852,8 +854,12 @@ def _share_desktop(
                         # Neither admit actions nor flush input once the
                         # terminal belongs to another job.
                         check_terminal()
-                        if teaching is None and terminal is not None:
-                            control = TerminalControl(terminal, gate)
+                        if teaching is None:
+                            if terminal is not None:
+                                control = TerminalControl(terminal, gate)
+                            # Physical input during approval is not a takeover.
+                            gate.resume()
+                            announce_ready()
                         while not stop.wait(0.02):
                             check_terminal()
                             if guard is not None and guard.poll() is not None:
@@ -871,20 +877,14 @@ def _share_desktop(
                                         "Physical input can no longer be observed, so "
                                         f"actions cannot pause for you: {lost}"
                                     )
-                                # Actions start, or resume, once input that came
-                                # with it is reported; until then, the share is
-                                # not ready or still shows the earlier state.
-                                if state is not None and (
-                                    state != shown or not ready.is_set()
-                                ):
-                                    if not ready.is_set():
-                                        announce_ready()
-                                    print(ANNOUNCEMENTS[state], flush=True)
-                                    if state != shown:
-                                        indicator.show(state)
+                                # A resume shows once the input that came
+                                # with it is reported.
+                                if state is not None and state != shown:
                                     shown = state
+                                    print(ANNOUNCEMENTS[state], flush=True)
+                                    indicator.show(state)
                                 if control is not None:
-                                    control.poll(shown)
+                                    control.poll(state)
                             else:
                                 source_stop = teaching.poll()
                                 if source_stop is not None:

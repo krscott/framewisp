@@ -3164,6 +3164,7 @@ def test_activity_reports_start_and_pause_attached_actions(
     physical(tmp_path, "press")
     (tmp_path / "approve").touch()
     assert runner.stdout is not None
+    output = read_terminal(runner.stdout.fileno(), b"Attached:")
     deadline = time.monotonic() + 5
     while (tmp_path / "physical").exists():
         assert time.monotonic() < deadline, "Timed out waiting for the held key"
@@ -3172,10 +3173,10 @@ def test_activity_reports_start_and_pause_attached_actions(
     moving = framewisp_command(tmp_path, "move", "5", "5")
     _, stderr = moving.communicate(timeout=5)
     assert moving.returncode == 1
-    assert "waiting for desktop permission" in stderr
+    assert "This move action was not sent." in stderr
     physical(tmp_path, "release")
-    output = read_terminal(runner.stdout.fileno(), b"Actions enabled")
-    assert b"Attached:" in output and b"paused" not in output
+    output += read_terminal(runner.stdout.fileno(), b"Actions enabled")
+    assert b"suspended" not in output and b"paused" not in output
     # The release that started actions is not a takeover.
     moving = framewisp_command(tmp_path, "move", "6", "6")
     _, stderr = moving.communicate(timeout=5)

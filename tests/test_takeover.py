@@ -307,12 +307,21 @@ class Source:
         return InputSample(self.clock.now, active, self.held)
 
 
+def started(clock: Clock, source: Source) -> ActionGate:
+    """A gate whose share has started, as the attached runner starts it."""
+    gate = ActionGate(clock, source)
+    gate.resume()
+    return gate
+
+
 def test_actions_start_once_input_held_at_the_start_is_reported() -> None:
     # R-TAKEOVER-12
     clock = Clock()
     source = Source(clock, held=True)
     gate = ActionGate(clock, source)
     early = gate.admit()
+    assert gate.state() == "suspended"
+    gate.resume()
     assert gate.state() is None
     assert early() == Blocked("suspended", None)
     clock.now = 102.125
@@ -333,11 +342,30 @@ def test_actions_start_once_input_held_at_the_start_is_reported() -> None:
     assert before() == Blocked("paused", 5.0)
 
 
+def test_input_before_the_share_starts_is_not_a_takeover() -> None:
+    # R-TAKEOVER-12
+    clock = Clock()
+    source = Source(clock)
+    gate = ActionGate(clock, source)
+    # A command before approval reads the source while nothing happens.
+    assert gate.admit()() == Blocked("suspended", None)
+    clock.now = 101.0
+    # The click that approves the share.
+    source.input(held=True)
+    assert gate.state() == "suspended"
+    clock.now = 101.125
+    source.input(held=False)
+    gate.resume()
+    assert gate.state() is None
+    clock.now = 101.25
+    assert gate.state() == "enabled"
+
+
 def test_resume_waits_for_its_own_input_to_be_reported() -> None:
     # R-TAKEOVER-4, R-TAKEOVER-12
     clock = Clock()
     source = Source(clock)
-    gate = ActionGate(clock, source)
+    gate = started(clock, source)
     assert gate.state() == "enabled"
     gate.suspend()
     clock.now = 110.0
@@ -365,11 +393,37 @@ def test_resume_waits_for_its_own_input_to_be_reported() -> None:
     assert check() == Blocked("paused", 5.0)
 
 
+@pytest.mark.parametrize("polled_at_report", [True, False])
+def test_input_just_after_a_resume_report_is_a_takeover(
+    polled_at_report: bool,
+) -> None:
+    # R-TAKEOVER-12
+    clock = Clock()
+    source = Source(clock)
+    gate = started(clock, source)
+    gate.suspend()
+    clock.now = 110.0
+    source.input(held=True)
+    gate.resume()
+    clock.now = 110.125
+    source.input(held=False)
+    assert gate.state() is None
+    if polled_at_report:
+        clock.now = 110.25
+        assert gate.state() == "enabled"
+    # Input after the release's report, read only with it or after it.
+    clock.now = 110.25 + EPSILON
+    source.input()
+    assert gate.state() == "enabled"
+    clock.now = 110.5
+    assert gate.state() == "paused"
+
+
 def test_reports_apply_at_their_own_time() -> None:
     # R-TAKEOVER-2, R-TAKEOVER-8
     clock = Clock()
     source = Source(clock)
-    gate = ActionGate(clock, source)
+    gate = started(clock, source)
     check = gate.admit()
     assert check() is None
     # A check before the next input sees a takeover after a quiet second at once.
@@ -387,13 +441,13 @@ def test_reports_apply_at_their_own_time() -> None:
     assert gate.admit()() is None
 
 
-@pytest.mark.parametrize("started", [False, True])
-def test_unavailable_source_suspends_actions_for_good(started: bool) -> None:
+@pytest.mark.parametrize("start", [False, True])
+def test_unavailable_source_suspends_actions_for_good(start: bool) -> None:
     # R-TAKEOVER-10, R-TAKEOVER-13
     clock = Clock()
     source = Source(clock)
-    gate = ActionGate(clock, source)
-    if started:
+    gate = started(clock, source) if start else ActionGate(clock, source)
+    if start:
         assert gate.state() == "enabled"
     check = gate.admit()
     source.unavailable = "lost"

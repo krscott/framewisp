@@ -652,15 +652,15 @@ from a detector and its tests cover each requirement.
   Rationale: Activity reports (R-TAKEOVER-8) need no more, and anything more
   would make framewisp a keylogger.
 
-- **R-TAKEOVER-12** [test] When an attached session that observes physical
-  input starts, or the user resumes its actions, actions become enabled only
+- **R-TAKEOVER-12** [test] When the user approves an attached session that
+  observes physical input, or resumes its actions, actions become enabled only
   once all physical input until then has been reported and no key or button is
   held. That input is not a takeover; any physical input after it is.
 
   Rationale: The resume gesture, such as Enter or a click on the sharing
-  indicator, and input still unreported when the share starts must not take
-  over at once. A report could otherwise cover input from both before and after
-  actions became enabled, and hide a takeover.
+  indicator, and input while approving the share must not take over at once. A
+  report could otherwise cover input from both before and after actions became
+  enabled, and hide a takeover.
 
 - **R-TAKEOVER-13** [test] An attached session that observes physical input
   ends the desktop share once it can no longer observe it.

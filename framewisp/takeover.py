@@ -8,8 +8,8 @@ resulting state. A report comes no earlier than the input it covers and, during
 a pause, before that pause could end, so reports never end a pause early. They
 can lengthen one, and input in the extra time continues the pause instead of
 taking over again. `ActionGate` applies this policy for an attached session,
-with its own clock and optionally a physical input source, and `Blocked` reports why
-it refused an action.
+with its own clock and optionally a physical input source, and `Blocked`
+reports why it refused an action.
 """
 
 import math
@@ -55,8 +55,8 @@ class Paused:
 class Suspended:
     """Actions wait for the user to resume them."""
 
-    # Whether actions are starting or the user resumed them, and they wait
-    # only for physical input until then to be reported (see ActionGate).
+    # Whether actions were resumed and wait only for physical input until then
+    # to be reported (see ActionGate).
     resuming: bool = False
 
 
@@ -183,12 +183,13 @@ class ActionGate:
 
     With a physical input source, every decision first reads it and applies
     the activity reports due by then at their own times, so a check before each
-    input sees all input reported by then. Actions then start suspended and
-    resuming. A resume, including that first one, enables actions once all
-    physical input read until then is reported and no key or button is held, so
-    input that comes with it, such as the resume gesture or input pending when
-    the share starts, is never a takeover, and any input after it is one. A
-    source that becomes unavailable suspends actions for good.
+    input sees all input reported by then. The source's samples must use
+    `clock`'s time. Actions then start suspended, to be resumed once the share
+    starts. A resume enables actions at the first moment when all physical input
+    read until then is reported and no key or button is held, so input that
+    comes with it, such as the resume gesture or input during the share's
+    approval, is never a takeover, and any input after it is one. A source that
+    becomes unavailable suspends actions for good.
     """
 
     def __init__(
@@ -201,9 +202,7 @@ class ActionGate:
         self._reporter = (
             None if physical_input is None else ActivityReporter(physical_input)
         )
-        self._state: ActionState = (
-            Enabled() if physical_input is None else Suspended(resuming=True)
-        )
+        self._state: ActionState = Enabled() if physical_input is None else Suspended()
         # Whether the latest sample saw a key or button held. Checks sample
         # with it, as a held key counts as input until its release is seen.
         self._held = False
@@ -238,17 +237,20 @@ class ActionGate:
             reports = (*reports, late)
         for report in reports:
             self._observe(report.at, active=True, held=report.held)
+            # A report without a hold covers all input until its time, so
+            # later reports in this batch are input after a resume.
+            self._finish_resuming(settled=not report.held)
         self._observe(now, active=False, held=self._held)
-        self._finish_resuming()
+        self._finish_resuming(settled=self._settled())
         return self._state, now
 
-    def _finish_resuming(self) -> None:
+    def _settled(self) -> bool:
+        """Whether all physical input so far is reported and nothing is held."""
+        return self._reporter is None or self._reporter.settled
+
+    def _finish_resuming(self, *, settled: bool) -> None:
         state = self._state
-        if (
-            isinstance(state, Suspended)
-            and state.resuming
-            and (self._reporter is None or self._reporter.settled)
-        ):
+        if settled and isinstance(state, Suspended) and state.resuming:
             self._update(resume(state))
 
     def observe(self, *, active: bool, held: bool) -> None:
@@ -257,7 +259,7 @@ class ActionGate:
             self._observe(self._clock(), active=active, held=held)
 
     def state(self) -> ActionStateName | None:
-        """The action state, or None while actions start or resume."""
+        """The action state, or None while a resume waits for reports."""
         with self._lock:
             state, _ = self._current()
         if isinstance(state, Enabled):
@@ -281,7 +283,7 @@ class ActionGate:
             state, _ = self._current()
             if isinstance(state, Suspended) and self._lost is None:
                 self._update(Suspended(resuming=True))
-                self._finish_resuming()
+                self._finish_resuming(settled=self._settled())
 
     def admit(self) -> Callable[[], Blocked | None]:
         """Admit an action requested now.
