@@ -1,6 +1,7 @@
 """Thresholds use the specified values, not the module's constants."""
 
 import struct
+from dataclasses import fields
 
 import pytest
 
@@ -223,6 +224,7 @@ def test_samples_and_events_never_show_keys_or_positions(
         )
     )
     assert "38" not in shown and "777" not in shown
+    assert [f.name for f in fields(InputSample)] == ["now", "active", "held"]
 
 
 def raw_event(
