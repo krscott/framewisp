@@ -55,6 +55,7 @@ from framewisp.release_guard import (
 )
 from framewisp.sessions import create_session_dir
 from framewisp.stream_server import StreamServer
+from framewisp.takeover import ActionGate, Blocked
 from framewisp.teaching import Teaching
 from framewisp.tray import UNAVAILABLE, SharingIndicator
 
@@ -135,15 +136,37 @@ def caller_gone(connection: socket.socket) -> bool:
     return bool(poll.poll(0))
 
 
+class ActionBlocked(Exception):
+    """The action state refuses further input from a command."""
+
+    def __init__(self, blocked: Blocked) -> None:
+        super().__init__(blocked)
+        self.blocked = blocked
+
+
+def unblocked() -> None:
+    """The action state never refuses a command that sends no input."""
+
+
 class AttachedInput:
     """The input one command holds on the desktop while its caller waits."""
 
-    def __init__(self, geometry: AttachedGeometry, gone: Callable[[], bool]) -> None:
+    def __init__(
+        self,
+        geometry: AttachedGeometry,
+        gone: Callable[[], bool],
+        blocked: Callable[[], Blocked | None],
+    ) -> None:
         self.geometry = geometry
         self.portal = geometry.portal
         self.display: AttachedScreenshot | None = None
         self.stop = self.portal.stop
         self.gone = gone
+        # Checked before each input and while waiting, so a pause or
+        # suspension cancels the command and `perform` releases what it holds.
+        self.blocked = blocked
+        # Whether any input may have reached the desktop.
+        self.sent = False
         self.keys: list[int] = []
         self.buttons: set[int] = set()
 
@@ -153,30 +176,35 @@ class AttachedInput:
             remaining = max(0, deadline - time.monotonic())
             if self.stop.wait(min(remaining, 0.02)) or self.gone():
                 raise InterruptedError(COMMAND_CANCELLED)
+            blocked = self.blocked()
+            if blocked is not None:
+                raise ActionBlocked(blocked)
             if self.display is not None:
                 self.geometry.check_current(self.display)
             if not remaining:
                 return
 
-    def key(self, code: int, pressed: bool) -> None:
+    def send(self, method: str, signature: str, *values: object) -> None:
         self.wait()
-        self.portal.input("NotifyKeyboardKeycode", "iu", code, int(pressed))
+        self.sent = True
+        self.portal.input(method, signature, *values)
+
+    def key(self, code: int, pressed: bool) -> None:
+        self.send("NotifyKeyboardKeycode", "iu", code, int(pressed))
         if pressed:
             self.keys.append(code)
         else:
             self.keys.remove(code)
 
     def button(self, name: str, pressed: bool) -> None:
-        self.wait()
         number = BUTTONS[name]
-        self.portal.input("NotifyPointerButton", "iu", number, int(pressed))
+        self.send("NotifyPointerButton", "iu", number, int(pressed))
         (self.buttons.add if pressed else self.buttons.discard)(number)
 
     def move(self, x: int, y: int) -> None:
-        self.wait()
         assert self.display is not None and self.portal.size is not None
         portal_width, portal_height = self.portal.size
-        self.portal.input(
+        self.send(
             "NotifyPointerMotionAbsolute",
             "udd",
             self.portal.node,
@@ -260,16 +288,15 @@ class AttachedInput:
                 axis = 0 if direction in {"up", "down"} else 1
                 sign = -1 if direction in {"up", "left"} else 1
                 for _ in range(p["ticks"]):
-                    self.wait()
-                    self.portal.input("NotifyPointerAxisDiscrete", "ui", axis, sign)
+                    self.send("NotifyPointerAxisDiscrete", "ui", axis, sign)
             elif action == "type":
                 for index, character in enumerate(p["text"]):
                     if index:
                         self.wait(p["interval"])
                     code = ord(character)
                     symbol = code if code <= 255 else 0x01000000 | code
-                    self.wait()
-                    self.portal.input("NotifyKeyboardKeysym", "iu", symbol, 1)
+                    self.send("NotifyKeyboardKeysym", "iu", symbol, 1)
+                    # Release at once: a block must not leave the keysym held.
                     self.portal.input("NotifyKeyboardKeysym", "iu", symbol, 0)
             elif action == "key":
                 chord = physical_keys(p["chord"])
@@ -475,6 +502,7 @@ def _share_desktop(
     indicator: SharingIndicator | None = None
     guard: subprocess.Popen[bytes] | None = None
     share_token = uuid.uuid4().hex
+    gate = ActionGate()
     kind: DesktopKind = "attached" if teaching is None else "teaching"
     metadata_path = session_dir / "session.json"
     wrote_metadata = False
@@ -499,15 +527,23 @@ def _share_desktop(
         for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGTSTP)
     }
 
-    def handle(connection: socket.socket) -> None:
+    def handle(
+        connection: socket.socket, admitted: Callable[[], Blocked | None]
+    ) -> None:
         assert portal is not None
-        inputs = AttachedInput(geometry, lambda: caller_gone(connection))
         data: dict[str, object] | None = None
         with connection:
 
-            def answer(status: int, error: str | None) -> None:
+            def answer(
+                status: int, error: str | None, blocked: Blocked | None = None
+            ) -> None:
                 try:
-                    result = {"status": status, "error": error, "data": data}
+                    result = {
+                        "status": status,
+                        "error": error,
+                        "data": data,
+                        "blocked": None if blocked is None else asdict(blocked),
+                    }
                     connection.sendall((json.dumps(result) + "\n").encode())
                 except OSError:
                     pass
@@ -544,6 +580,11 @@ def _share_desktop(
                 if isinstance(request, Path)
                 else "teach-note" if isinstance(request, str) else request.action
             )
+            inputs = AttachedInput(
+                geometry,
+                lambda: caller_gone(connection),
+                admitted if isinstance(request, InputAction) else unblocked,
+            )
 
             def failed(failure: BaseException) -> str:
                 """Classify a failure while holding the command's lock, if it took one.
@@ -552,6 +593,8 @@ def _share_desktop(
                 a failure stops it; a lesson's lock keeps its final status from
                 being chosen before a note's failure is recorded."""
                 assert portal is not None
+                if isinstance(failure, ActionBlocked):
+                    return failure.blocked.message(command, sent=inputs.sent)
                 if isinstance(failure, (ValueError, TimeoutError)):
                     return input_error(command, failure)
                 # A stop closes the portal under a running command, which is then
@@ -585,8 +628,9 @@ def _share_desktop(
                 if isinstance(request, str) and teaching is not None
                 else lock
             )
-            status, error, locked = 0, None, False
+            status, error, blocked, locked = 0, None, None, False
             try:
+                inputs.wait()
                 while not (locked := held.acquire(timeout=0.05)):
                     inputs.wait()
                 inputs.wait()
@@ -601,10 +645,12 @@ def _share_desktop(
                     inputs.perform(request)
             except BaseException as failure:
                 status, error = 1, failed(failure)
+                if isinstance(failure, ActionBlocked):
+                    blocked = failure.blocked
             finally:
                 if locked:
                     held.release()
-            answer(status, error)
+            answer(status, error, blocked)
 
     def serve(listener: socket.socket, emergency: socket.socket) -> None:
         try:
@@ -615,7 +661,11 @@ def _share_desktop(
                     if endpoint is emergency:
                         connection.close()
                         continue
-                    worker = Thread(target=handle, args=(connection,), daemon=True)
+                    # Admit on arrival, so a pause or suspension while the
+                    # request is read or waits for the input lock refuses it.
+                    worker = Thread(
+                        target=handle, args=(connection, gate.admit()), daemon=True
+                    )
                     workers[:] = [thread for thread in workers if thread.is_alive()]
                     workers.append(worker)
                     worker.start()
