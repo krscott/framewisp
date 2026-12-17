@@ -535,10 +535,10 @@ investigate or ask; never invent a rationale.
 
 - **R-ATTACH-11** [test] In an attached session, Enter in the attach terminal
   suspends actions that are enabled or paused. A lone empty line resumes
-  suspended actions once no other line has been typed in the terminal for 2
-  seconds since they became suspended; any other line restarts that delay. Input typed before
-  `Attached:` is discarded. The sharing indicator offers "Suspend actions"
-  while actions are not suspended and "Resume actions" while they are.
+  suspended actions once no other line or Ctrl+D has been typed in the terminal
+  for 2 seconds since they became suspended; either restarts that delay. Input
+  typed before `Attached:` is discarded. The sharing indicator offers "Suspend
+  actions" while actions are not suspended and "Resume actions" while they are.
 
   Rationale: The user can hold the agent off from either place. A repeated
   keypress, or input still arriving from a cancelled action, must not undo a

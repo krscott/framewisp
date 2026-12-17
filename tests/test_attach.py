@@ -2350,8 +2350,23 @@ def test_terminal_enter_suspends_and_resumes_actions(
     os.write(master, b"\n")
     read_terminal(master, b"Actions enabled")
     assert blocked_state(client) is None
+    # Output stopped with Ctrl+S holds back announcements, not the controls.
+    os.write(master, b"\x13\n")
+    wait_blocked_state(client, "suspended")
+    time.sleep(attach.RESUME_DELAY + 0.1)
+    os.write(master, b"\n")
+    wait_blocked_state(client, None)
+    os.write(master, b"\x11")
+    read_terminal(master, b"Actions enabled")
     process.send_signal(signal.SIGINT)
     assert process.wait(timeout=5) == 0
+
+
+def wait_blocked_state(client: Client, expected: str | None) -> None:
+    deadline = time.monotonic() + 5
+    while (state := blocked_state(client)) != expected:
+        assert time.monotonic() < deadline, state
+        time.sleep(0.05)
 
 
 def wait_readable(descriptor: int) -> None:

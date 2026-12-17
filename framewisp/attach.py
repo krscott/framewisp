@@ -20,6 +20,7 @@ import uuid
 from collections.abc import Callable
 from dataclasses import asdict
 from pathlib import Path
+from queue import SimpleQueue
 from threading import Event, Lock, Thread
 from types import FrameType
 from typing import TypedDict, cast
@@ -388,8 +389,8 @@ def foreground_terminal(descriptor: int) -> bool:
 
 
 # Seconds without a line typed in the terminal, after actions become suspended,
-# before Enter can resume them. A line sooner, such as a repeated or held Enter
-# or input still arriving from a cancelled action, restarts the delay. It exceeds
+# before Enter can resume them. A line or Ctrl+D sooner, such as a repeated or
+# held Enter or input still arriving from a cancelled action, restarts the delay. It exceeds
 # common key-repeat delays, so a held Enter keeps restarting it.
 RESUME_DELAY = 2.0
 ANNOUNCEMENTS: dict[ActionStateName, str] = {
@@ -414,8 +415,8 @@ class TerminalControl:
     """Enter in the attach terminal suspends actions, or resumes a suspension.
 
     Any line suspends actions. Only a lone empty line resumes them, and only
-    after RESUME_DELAY seconds without another line since they became
-    suspended.
+    after RESUME_DELAY seconds without another line or Ctrl+D since they
+    became suspended.
     """
 
     def __init__(
@@ -592,6 +593,13 @@ def _share_desktop(
     reasons: list[str] = []
     control: TerminalControl | None = None
     shown: ActionStateName = "enabled"
+    # Action state announcements, printed by their own thread: output stopped
+    # with Ctrl+S must not stall the loop that runs the controls.
+    announcements: SimpleQueue[str] = SimpleQueue()
+
+    def announce() -> None:
+        while True:
+            print(announcements.get(), flush=True)
 
     def request_stop(signum: int, frame: FrameType | None) -> None:
         stop.set()
@@ -837,6 +845,7 @@ def _share_desktop(
                             if terminal is not None:
                                 control = TerminalControl(terminal, gate)
                             announce_ready()
+                            Thread(target=announce, daemon=True).start()
                         while not stop.wait(0.02):
                             check_terminal()
                             if guard is not None and guard.poll() is not None:
@@ -850,7 +859,7 @@ def _share_desktop(
                                 state = gate.state()
                                 if state != shown:
                                     shown = state
-                                    print(ANNOUNCEMENTS[state], flush=True)
+                                    announcements.put(ANNOUNCEMENTS[state])
                                     indicator.show(state)
                                 if control is not None:
                                     control.poll(state)
