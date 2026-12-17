@@ -21,11 +21,12 @@ from framewisp.activity_access import (
     MANAGER,
     MANAGER_PATH,
     SESSION,
+    SO_PEERPIDFD,
     USER,
     Eligible,
     Ineligible,
+    InLoginSession,
     InServiceManager,
-    InSession,
     LoginSession,
     Placement,
     check_peer,
@@ -40,14 +41,13 @@ DESKTOP = LoginSession(
     type="wayland",
     session_class="user",
     remote=False,
-    active=True,
     state="active",
     locked=False,
 )
 SERVICE_MANAGER = replace(
     DESKTOP, id="1", seat="", type="unspecified", session_class="manager"
 )
-SSH = replace(DESKTOP, id="4", seat="", type="tty", remote=True, active=False)
+SSH = replace(DESKTOP, id="4", seat="", type="tty", remote=True, state="online")
 OTHER_SEAT = replace(DESKTOP, id="5", seat="seat1")
 
 
@@ -55,33 +55,33 @@ OTHER_SEAT = replace(DESKTOP, id="5", seat="seat1")
 @pytest.mark.parametrize(
     "placement",
     [
-        InSession(DESKTOP),
+        InLoginSession(DESKTOP),
         InServiceManager(UID, (SERVICE_MANAGER, DESKTOP, SSH)),
         InServiceManager(UID, (DESKTOP, replace(OTHER_SEAT, state="closing"))),
     ],
 )
 def test_eligible(placement: Placement) -> None:
-    assert decide(UID, placement) == Eligible(uid=UID, session="3", seat="seat0")
+    assert decide(UID, placement) == Eligible(uid=UID, login_session="3", seat="seat0")
 
 
 # R-ACTIVITY-1
 @pytest.mark.parametrize(
     "placement",
     [
-        InSession(replace(DESKTOP, uid=UID + 1)),
-        InSession(replace(DESKTOP, session_class="greeter")),
-        InSession(SERVICE_MANAGER),
-        InSession(replace(DESKTOP, remote=True)),
-        InSession(replace(DESKTOP, seat="")),
-        InSession(replace(DESKTOP, type="tty")),
-        InSession(replace(DESKTOP, active=False, state="online")),
-        InSession(replace(DESKTOP, state="closing")),
-        InSession(replace(DESKTOP, locked=True)),
+        InLoginSession(replace(DESKTOP, uid=UID + 1)),
+        InLoginSession(replace(DESKTOP, session_class="greeter")),
+        InLoginSession(SERVICE_MANAGER),
+        InLoginSession(replace(DESKTOP, remote=True)),
+        InLoginSession(replace(DESKTOP, seat="")),
+        InLoginSession(replace(DESKTOP, type="tty")),
+        InLoginSession(replace(DESKTOP, state="online")),
+        InLoginSession(replace(DESKTOP, state="closing")),
+        InLoginSession(replace(DESKTOP, locked=True)),
         InServiceManager(UID + 1, (DESKTOP,)),
         InServiceManager(UID, (SERVICE_MANAGER, SSH)),
         InServiceManager(UID, (DESKTOP, OTHER_SEAT)),
         InServiceManager(UID, (DESKTOP, replace(SSH, type="x11"))),
-        InServiceManager(UID, (replace(DESKTOP, active=False),)),
+        InServiceManager(UID, (replace(DESKTOP, state="online"),)),
     ],
 )
 def test_ineligible(placement: Placement) -> None:
@@ -113,7 +113,6 @@ class FakeLogind:
               <property name="Type" type="s" access="read"/>
               <property name="Class" type="s" access="read"/>
               <property name="Remote" type="b" access="read"/>
-              <property name="Active" type="b" access="read"/>
               <property name="State" type="s" access="read"/>
               <property name="LockedHint" type="b" access="read"/>
             </interface>
@@ -170,7 +169,6 @@ class FakeLogind:
             "Type": GLib.Variant("s", item.type),
             "Class": GLib.Variant("s", item.session_class),
             "Remote": GLib.Variant("b", item.remote),
-            "Active": GLib.Variant("b", item.active),
             "State": GLib.Variant("s", item.state),
             "LockedHint": GLib.Variant("b", item.locked),
         }[name]
@@ -224,8 +222,8 @@ def bus(address: str) -> Iterator[Gio.DBusConnection]:
 def serving(address: str, logind: FakeLogind) -> Generator[None]:
     """Serve `logind` from its own thread, since `check_peer` blocks on replies."""
     context = GLib.MainContext()
-    loop = GLib.MainLoop.new(context, False)
     ready = Event()
+    stop = Event()
 
     def run() -> None:
         context.push_thread_default()
@@ -243,8 +241,9 @@ def serving(address: str, logind: FakeLogind) -> Generator[None]:
             None,
         )
         ready.set()
-        # pygobject-stubs omits the return annotation on MainLoop.run.
-        loop.run()  # type: ignore[no-untyped-call]
+        # A wakeup before the loop blocks still ends that wait.
+        while not stop.is_set():
+            context.iteration(True)
         bus.close_sync(None)
         context.pop_thread_default()
 
@@ -254,8 +253,25 @@ def serving(address: str, logind: FakeLogind) -> Generator[None]:
         assert ready.wait(5)
         yield
     finally:
-        loop.quit()
+        stop.set()
+        context.wakeup()
         thread.join(5)
+        assert not thread.is_alive()
+
+
+def peer_pidfd_supported() -> bool:
+    left, right = socket.socketpair()
+    with left, right:
+        try:
+            os.close(left.getsockopt(socket.SOL_SOCKET, SO_PEERPIDFD or -1))
+        except OSError:
+            return False
+    return True
+
+
+needs_pidfd = pytest.mark.skipif(
+    not peer_pidfd_supported(), reason="needs SO_PEERPIDFD (Linux 6.5 or later)"
+)
 
 
 @contextmanager
@@ -265,6 +281,7 @@ def peer() -> Generator[tuple[socket.socket, subprocess.Popen[bytes]]]:
     with socket.socket(socket.AF_UNIX) as listener:
         listener.bind(f"\0{name}")
         listener.listen()
+        listener.settimeout(5)
         child = subprocess.Popen(
             [
                 sys.executable,
@@ -288,26 +305,27 @@ def peer() -> Generator[tuple[socket.socket, subprocess.Popen[bytes]]]:
 
 
 # R-ACTIVITY-1
+@needs_pidfd
 def test_peer_in_login_session(address: str, bus: Gio.DBusConnection) -> None:
     with peer() as (connection, child):
         logind = FakeLogind((DESKTOP,), session_pids={child.pid: "3"})
         with serving(address, logind):
             result = check_peer(connection, bus)
-    assert result == Eligible(uid=UID, session="3", seat="seat0")
+    assert result == Eligible(uid=UID, login_session="3", seat="seat0")
 
 
 # R-ACTIVITY-1
+@needs_pidfd
 def test_peer_in_service_manager(address: str, bus: Gio.DBusConnection) -> None:
     with peer() as (connection, child):
-        logind = FakeLogind(
-            (SERVICE_MANAGER, DESKTOP, SSH), user_pids={child.pid: UID}
-        )
+        logind = FakeLogind((SERVICE_MANAGER, DESKTOP, SSH), user_pids={child.pid: UID})
         with serving(address, logind):
             result = check_peer(connection, bus)
-    assert result == Eligible(uid=UID, session="3", seat="seat0")
+    assert result == Eligible(uid=UID, login_session="3", seat="seat0")
 
 
 # R-ACTIVITY-1
+@needs_pidfd
 def test_refuses_peer_outside_logins(address: str, bus: Gio.DBusConnection) -> None:
     with peer() as (connection, _), serving(address, FakeLogind((DESKTOP,))):
         result = check_peer(connection, bus)
@@ -316,6 +334,7 @@ def test_refuses_peer_outside_logins(address: str, bus: Gio.DBusConnection) -> N
 
 
 # R-ACTIVITY-1
+@needs_pidfd
 def test_refuses_peer_that_exits_during_check(
     address: str, bus: Gio.DBusConnection
 ) -> None:
@@ -341,10 +360,16 @@ def test_refuses_peer_that_exited(address: str, bus: Gio.DBusConnection) -> None
         child.wait(timeout=5)
         logind = FakeLogind((DESKTOP,), session_pids={child.pid: "3"})
         with serving(address, logind):
-            assert isinstance(check_peer(connection, bus), Ineligible)
+            result = check_peer(connection, bus)
+    # Older kernels give no pidfd for a reaped peer.
+    assert isinstance(result, Ineligible)
+    assert result.reason.startswith(
+        ("the peer process has exited", "cannot identify the peer process")
+    )
 
 
 # R-ACTIVITY-1
+@needs_pidfd
 def test_refuses_without_logind(bus: Gio.DBusConnection) -> None:
     with peer() as (connection, _):
         result = check_peer(connection, bus)

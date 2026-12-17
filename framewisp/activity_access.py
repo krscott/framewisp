@@ -5,17 +5,20 @@ SO_PEERPIDFD (Linux 6.5 or later) a pidfd for its process. logind places that
 process in a login session by its cgroup, which an unprivileged process cannot
 leave. The pidfd is checked again after logind answers: while it still names
 the same PID, that PID cannot have been reused by another process. logind takes
-PIDs in its own PID namespace, so the checker must run in that namespace, as a
-system or user service does.
+PIDs in its own PID namespace, so a checker whose PID the bus reports differently
+is refused.
 
 Terminals and apps that a desktop starts through the user's service manager
 (user@UID.service) are in no login session. Such a peer is placed in the user's
 only login session with a seat or a graphical desktop, and refused when there
 is none or more than one, since its seat is then unknown. Any process of the
 user can start one there, for example with `systemd-run --user` from a remote
-shell, so the user's own processes are not a boundary; other users, remote or
-switched-away logins and a locked seat are.
+shell, so the user's own processes are not a boundary. Other users, processes
+in other login sessions and a switched-away or locked seat are. A seat counts as
+locked only when the desktop tells logind (LockedHint).
 """
+
+# pyright: reportMissingModuleSource=false
 
 import errno
 import os
@@ -53,16 +56,16 @@ class LoginSession:
     type: str
     session_class: str
     remote: bool
-    active: bool
+    # "active" only while it is the active login session on its seat.
     state: str
     locked: bool
 
 
 @dataclass(frozen=True)
-class InSession:
+class InLoginSession:
     """The peer process runs in this login session."""
 
-    session: LoginSession
+    login_session: LoginSession
 
 
 @dataclass(frozen=True)
@@ -70,10 +73,10 @@ class InServiceManager:
     """The peer process runs in a user's service manager, outside any login session."""
 
     uid: int
-    sessions: tuple[LoginSession, ...]
+    login_sessions: tuple[LoginSession, ...]
 
 
-Placement = InSession | InServiceManager
+Placement = InLoginSession | InServiceManager
 
 
 @dataclass(frozen=True)
@@ -81,7 +84,7 @@ class Eligible:
     """The peer may receive activity reports for this login session and seat."""
 
     uid: int
-    session: str
+    login_session: str
     seat: str
 
 
@@ -130,14 +133,14 @@ def check_peer(
 
 def decide(uid: int, placement: Placement) -> Eligible | Ineligible:
     """Decide for a peer running as `uid` where logind placed its process."""
-    if isinstance(placement, InSession):
-        return _judge(uid, placement.session)
+    if isinstance(placement, InLoginSession):
+        return _judge(uid, placement.login_session)
     if placement.uid != uid:
         return Ineligible("the peer runs as another user than its service manager")
     seated = [
-        session
-        for session in placement.sessions
-        if session.state != "closing" and (session.seat or session.type in GRAPHICAL)
+        login
+        for login in placement.login_sessions
+        if login.state != "closing" and (login.seat or login.type in GRAPHICAL)
     ]
     if len(seated) != 1:
         return Ineligible(
@@ -147,22 +150,26 @@ def decide(uid: int, placement: Placement) -> Eligible | Ineligible:
     return _judge(uid, seated[0])
 
 
-def _judge(uid: int, session: LoginSession) -> Eligible | Ineligible:
-    if session.uid != uid:
+def _judge(uid: int, login: LoginSession) -> Eligible | Ineligible:
+    if login.uid != uid:
         return Ineligible("the peer runs as another user than its login session")
-    if session.session_class != "user":
+    if login.session_class != "user":
         return Ineligible("the login session is not a user's login")
-    if session.remote:
+    if login.remote:
         return Ineligible("the login session is remote")
-    if not session.seat:
+    if not login.seat:
         return Ineligible("the login session has no seat")
-    if session.type not in GRAPHICAL:
+    if login.type not in GRAPHICAL:
         return Ineligible("the login session has no graphical desktop")
-    if not session.active or session.state != "active":
+    if login.state == "closing":
+        return Ineligible(
+            "the login session has ended; start the client from the current desktop"
+        )
+    if login.state != "active":
         return Ineligible("the login session is not the active one on its seat")
-    if session.locked:
+    if login.locked:
         return Ineligible("the login session is locked")
-    return Eligible(uid=uid, session=session.id, seat=session.seat)
+    return Eligible(uid=uid, login_session=login.id, seat=login.seat)
 
 
 def _pidfd_pid(pidfd: int) -> int:
@@ -181,9 +188,11 @@ def _place(bus: Gio.DBusConnection | None, pid: int) -> Placement | Ineligible:
     try:
         if bus is None:
             bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+        if _bus_pid(bus) != os.getpid():
+            return Ineligible("the checker is in another PID namespace than the bus")
         try:
             (path,) = _call(bus, MANAGER_PATH, MANAGER, "GetSessionByPID", pid)
-            return InSession(_session(bus, path))
+            return InLoginSession(_login_session(bus, path))
         except GLib.Error as error:
             if Gio.dbus_error_get_remote_error(error) != f"{LOGIND}.NoSessionForPID":
                 raise
@@ -196,17 +205,33 @@ def _place(bus: Gio.DBusConnection | None, pid: int) -> Placement | Ineligible:
                 "the peer process is in no login session or user's service manager"
             )
         user = _properties(bus, path, USER)
-        sessions = tuple(
-            _session(bus, session) for _, session in _value(user, "Sessions", "a(so)")
+        logins = tuple(
+            _login_session(bus, login) for _, login in _value(user, "Sessions", "a(so)")
         )
-        return InServiceManager(uid=_value(user, "UID", "u"), sessions=sessions)
+        return InServiceManager(uid=_value(user, "UID", "u"), login_sessions=logins)
     except GLib.Error as error:
         return Ineligible(f"cannot query logind: {error.message}")
     except _Incomplete as error:
         return Ineligible(f"logind gave no valid {error}")
 
 
-def _session(bus: Gio.DBusConnection, path: str) -> LoginSession:
+def _bus_pid(bus: Gio.DBusConnection) -> int:
+    """Return our PID as the bus, and so logind, sees it."""
+    (pid,) = bus.call_sync(
+        "org.freedesktop.DBus",
+        "/org/freedesktop/DBus",
+        "org.freedesktop.DBus",
+        "GetConnectionUnixProcessID",
+        GLib.Variant("(s)", (bus.get_unique_name(),)),
+        GLib.VariantType("(u)"),
+        Gio.DBusCallFlags.NONE,
+        TIMEOUT,
+        None,
+    ).unpack()
+    return int(pid)
+
+
+def _login_session(bus: Gio.DBusConnection, path: str) -> LoginSession:
     properties = _properties(bus, path, SESSION)
     return LoginSession(
         id=_value(properties, "Id", "s"),
@@ -215,7 +240,6 @@ def _session(bus: Gio.DBusConnection, path: str) -> LoginSession:
         type=_value(properties, "Type", "s"),
         session_class=_value(properties, "Class", "s"),
         remote=_value(properties, "Remote", "b"),
-        active=_value(properties, "Active", "b"),
         state=_value(properties, "State", "s"),
         locked=_value(properties, "LockedHint", "b"),
     )

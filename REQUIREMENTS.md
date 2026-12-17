@@ -614,16 +614,21 @@ TODO: Nothing sends activity reports yet, so tests check eligibility directly.
 Remove this note when a service sends them only to eligible processes.
 
 - **R-ACTIVITY-1** [test] Only a local process may receive activity reports,
-  and only while it runs as the user of a login session that is a graphical,
-  unlocked login at a seat and is the active one there. The process must run in
-  that login session, or in its user's service manager while that is the user's
-  only login session with a seat or a graphical desktop. A process framewisp
-  cannot place this way is refused.
+  and only while it runs as the user of a login session that is a local,
+  graphical login at a seat, is the active one there and is not reported
+  locked. The process must run in that login session, or in its user's service
+  manager while that is the user's only login session, apart from ended ones,
+  with a seat or a graphical desktop. A process framewisp cannot place this way
+  is refused.
 
   Rationale: Activity reports reveal when someone uses the seat. Other users,
-  remote logins, logins switched away from and anyone at a locked seat must not
-  learn it. Terminals that desktops start through the service manager belong to
-  no login session, and are refused only when the user's seat would be unknown.
+  processes in other login sessions, and a seat switched away or locked must
+  not learn it. Desktops start terminals through the service manager, outside
+  any login session, so those are refused only when the user's seat would be
+  unknown. Any process of the user can start one there, so the user's own
+  processes, even from a remote login, are not a boundary. A seat counts as
+  locked only when its desktop reports that to logind, which some desktops,
+  such as COSMIC, do not.
 
 ## Teaching and lessons (TEACH)
 
