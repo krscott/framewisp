@@ -17,7 +17,8 @@ A successful registration is not proof that the user can see the indicator.
 ## Verification status
 
 Automated tests use an isolated real D-Bus daemon to check the active-sharing
-properties, icon pixels, menu access, stop event, input cancellation with held
+properties, icon pixels, menu access, stop event, suspend and resume items,
+action state icons and labels, input cancellation with held
 Ctrl/Shift and pointer button release, object removal, missing-host diagnostic,
 and registration after watcher restart. They also run the real runner of an attached session with
 a stand-in portal and a fake watcher to check its indicator, stop menu, and missing-host
@@ -85,3 +86,11 @@ type ATTACH, and approve sharing for one monitor. Never automate user consent.
     neither subscription follows a new share. Repeat with the emergency
     shortcut and terminal closure. Check capture ends after the last reader
     closes while screenshot and keyboard commands still work.
+14. Press Enter in the attach terminal. Confirm the terminal announces the
+    suspension and the indicator shows the suspended icon, label and "Resume
+    actions". Check that a click fails without moving the pointer while a
+    screenshot works. Press Enter at once, then hold Enter for 3 seconds:
+    actions stay suspended. Choose "Resume actions", then "Suspend actions"
+    during a long drag. Confirm the drag is cancelled and its button released.
+    Wait 2 seconds, then resume with Enter on an empty line. Check "Stop
+    sharing", Ctrl+C and the emergency shortcut while suspended.

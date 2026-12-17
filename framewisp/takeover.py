@@ -53,6 +53,7 @@ class Suspended:
 
 
 ActionState = Enabled | Paused | Suspended
+ActionStateName = Literal["enabled", "paused", "suspended"]
 
 
 def observe(state: ActionState, now: float, *, active: bool, held: bool) -> ActionState:
@@ -92,7 +93,7 @@ def resume(state: ActionState) -> ActionState:
 class Blocked:
     """Why an attached session refused or cancelled an action, as of now."""
 
-    action_state: Literal["enabled", "paused", "suspended"]
+    action_state: ActionStateName
     # The earliest number of seconds after which a new action may run: 0 once
     # actions are enabled again, or None while a key or button is held or a
     # suspension waits for the user to resume.
@@ -198,6 +199,13 @@ class ActionGate:
         with self._lock:
             self._held = held
             self._update(observe(self._state, self._clock(), active=active, held=held))
+
+    def state(self) -> ActionStateName:
+        with self._lock:
+            state = self._current(self._clock())
+        if isinstance(state, Enabled):
+            return "enabled"
+        return "paused" if isinstance(state, Paused) else "suspended"
 
     def suspend(self) -> None:
         with self._lock:

@@ -13,6 +13,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import termios
 import time
 from ast import literal_eval
 from collections.abc import Callable, Generator, Iterator
@@ -2303,6 +2304,136 @@ def test_closing_terminal_disconnects(
         assert bytes(retained.pixels[:3]) == b"\x00\x00\xff"
     assert (tmp_path / "closed").exists()
     assert not (tmp_path / "session/session.json").exists()
+
+
+def read_for(descriptor: int, seconds: float) -> bytes:
+    """Read everything printed within `seconds`."""
+    output = b""
+    deadline = time.monotonic() + seconds
+    while (remaining := deadline - time.monotonic()) > 0:
+        if select.select([descriptor], [], [], remaining)[0]:
+            output += os.read(descriptor, 4096)
+    return output
+
+
+def blocked_state(client: Client) -> str | None:
+    """Click, and return the action state that refused it, if one did."""
+    try:
+        client.click(1, 1)
+    except SessionError as error:
+        assert error.blocked is not None, error
+        return error.blocked.action_state
+    return None
+
+
+# R-ATTACH-11, R-ATTACH-12, R-TAKEOVER-4, R-TAKEOVER-7
+def test_terminal_enter_suspends_and_resumes_actions(
+    tmp_path: Path,
+    terminal_process: tuple[subprocess.Popen[bytes], int],
+) -> None:
+    process, master = terminal_process
+    os.write(master, b"ATTACH\n")
+    wait_file(tmp_path / "waiting")
+    # Enter typed while the user approves the share is not a request.
+    os.write(master, b"\n")
+    (tmp_path / "approve").touch()
+    read_terminal(master, b'choose "Suspend actions"')
+    client = Client(tmp_path / "session")
+    assert blocked_state(client) is None
+    os.write(master, b"\n")
+    read_terminal(master, b"Actions suspended")
+    # A second Enter at once restarts the resume delay.
+    os.write(master, b"\n")
+    # The runner may read it a poll interval after this write.
+    assert b"Actions enabled" not in read_for(master, attach.RESUME_DELAY + 0.1)
+    assert blocked_state(client) == "suspended"
+    assert client.screenshot(tmp_path / "suspended.png") is not None
+    os.write(master, b"\n")
+    read_terminal(master, b"Actions enabled")
+    assert blocked_state(client) is None
+    # Ctrl+S cannot stop output, which would block the runner's loop when
+    # it prints; it is ordinary input instead.
+    os.write(master, b"\x13\n")
+    read_terminal(master, b"Actions suspended")
+    assert blocked_state(client) == "suspended"
+    assert not termios.tcgetattr(master)[0] & termios.IXON
+    process.send_signal(signal.SIGINT)
+    assert process.wait(timeout=5) == 0
+    # The user's terminal gets its flow control back.
+    assert termios.tcgetattr(master)[0] & termios.IXON
+
+
+def wait_readable(descriptor: int) -> None:
+    assert select.select([descriptor], [], [], 5)[0], "Timed out waiting for input"
+
+
+# R-ATTACH-11
+def test_terminal_resumes_only_on_a_lone_enter_after_a_quiet_delay() -> None:
+    now = 0.0
+    gate = ActionGate(lambda: now)
+    master, slave = pty.openpty()
+
+    def press(typed: bytes, at: float) -> str:
+        nonlocal now
+        now = at
+        if typed:
+            os.write(master, typed)
+            wait_readable(slave)
+            # Let the terminal deliver every line of a burst.
+            time.sleep(0.02)
+        control.poll(gate.state())
+        return gate.state()
+
+    try:
+        os.write(master, b"typed during consent\n")
+        wait_readable(slave)
+        control = attach.TerminalControl(slave, gate, lambda: now)
+        assert press(b"", 0) == "enabled"
+        assert press(b"\n", 1) == "suspended"
+        # Each input within the delay restarts it, so a repeated or held
+        # Enter never resumes.
+        for at in (2, 3.5, 5):
+            assert press(b"\n", at) == "suspended"
+        assert press(b"\x04", 6.5) == "suspended"
+        assert press(b"\n", 8) == "suspended"
+        # After the delay, neither text nor a burst of lines resumes.
+        assert press(b"resume\n", 10) == "suspended"
+        assert press(b"\nhello\n", 12) == "suspended"
+        assert press(b"\n", 14) == "enabled"
+        # A suspension straight after a resume starts a fresh delay.
+        gate.suspend()
+        assert press(b"\n", 14.1) == "suspended"
+        assert press(b"\n", 16.1) == "enabled"
+        # A burst of lines is read at once, so no leftover line can undo a
+        # resume from the sharing indicator.
+        assert press(b"a\nb\nc\n", 17) == "suspended"
+        gate.resume()
+        assert press(b"", 17.1) == "enabled"
+    finally:
+        os.close(master)
+        os.close(slave)
+
+
+# R-ATTACH-11, R-ATTACH-12, R-TAKEOVER-4
+def test_terminal_enter_during_a_pause_suspends_actions(
+    tmp_path: Path,
+    terminal_process: tuple[subprocess.Popen[bytes], int],
+) -> None:
+    process, master = terminal_process
+    os.write(master, b"ATTACH\n")
+    wait_file(tmp_path / "waiting")
+    # Output stopped with Ctrl+S before the share is ready restarts when the
+    # share starts.
+    os.write(master, b"\x13")
+    (tmp_path / "approve").touch()
+    read_terminal(master, b'choose "Suspend actions"')
+    transition(tmp_path, "hold")
+    read_terminal(master, b"Actions paused")
+    os.write(master, b"\n")
+    read_terminal(master, b"Actions suspended")
+    assert blocked_state(Client(tmp_path / "session")) == "suspended"
+    process.send_signal(signal.SIGINT)
+    assert process.wait(timeout=5) == 0
 
 
 def test_stop_sharing_needs_only_standard_library() -> None:

@@ -13,6 +13,7 @@ import signal
 import socket
 import subprocess
 import sys
+import termios
 import time
 import traceback
 import uuid
@@ -55,7 +56,7 @@ from framewisp.release_guard import (
 )
 from framewisp.sessions import create_session_dir
 from framewisp.stream_server import StreamServer
-from framewisp.takeover import ActionGate, Blocked
+from framewisp.takeover import PAUSE_IDLE, ActionGate, ActionStateName, Blocked
 from framewisp.teaching import Teaching
 from framewisp.tray import UNAVAILABLE, SharingIndicator
 
@@ -386,6 +387,106 @@ def foreground_terminal(descriptor: int) -> bool:
         return False
 
 
+# Seconds without a line typed in the terminal, after actions become suspended,
+# before Enter can resume them. A line or Ctrl+D sooner, such as a repeated or
+# held Enter or input still arriving from a cancelled action, restarts the
+# delay. It exceeds common key-repeat delays, so a held Enter keeps restarting
+# it.
+RESUME_DELAY = 2.0
+ANNOUNCEMENTS: dict[ActionStateName, str] = {
+    "enabled": (
+        "Actions enabled: agents can send input. Press Enter here or choose "
+        '"Suspend actions" in the sharing indicator to suspend them.'
+    ),
+    "paused": (
+        "Actions paused while you use the desktop; they resume "
+        f"{PAUSE_IDLE:g} seconds after you stop. Press Enter here or choose "
+        '"Suspend actions" in the sharing indicator to suspend them.'
+    ),
+    "suspended": (
+        "Actions suspended: agents can still view the desktop but cannot send input. "
+        f"To resume, stop typing here for {RESUME_DELAY:g} seconds, then press Enter "
+        'on an empty line, or choose "Resume actions" in the sharing indicator.'
+    ),
+}
+
+
+class TerminalControl:
+    """Enter in the attach terminal suspends actions, or resumes a suspension.
+
+    Any line suspends actions. Only a lone empty line resumes them, and only
+    after RESUME_DELAY seconds without another line or Ctrl+D since they
+    became suspended. It turns off XON/XOFF flow control until close().
+    """
+
+    def __init__(
+        self,
+        terminal: int,
+        gate: ActionGate,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self.terminal = terminal
+        self.gate = gate
+        self.clock = clock
+        # When Enter may resume a suspension, or None while not suspended.
+        self.resumable: float | None = None
+        # Whether close() turns XON/XOFF flow control back on.
+        self.ixon = False
+        try:
+            # Input typed before the desktop share started is not a request.
+            termios.tcflush(terminal, termios.TCIFLUSH)
+            # Without XON/XOFF flow control, Ctrl+S cannot stop output, and so
+            # cannot block the loop that runs the controls when it prints.
+            # Turning it off also restarts output already stopped.
+            mode = termios.tcgetattr(terminal)
+            self.ixon = bool(mode[0] & termios.IXON)
+            mode[0] &= ~termios.IXON
+            termios.tcsetattr(terminal, termios.TCSANOW, mode)
+        except termios.error:
+            pass  # The foreground check reports a lost terminal.
+
+    def close(self) -> None:
+        # Another foreground job owns the terminal's settings.
+        if not (self.ixon and foreground_terminal(self.terminal)):
+            return
+        try:
+            mode = termios.tcgetattr(self.terminal)
+            mode[0] |= termios.IXON
+            termios.tcsetattr(self.terminal, termios.TCSANOW, mode)
+        except termios.error:
+            pass
+
+    def readable(self) -> bool:
+        return bool(select.select([self.terminal], [], [], 0)[0])
+
+    def poll(self, state: ActionStateName) -> None:
+        now = self.clock()
+        if state != "suspended":
+            self.resumable = None
+        elif self.resumable is None:
+            self.resumable = now + RESUME_DELAY
+        # The terminal is in canonical mode, so each read returns one complete
+        # line, or nothing for Ctrl+D; unfinished lines are not seen. Read
+        # every pending line, so none is left to act after a later change.
+        lines: list[bytes] = []
+        try:
+            while len(lines) < 64 and self.readable():
+                lines.append(os.read(self.terminal, 4096))
+        except OSError:
+            return  # The foreground check reports a lost terminal.
+        if not lines:
+            return
+        if self.resumable is None:
+            if any(b"\n" in line for line in lines):
+                self.gate.suspend()
+                self.resumable = now + RESUME_DELAY
+        elif now >= self.resumable and lines == [b"\n"]:
+            self.gate.resume()
+            self.resumable = None
+        else:
+            self.resumable = now + RESUME_DELAY
+
+
 def attach_session(
     session_dir: Path,
     *,
@@ -510,9 +611,17 @@ def _share_desktop(
     shared = False
     # Why a started share ended, for the summary printed when it stops.
     reasons: list[str] = []
+    control: TerminalControl | None = None
+    shown: ActionStateName = "enabled"
 
     def request_stop(signum: int, frame: FrameType | None) -> None:
         stop.set()
+
+    def check_terminal() -> None:
+        if terminal is not None and not foreground_terminal(terminal):
+            raise RuntimeError(
+                "This session's terminal is no longer in the foreground; disconnecting."
+            )
 
     def announce_ready() -> None:
         ready.set()
@@ -521,10 +630,18 @@ def _share_desktop(
             f"{label}: {session_dir}. Press Ctrl+C here to stop; framewisp --stop-sharing is the emergency stop for whichever session is sharing.",
             flush=True,
         )
+        if teaching is None:
+            print(ANNOUNCEMENTS["enabled"], flush=True)
 
     previous = {
         sig: signal.signal(sig, request_stop)
         for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGTSTP)
+    }
+    # A background read of the terminal then fails, and a flush proceeds,
+    # instead of stopping the runner; the foreground check ends the share.
+    previous |= {
+        sig: signal.signal(sig, signal.SIG_IGN)
+        for sig in (signal.SIGTTIN, signal.SIGTTOU)
     }
 
     def handle(
@@ -726,21 +843,23 @@ def _share_desktop(
                             )
                         if stop.is_set():
                             raise portal.interruption("Stopped while starting.")
-                        indicator = SharingIndicator(portal.bus, stop)
+                        indicator = SharingIndicator(
+                            portal.bus, stop, gate if teaching is None else None
+                        )
                         try:
                             indicator.start()
                         except GLib.Error:
                             indicator.close()
                             print(UNAVAILABLE, file=sys.stderr, flush=True)
+                        # Neither admit actions nor flush input once the
+                        # terminal belongs to another job.
+                        check_terminal()
                         if teaching is None:
+                            if terminal is not None:
+                                control = TerminalControl(terminal, gate)
                             announce_ready()
                         while not stop.wait(0.02):
-                            if terminal is not None and not foreground_terminal(
-                                terminal
-                            ):
-                                raise RuntimeError(
-                                    "This session's terminal is no longer in the foreground; disconnecting."
-                                )
+                            check_terminal()
                             if guard is not None and guard.poll() is not None:
                                 raise RuntimeError(
                                     "The X11 input release helper exited; disconnecting."
@@ -748,7 +867,15 @@ def _share_desktop(
                             dispatch_events()
                             if stop.is_set():
                                 break
-                            if teaching is not None:
+                            if teaching is None:
+                                state = gate.state()
+                                if state != shown:
+                                    shown = state
+                                    print(ANNOUNCEMENTS[state], flush=True)
+                                    indicator.show(state)
+                                if control is not None:
+                                    control.poll(state)
+                            else:
                                 source_stop = teaching.poll()
                                 if source_stop is not None:
                                     # PipeWire EOS or a capture-source error can precede
@@ -833,6 +960,8 @@ def _share_desktop(
         stop.set()
         if portal is not None:
             portal.close()
+        if control is not None:
+            control.close()
         if capture_descriptor is not None:
             os.close(capture_descriptor)
         for sig, handler in previous.items():
