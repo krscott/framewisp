@@ -1,16 +1,17 @@
 """Coalesce physical input into activity reports.
 
-Callers pass each physical input as only its monotonic time in seconds and
-whether any key or button is down after it, never which key, button or device,
-nor where the pointer is. An activity report says only that physical input
-occurred, no later than the report's time, and whether a key or button is held.
+Callers pass each physical input, in order, as only its monotonic time in
+seconds and whether any key or button is down after it, never which key, button
+or device, nor where the pointer is. An activity report says only that physical
+input occurred, no later than the report's time, and whether a key or button is
+held.
 
 The first input after a quiet period is reported at once, so a takeover is not
 delayed. Later input is reported at most once per INTERVAL, on a grid that
 starts at that first report, so reports do not reveal when each input occurred.
-A report never precedes the input it covers and comes before that input's pause
-could end (see QUIET), so reports fed to `takeover.observe` never end a pause
-early.
+A report never precedes the input it covers and, during a pause, comes before
+that pause could end (see QUIET), so reports fed to `takeover.observe` never
+end a pause early.
 """
 
 import math
@@ -20,8 +21,8 @@ from dataclasses import dataclass
 INTERVAL = 0.25
 # Seconds after the latest report without input or a hold that make the next
 # input be reported at once. A multiple of INTERVAL, and below
-# takeover.PAUSE_IDLE: input is then reported before its pause could end, and
-# any input after a pause ends is reported at once.
+# takeover.PAUSE_IDLE: a delayed report then comes before the pause it
+# continues could end, and any input after a pause ends is reported at once.
 QUIET = 1.0
 
 

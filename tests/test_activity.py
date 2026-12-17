@@ -35,11 +35,10 @@ Input = tuple[float, bool]
 
 
 def report_all(inputs: list[Input], end: float) -> list[Report]:
-    """Record `inputs` and advance at each due time up to `end`."""
+    """Record `inputs` and advance to `end`."""
     state: ActivityState = Quiet()
     reports: list[Report] = []
     for now, held in inputs:
-        state = flush(state, now, reports)
         state, sent = record(state, now, held=held)
         reports.extend(sent)
     flush(state, end, reports)
@@ -161,7 +160,6 @@ def report_times(inputs: list[Input]) -> list[float]:
     state: ActivityState = Quiet()
     times: list[float] = []
     for now, held in inputs:
-        state = flush(state, now, [])
         state, _ = record(state, now, held=held)
         assert isinstance(state, Busy)
         times.append(now if state.due is None else state.due)
@@ -278,15 +276,21 @@ def test_reports_add_no_takeovers() -> None:
     for seed in range(100):
         inputs = random_inputs(random.Random(seed), count=40)
         for step in replay(inputs, inputs[-1][0] + 2 * PAUSE_IDLE):
-            if isinstance(step.reported_before, Enabled) and not isinstance(
-                step.reported, Enabled
-            ):
+            if took_over(step.reported_before, step.reported, step.now):
                 # A takeover through reports happens when the input does, and
                 # is a takeover of exact input too, unless that is suspended.
-                for state in [step.reported, step.exact]:
-                    assert isinstance(state, Suspended) or (
-                        isinstance(state, Paused) and state.since == step.now
-                    )
+                assert isinstance(step.exact, Suspended) or took_over(
+                    step.exact_before, step.exact, step.now
+                )
+
+
+def took_over(before: ActionState, after: ActionState, now: float) -> bool:
+    """Whether input at `now` started a pause or, with no pause left, suspended."""
+    if isinstance(after, Paused):
+        return after.since == now
+    if isinstance(after, Suspended) and isinstance(before, Paused):
+        return before.idle_since is not None and now - before.idle_since >= 5
+    return isinstance(after, Suspended) and isinstance(before, Enabled)
 
 
 def final(inputs: list[Input], end: float) -> tuple[ActionState, ActionState]:
