@@ -97,6 +97,11 @@ Input from the user's own keyboard and pointer devices, as opposed to
 **actions**.
 _Avoid_: user input, manual input
 
+**Activity report**:
+What an **attached session** learns of **physical input**: that some occurred
+by a given time, and whether a key or button is held then.
+_Avoid_: input event
+
 **Action state**:
 Whether an **attached session** may send **actions** now: enabled, paused or
 suspended. Viewing continues in every action state, and none ends the

@@ -1,10 +1,14 @@
 """Decide whether an attached session may send actions while the user is active.
 
 The policy sees only whether physical input occurred and whether any key or
-button is held. Callers pass monotonic times in seconds, observe each input,
-including each release, when it happens, and observe a current sample before
-acting on the resulting state. `ActionGate` does this for an attached
-session, with its own clock, and `Blocked` reports why it refused an action.
+button is held. Callers pass monotonic times in seconds, in order, observe
+either each input, including each release, when it happens, or each activity
+report at its time, and observe a current sample before acting on the
+resulting state. A report comes no earlier than the input it covers and, during
+a pause, before that pause could end, so reports never end a pause early. They
+can lengthen one, and input in the extra time continues the pause instead of
+taking over again. `ActionGate` applies this policy for an attached session,
+with its own clock, and `Blocked` reports why it refused an action.
 """
 
 import math
@@ -190,10 +194,7 @@ class ActionGate:
         return self._state
 
     def observe(self, *, active: bool, held: bool) -> None:
-        """Apply a sample of physical input that occurred now.
-
-        Report each input, including each release, as it happens.
-        """
+        """Apply an activity report as a sample of physical input now."""
         with self._lock:
             self._held = held
             self._update(observe(self._state, self._clock(), active=active, held=held))
