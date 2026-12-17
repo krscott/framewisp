@@ -20,10 +20,9 @@ import uuid
 from collections.abc import Callable
 from dataclasses import asdict
 from pathlib import Path
-from queue import SimpleQueue
 from threading import Event, Lock, Thread
 from types import FrameType
-from typing import TypedDict, cast
+from typing import Any, TypedDict, cast
 
 from gi.repository import GLib
 
@@ -390,8 +389,9 @@ def foreground_terminal(descriptor: int) -> bool:
 
 # Seconds without a line typed in the terminal, after actions become suspended,
 # before Enter can resume them. A line or Ctrl+D sooner, such as a repeated or
-# held Enter or input still arriving from a cancelled action, restarts the delay. It exceeds
-# common key-repeat delays, so a held Enter keeps restarting it.
+# held Enter or input still arriving from a cancelled action, restarts the
+# delay. It exceeds common key-repeat delays, so a held Enter keeps restarting
+# it.
 RESUME_DELAY = 2.0
 ANNOUNCEMENTS: dict[ActionStateName, str] = {
     "enabled": (
@@ -430,11 +430,27 @@ class TerminalControl:
         self.clock = clock
         # When Enter may resume a suspension, or None while not suspended.
         self.resumable: float | None = None
-        # Input typed before the desktop share started is not a request.
+        # The terminal's settings to restore when the share ends.
+        self.saved: list[Any] | None = None
         try:
+            # Input typed before the desktop share started is not a request.
             termios.tcflush(terminal, termios.TCIFLUSH)
+            self.saved = termios.tcgetattr(terminal)
+            # Without XON/XOFF flow control, Ctrl+S cannot stop output, and so
+            # cannot block the loop that runs the controls when it prints.
+            # Turning it off also restarts output already stopped.
+            mode = list(self.saved)
+            mode[0] &= ~termios.IXON
+            termios.tcsetattr(terminal, termios.TCSANOW, mode)
         except termios.error:
             pass  # The foreground check reports a lost terminal.
+
+    def close(self) -> None:
+        if self.saved is not None:
+            try:
+                termios.tcsetattr(self.terminal, termios.TCSANOW, self.saved)
+            except termios.error:
+                pass
 
     def readable(self) -> bool:
         return bool(select.select([self.terminal], [], [], 0)[0])
@@ -593,13 +609,6 @@ def _share_desktop(
     reasons: list[str] = []
     control: TerminalControl | None = None
     shown: ActionStateName = "enabled"
-    # Action state announcements, printed by their own thread: output stopped
-    # with Ctrl+S must not stall the loop that runs the controls.
-    announcements: SimpleQueue[str] = SimpleQueue()
-
-    def announce() -> None:
-        while True:
-            print(announcements.get(), flush=True)
 
     def request_stop(signum: int, frame: FrameType | None) -> None:
         stop.set()
@@ -845,7 +854,6 @@ def _share_desktop(
                             if terminal is not None:
                                 control = TerminalControl(terminal, gate)
                             announce_ready()
-                            Thread(target=announce, daemon=True).start()
                         while not stop.wait(0.02):
                             check_terminal()
                             if guard is not None and guard.poll() is not None:
@@ -859,7 +867,7 @@ def _share_desktop(
                                 state = gate.state()
                                 if state != shown:
                                     shown = state
-                                    announcements.put(ANNOUNCEMENTS[state])
+                                    print(ANNOUNCEMENTS[state], flush=True)
                                     indicator.show(state)
                                 if control is not None:
                                     control.poll(state)
@@ -948,6 +956,8 @@ def _share_desktop(
         stop.set()
         if portal is not None:
             portal.close()
+        if control is not None:
+            control.close()
         if capture_descriptor is not None:
             os.close(capture_descriptor)
         for sig, handler in previous.items():

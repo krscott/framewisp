@@ -13,6 +13,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import termios
 import time
 from ast import literal_eval
 from collections.abc import Callable, Generator, Iterator
@@ -2350,23 +2351,16 @@ def test_terminal_enter_suspends_and_resumes_actions(
     os.write(master, b"\n")
     read_terminal(master, b"Actions enabled")
     assert blocked_state(client) is None
-    # Output stopped with Ctrl+S holds back announcements, not the controls.
+    # Ctrl+S cannot stop output, which would block the runner's loop when
+    # it prints; it is ordinary input instead.
     os.write(master, b"\x13\n")
-    wait_blocked_state(client, "suspended")
-    time.sleep(attach.RESUME_DELAY + 0.1)
-    os.write(master, b"\n")
-    wait_blocked_state(client, None)
-    os.write(master, b"\x11")
-    read_terminal(master, b"Actions enabled")
+    read_terminal(master, b"Actions suspended")
+    assert blocked_state(client) == "suspended"
+    assert not termios.tcgetattr(master)[0] & termios.IXON
     process.send_signal(signal.SIGINT)
     assert process.wait(timeout=5) == 0
-
-
-def wait_blocked_state(client: Client, expected: str | None) -> None:
-    deadline = time.monotonic() + 5
-    while (state := blocked_state(client)) != expected:
-        assert time.monotonic() < deadline, state
-        time.sleep(0.05)
+    # The user's terminal gets its flow control back.
+    assert termios.tcgetattr(master)[0] & termios.IXON
 
 
 def wait_readable(descriptor: int) -> None:
@@ -2428,6 +2422,8 @@ def test_terminal_enter_during_a_pause_suspends_actions(
     process, master = terminal_process
     os.write(master, b"ATTACH\n")
     wait_file(tmp_path / "waiting")
+    # Output stopped with Ctrl+S before the share is ready restarts with it.
+    os.write(master, b"\x13")
     (tmp_path / "approve").touch()
     read_terminal(master, b'choose "Suspend actions"')
     transition(tmp_path, "hold")
