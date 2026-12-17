@@ -2343,11 +2343,11 @@ def test_terminal_enter_suspends_and_resumes_actions(
     read_terminal(master, b"Actions suspended")
     # A repeated Enter cannot resume actions, however long it continues.
     printed = b""
-    deadline = time.monotonic() + 2 * attach.RESUME_DELAY + 0.5
+    deadline = time.monotonic() + attach.RESUME_DELAY + 0.5
     while time.monotonic() < deadline:
         os.write(master, b"\n")
         printed += read_for(master, 0.2)
-    # Nor can a line with text, even after a quiet second.
+    # Nor can a line with text, even after a quiet delay.
     printed += read_for(master, attach.RESUME_DELAY + 0.2)
     os.write(master, b"resume\n")
     printed += read_for(master, 0.3)
@@ -2356,7 +2356,7 @@ def test_terminal_enter_suspends_and_resumes_actions(
     assert client.screenshot(tmp_path / "suspended.png") is not None
     # Lines read together are one request, so the second Enter cannot
     # suspend actions again.
-    time.sleep(attach.RESUME_DELAY)
+    time.sleep(attach.RESUME_DELAY + 0.3)
     os.write(master, b"\n\n")
     printed = read_terminal(master, b"Actions enabled")
     printed += read_for(master, 0.2)

@@ -389,8 +389,9 @@ def foreground_terminal(descriptor: int) -> bool:
 
 # Seconds without terminal input, after actions become suspended, before Enter
 # can resume them. Input sooner, such as a repeated or held Enter or input
-# still arriving from a cancelled action, restarts the delay.
-RESUME_DELAY = 1.0
+# still arriving from a cancelled action, restarts the delay. It exceeds
+# common key-repeat delays, so a held Enter keeps restarting it.
+RESUME_DELAY = 2.0
 ANNOUNCEMENTS: dict[ActionStateName, str] = {
     "enabled": (
         "Actions enabled: agents can send input. Press Enter here or choose "
@@ -403,7 +404,8 @@ ANNOUNCEMENTS: dict[ActionStateName, str] = {
     ),
     "suspended": (
         "Actions suspended: agents can still view the desktop but cannot send input. "
-        'Press Enter here or choose "Resume actions" in the sharing indicator to resume.'
+        f"To resume, stop typing here for {RESUME_DELAY:g} seconds, then press Enter "
+        'on an empty line, or choose "Resume actions" in the sharing indicator.'
     ),
 }
 
@@ -412,7 +414,7 @@ class TerminalControl:
     """Enter in the attach terminal suspends actions, or resumes a suspension.
 
     Any line suspends actions. Only an empty line resumes them, and only after
-    RESUME_DELAY seconds without terminal input.
+    RESUME_DELAY seconds without terminal input since they became suspended.
     """
 
     def __init__(self, terminal: int, gate: ActionGate) -> None:
@@ -442,13 +444,12 @@ class TerminalControl:
             typed = os.read(self.terminal, 4096)
         except OSError:
             return  # The foreground check reports a lost terminal.
-        # Lines read together are one request.
+        # Lines typed before this read are part of the same request.
         self.discard()
-        if b"\n" not in typed:
-            return
         if self.resumable is None:
-            self.gate.suspend()
-        elif now >= self.resumable and not typed.strip():
+            if b"\n" in typed:
+                self.gate.suspend()
+        elif now >= self.resumable and typed == b"\n":
             self.gate.resume()
         else:
             self.resumable = now + RESUME_DELAY
@@ -838,7 +839,7 @@ def _share_desktop(
                                     indicator.show(state)
                                 if control is not None:
                                     control.poll(state)
-                            if teaching is not None:
+                            else:
                                 source_stop = teaching.poll()
                                 if source_stop is not None:
                                     # PipeWire EOS or a capture-source error can precede
