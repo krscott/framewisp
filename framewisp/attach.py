@@ -387,9 +387,9 @@ def foreground_terminal(descriptor: int) -> bool:
         return False
 
 
-# Seconds without terminal input, after actions become suspended, before Enter
-# can resume them. Input sooner, such as a repeated or held Enter or input
-# still arriving from a cancelled action, restarts the delay. It exceeds
+# Seconds without a line typed in the terminal, after actions become suspended,
+# before Enter can resume them. A line sooner, such as a repeated or held Enter
+# or input still arriving from a cancelled action, restarts the delay. It exceeds
 # common key-repeat delays, so a held Enter keeps restarting it.
 RESUME_DELAY = 2.0
 ANNOUNCEMENTS: dict[ActionStateName, str] = {
@@ -414,7 +414,7 @@ class TerminalControl:
     """Enter in the attach terminal suspends actions, or resumes a suspension.
 
     Any line suspends actions. Only a lone empty line resumes them, and only
-    after RESUME_DELAY seconds without terminal input since they became
+    after RESUME_DELAY seconds without another line since they became
     suspended.
     """
 
@@ -444,21 +444,22 @@ class TerminalControl:
             self.resumable = None
         elif self.resumable is None:
             self.resumable = now + RESUME_DELAY
+        # The terminal is in canonical mode, so each read returns one complete
+        # line, or nothing for Ctrl+D; unfinished lines are not seen. Read
+        # every pending line, so none is left to act after a later change.
+        lines: list[bytes] = []
         try:
-            if not self.readable():
-                return
-            # The terminal is in canonical mode, so this reads one line. More
-            # input in the same burst, such as the rest of a paste, means the
-            # line is not a lone Enter.
-            typed = os.read(self.terminal, 4096)
-            alone = not self.readable()
+            while len(lines) < 64 and self.readable():
+                lines.append(os.read(self.terminal, 4096))
         except OSError:
             return  # The foreground check reports a lost terminal.
+        if not lines:
+            return
         if self.resumable is None:
-            if b"\n" in typed:
+            if any(b"\n" in line for line in lines):
                 self.gate.suspend()
                 self.resumable = now + RESUME_DELAY
-        elif now >= self.resumable and typed == b"\n" and alone:
+        elif now >= self.resumable and lines == [b"\n"]:
             self.gate.resume()
             self.resumable = None
         else:

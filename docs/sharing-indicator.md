@@ -89,7 +89,8 @@ type ATTACH, and approve sharing for one monitor. Never automate user consent.
 14. Press Enter in the attach terminal. Confirm the terminal announces the
     suspension and the indicator shows the suspended icon, label and "Resume
     actions". Check that a click fails without moving the pointer while a
-    screenshot works. Press Enter at once: actions stay suspended. Choose
-    "Resume actions", then "Suspend actions" during a long drag. Confirm the
-    drag is cancelled and its button released. Resume with Enter, then check
-    "Stop sharing", Ctrl+C and the emergency shortcut while suspended.
+    screenshot works. Press Enter at once, then hold Enter for 3 seconds:
+    actions stay suspended. Choose "Resume actions", then "Suspend actions"
+    during a long drag. Confirm the drag is cancelled and its button released.
+    Wait 2 seconds, then resume with Enter on an empty line. Check "Stop
+    sharing", Ctrl+C and the emergency shortcut while suspended.

@@ -535,8 +535,8 @@ investigate or ask; never invent a rationale.
 
 - **R-ATTACH-11** [test] In an attached session, Enter in the attach terminal
   suspends actions that are enabled or paused. A lone empty line resumes
-  suspended actions once the terminal has had no input for 2 seconds since they
-  became suspended; any other input restarts that delay. Input typed before
+  suspended actions once no other line has been typed in the terminal for 2
+  seconds since they became suspended; any other line restarts that delay. Input typed before
   `Attached:` is discarded. The sharing indicator offers "Suspend actions"
   while actions are not suspended and "Resume actions" while they are.
 

@@ -2343,7 +2343,8 @@ def test_terminal_enter_suspends_and_resumes_actions(
     read_terminal(master, b"Actions suspended")
     # A second Enter at once restarts the resume delay.
     os.write(master, b"\n")
-    assert b"Actions enabled" not in read_for(master, attach.RESUME_DELAY)
+    # The runner may read it a poll interval after this write.
+    assert b"Actions enabled" not in read_for(master, attach.RESUME_DELAY + 0.1)
     assert blocked_state(client) == "suspended"
     assert client.screenshot(tmp_path / "suspended.png") is not None
     os.write(master, b"\n")
@@ -2394,6 +2395,11 @@ def test_terminal_resumes_only_on_a_lone_enter_after_a_quiet_delay() -> None:
         gate.suspend()
         assert press(b"\n", 13.6) == "suspended"
         assert press(b"\n", 15.6) == "enabled"
+        # A burst of lines is read at once, so no leftover line can undo a
+        # resume from the sharing indicator.
+        assert press(b"a\nb\nc\n", 16) == "suspended"
+        gate.resume()
+        assert press(b"", 16.1) == "enabled"
     finally:
         os.close(master)
         os.close(slave)
