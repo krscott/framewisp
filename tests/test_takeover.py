@@ -230,7 +230,11 @@ def test_blocked_round_trips(blocked: Blocked) -> None:
     [
         None,
         {"action_state": "enabled", "retry_after": None},
-        {"action_state": "enabled", "retry_after": 1},
+        {"action_state": "enabled", "retry_after": 1.0},
+        {"action_state": "enabled", "retry_after": 0},
+        {"action_state": "paused", "retry_after": 0.0},
+        {"action_state": "paused", "retry_after": 10**400},
+        {"action_state": "paused", "retry_after": math.nan},
         {"action_state": "suspended", "retry_after": 1},
         {"action_state": "paused", "retry_after": -1},
         {"action_state": "paused", "retry_after": True},

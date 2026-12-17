@@ -3,7 +3,8 @@
 The policy sees only whether physical input occurred and whether any key or
 button is held. Callers pass monotonic times in seconds, observe each input,
 including each release, when it happens, and observe a current sample before
-acting on the resulting state.
+acting on the resulting state. `ActionGate` does this for an attached
+session, with its own clock, and `Blocked` reports why it refused an action.
 """
 
 import math
@@ -100,12 +101,10 @@ class Blocked:
         if retry is None:
             valid = state in ("paused", "suspended")
         else:
-            valid = (
-                isinstance(retry, (int, float))
-                and not isinstance(retry, bool)
-                and math.isfinite(retry)
-                and retry >= 0
-                and (state == "paused" or (state == "enabled" and retry == 0))
+            # NaN fails every comparison.
+            valid = isinstance(retry, float) and (
+                (state == "enabled" and retry == 0.0)
+                or (state == "paused" and 0 < retry < math.inf)
             )
         if not valid:
             raise ValueError(f"Invalid blocked action: {state!r}, {retry!r}.")
@@ -118,7 +117,10 @@ class Blocked:
             return Blocked("suspended", None)
         if state.idle_since is None:
             return Blocked("paused", None)
-        return Blocked("paused", max(0.0, PAUSE_IDLE - (now - state.idle_since)))
+        remaining = PAUSE_IDLE - (now - state.idle_since)
+        return (
+            Blocked("paused", remaining) if remaining > 0 else Blocked("enabled", 0.0)
+        )
 
     @staticmethod
     def parse(raw: object) -> "Blocked":
@@ -143,7 +145,8 @@ class Blocked:
         elif self.retry_after is None:
             state = (
                 "Actions are paused while the user uses the desktop. They resume "
-                f"{PAUSE_IDLE:g} seconds after the user stops."
+                f"{PAUSE_IDLE:g} seconds after the user stops, unless continued use "
+                "suspends them."
             )
         else:
             state = (

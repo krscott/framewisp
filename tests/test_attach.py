@@ -415,7 +415,7 @@ def test_blocking_cancels_drag_and_releases_held_input(
 
 
 # R-TAKEOVER-5, R-INPUT-5
-def test_failed_release_after_blocking_is_reported(
+def test_failed_release_after_blocking_raises_the_release_failure(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     def send(self: DesktopPortal, method: str, signature: str, *values: object) -> None:
