@@ -2305,6 +2305,78 @@ def test_closing_terminal_disconnects(
     assert not (tmp_path / "session/session.json").exists()
 
 
+def read_for(descriptor: int, seconds: float) -> bytes:
+    """Read everything printed within `seconds`."""
+    output = b""
+    deadline = time.monotonic() + seconds
+    while (remaining := deadline - time.monotonic()) > 0:
+        if select.select([descriptor], [], [], remaining)[0]:
+            output += os.read(descriptor, 4096)
+    return output
+
+
+def blocked_state(client: Client) -> str | None:
+    """Click, and return the action state that refused it, if one did."""
+    try:
+        client.click(1, 1)
+    except SessionError as error:
+        assert error.blocked is not None, error
+        return error.blocked.action_state
+    return None
+
+
+# R-ATTACH-11, R-ATTACH-12, R-TAKEOVER-4, R-TAKEOVER-7
+def test_terminal_enter_suspends_and_resumes_actions(
+    tmp_path: Path,
+    terminal_process: tuple[subprocess.Popen[bytes], int],
+) -> None:
+    process, master = terminal_process
+    os.write(master, b"ATTACH\n")
+    wait_file(tmp_path / "waiting")
+    # Enter typed while the user approves the share is not a request.
+    os.write(master, b"\n")
+    (tmp_path / "approve").touch()
+    read_terminal(master, b'choose "Suspend actions"')
+    client = Client(tmp_path / "session")
+    assert blocked_state(client) is None
+    os.write(master, b"\n")
+    read_terminal(master, b"Actions suspended")
+    # Enter typed soon after the suspension, such as a repeated press, cannot
+    # resume actions.
+    time.sleep(0.3)
+    os.write(master, b"\n")
+    assert b"Actions enabled" not in read_for(master, attach.RESUME_DELAY)
+    assert blocked_state(client) == "suspended"
+    assert client.screenshot(tmp_path / "suspended.png") is not None
+    # Buffered lines are one request, so the second Enter cannot suspend again.
+    os.write(master, b"\n\n")
+    printed = read_terminal(master, b"Actions enabled")
+    printed += read_for(master, 0.2)
+    assert b"Actions suspended" not in printed
+    assert blocked_state(client) is None
+    process.send_signal(signal.SIGINT)
+    assert process.wait(timeout=5) == 0
+
+
+# R-ATTACH-11, R-ATTACH-12, R-TAKEOVER-4
+def test_terminal_enter_during_a_pause_suspends_actions(
+    tmp_path: Path,
+    terminal_process: tuple[subprocess.Popen[bytes], int],
+) -> None:
+    process, master = terminal_process
+    os.write(master, b"ATTACH\n")
+    wait_file(tmp_path / "waiting")
+    (tmp_path / "approve").touch()
+    read_terminal(master, b'choose "Suspend actions"')
+    transition(tmp_path, "hold")
+    read_terminal(master, b"Actions paused")
+    os.write(master, b"\n")
+    read_terminal(master, b"Actions suspended")
+    assert blocked_state(Client(tmp_path / "session")) == "suspended"
+    process.send_signal(signal.SIGINT)
+    assert process.wait(timeout=5) == 0
+
+
 def test_stop_sharing_needs_only_standard_library() -> None:
     script = """
 import sys

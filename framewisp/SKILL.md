@@ -674,6 +674,16 @@ works during a Shift gesture. An attached session shares the real pointer and ke
 input can reach any focused app, including one outside the captured monitor.
 Screenshots cover the selected monitor. Attached sessions cannot record.
 
+The user can suspend your actions without ending the share, with Enter in the
+attach terminal or the sharing indicator's menu; only the user can resume them.
+A suspended action fails with "This ACTION action was not sent" or "was cancelled;
+part of it may have reached the desktop". In Python, `SessionError.blocked`
+gives `action_state` and `retry_after` (`None` when it depends on the user).
+Screenshots and streams keep working. Do not retry blindly: the user may have
+changed the desktop, so take a new screenshot before choosing the next action,
+and check the effect of earlier actions before repeating any. While actions stay
+suspended, tell the user what you were about to do and wait for them to resume.
+
 If a click lands at the previous pointer position, stop sending input and
 ask whether the user started the share with `--low-latency`. This shortens
 the wait after pointer movement from 50 ms to 5 ms for clicks. Ask the user

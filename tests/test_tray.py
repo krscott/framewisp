@@ -18,13 +18,19 @@ from test_attach import input_without_bus, request, stub_portal
 
 from framewisp.desktop import stop_sharing
 from framewisp.portal import dispatch_events
+from framewisp.takeover import ActionGate
 from framewisp.tray import (
     ITEM,
     ITEM_PATH,
     MENU,
     MENU_PATH,
+    RESUME,
+    STATE,
+    STOP,
+    SUSPEND,
     WATCHER,
     SharingIndicator,
+    icon_pixmaps,
 )
 
 
@@ -189,6 +195,121 @@ def test_menu_and_active_text(
             "GetAll",
             GLib.Variant("(s)", (ITEM,)),
         )
+
+
+def visible_menu(
+    bus: Gio.DBusConnection, destination: str, menu: str = MENU_PATH
+) -> dict[str, int]:
+    """Map each visible menu item's label to its ID."""
+    layout = call(
+        bus, destination, menu, MENU, "GetLayout", GLib.Variant("(iias)", (0, -1, []))
+    ).unpack()
+    return {
+        properties["label"]: node
+        for node, properties, _children in layout[1][2]
+        if properties["visible"]
+    }
+
+
+def click(
+    bus: Gio.DBusConnection, destination: str, node: int, menu: str = MENU_PATH
+) -> None:
+    call(
+        bus,
+        destination,
+        menu,
+        MENU,
+        "Event",
+        GLib.Variant("(isvu)", (node, "clicked", GLib.Variant("s", ""), 0)),
+    )
+
+
+def title(bus: Gio.DBusConnection, destination: str) -> str:
+    return str(
+        call(
+            bus,
+            destination,
+            ITEM_PATH,
+            "org.freedesktop.DBus.Properties",
+            "Get",
+            GLib.Variant("(ss)", (ITEM, "Title")),
+        ).unpack()[0]
+    )
+
+
+# R-ATTACH-11, R-ATTACH-12, R-TAKEOVER-4
+def test_menu_suspends_and_resumes_actions(
+    buses: tuple[Gio.DBusConnection, Gio.DBusConnection],
+) -> None:
+    item_bus, client = buses
+    destination = item_bus.get_unique_name()
+    assert destination is not None
+    gate = ActionGate()
+    indicator = SharingIndicator(item_bus, Event(), gate)
+    indicator.start()
+    signals: list[str] = []
+    client.signal_subscribe(
+        destination,
+        None,
+        None,
+        None,
+        None,
+        Gio.DBusSignalFlags.NONE,
+        lambda *args: signals.append(args[4]),
+    )
+    try:
+        assert visible_menu(client, destination) == {
+            "Agent actions enabled": STATE,
+            "Suspend actions": SUSPEND,
+            "Stop sharing": STOP,
+        }
+        assert "agent actions enabled" in title(client, destination)
+        click(client, destination, SUSPEND)
+        assert gate.state() == "suspended"
+        indicator.show("suspended")
+        until(lambda: {"LayoutUpdated", "NewIcon", "NewTitle"} <= set(signals))
+        assert visible_menu(client, destination) == {
+            "Agent actions suspended until you resume them": STATE,
+            "Resume actions": RESUME,
+            "Stop sharing": STOP,
+        }
+        assert "agent actions suspended" in title(client, destination)
+        # Each item does one thing, so a click on a menu opened before the
+        # state changed cannot reverse the change.
+        click(client, destination, SUSPEND)
+        assert gate.state() == "suspended"
+        click(client, destination, RESUME)
+        assert gate.state() == "enabled"
+        click(client, destination, RESUME)
+        assert gate.state() == "enabled"
+        # A deliberate suspension replaces a pause; resume cannot end a pause.
+        gate.observe(active=True, held=True)
+        click(client, destination, RESUME)
+        assert gate.state() == "paused"
+        click(client, destination, SUSPEND)
+        assert gate.state() == "suspended"
+        click(client, destination, STATE)
+        assert gate.state() == "suspended"
+        assert not indicator.stop.is_set()
+    finally:
+        indicator.close()
+
+
+# R-ATTACH-12
+def test_each_action_state_has_its_own_icon() -> None:
+    images = {
+        state: Image.frombytes(
+            "RGBA", (32, 32), bytes(pixmap.unpack()[0][2]), "raw", "ARGB"
+        )
+        for state, pixmap in icon_pixmaps().items()
+    }
+    assert len({image.tobytes() for image in images.values()}) == 3
+    # Enabled shows the plain logo; paused adds an amber badge with dark
+    # pause bars, and suspended a red badge with a white bar.
+    assert images["paused"].getpixel((24, 19)) == (245, 166, 35, 255)
+    assert images["paused"].getpixel((21, 24)) == (21, 25, 50, 255)
+    assert images["suspended"].getpixel((24, 19)) == (208, 49, 45, 255)
+    assert images["suspended"].getpixel((21, 24)) == (255, 255, 255, 255)
 
 
 def test_no_host_diagnostic(
@@ -575,11 +696,7 @@ def test_sharing_indicator_stop_ends_desktop_share(
     host = buses[1]
     runner, sender, properties = registered_item(host, start_runner)
     menu = str(properties["Menu"])
-    layout = call(
-        host, sender, menu, MENU, "GetLayout", GLib.Variant("(iias)", (0, -1, []))
-    ).unpack()
-    node, labels, _children = layout[1][2][0]
-    assert labels["label"] == "Stop sharing"
+    node = visible_menu(host, sender, menu)["Stop sharing"]
     assert (tmp_path / "session/session.json").exists()
     try:
         call(
@@ -598,6 +715,27 @@ def test_sharing_indicator_stop_ends_desktop_share(
     assert runner.wait(timeout=5) == 0
     assert (tmp_path / "closed").exists()
     assert not (tmp_path / "session/session.json").exists()
+
+
+# R-ATTACH-11, R-ATTACH-12
+def test_desktop_share_menu_suspends_and_resumes_actions(
+    buses: tuple[Gio.DBusConnection, Gio.DBusConnection],
+    start_runner: Callable[[], subprocess.Popen[bytes]],
+    tmp_path: Path,
+) -> None:
+    host = buses[1]
+    runner, sender, properties = registered_item(host, start_runner)
+    menu = str(properties["Menu"])
+    output = tmp_path / "output"
+    click(host, sender, visible_menu(host, sender, menu)["Suspend actions"], menu)
+    until(lambda: "Actions suspended" in output.read_text())
+    assert "agent actions suspended" in title(host, sender)
+    click(host, sender, visible_menu(host, sender, menu)["Resume actions"], menu)
+    until(lambda: output.read_text().count("Actions enabled") == 2)
+    assert "agent actions enabled" in title(host, sender)
+    assert runner.poll() is None
+    assert stop_sharing() == 0
+    assert runner.wait(timeout=5) == 0
 
 
 @pytest.mark.parametrize("tray", ["no watcher", "no host", "refuses item"])

@@ -1,4 +1,9 @@
-"""The sharing indicator: a StatusNotifierItem and a static D-Bus stop menu."""
+"""The sharing indicator: a StatusNotifierItem and its D-Bus menu.
+
+An attached session's indicator also shows its action state and lets the user
+suspend and resume actions. Each menu item does one thing, so a click on a
+menu opened before the state changed cannot reverse the change.
+"""
 
 # pyright: reportMissingModuleSource=false
 
@@ -9,12 +14,40 @@ from threading import Event
 import gi
 from gi.repository import Gio, GLib
 
+from framewisp.takeover import ActionGate, ActionStateName
+
 WATCHER = "org.kde.StatusNotifierWatcher"
 ITEM = "org.kde.StatusNotifierItem"
 MENU = "com.canonical.dbusmenu"
 ITEM_PATH = "/StatusNotifierItem"
 MENU_PATH = "/Menu"
 LABEL = "framewisp desktop share is active"
+# Menu item IDs. The root is 0.
+STOP, STATE, SUSPEND, RESUME = 1, 2, 3, 4
+STATES: dict[ActionStateName, str] = {
+    "enabled": "Agent actions enabled",
+    "paused": "Agent actions paused while you use the desktop",
+    "suspended": "Agent actions suspended until you resume them",
+}
+# Badges drawn over the logo, in its 128-unit view box, so each action state
+# has its own icon.
+BADGES: dict[ActionStateName, str] = {
+    "enabled": "",
+    "paused": (
+        '<circle cx="96" cy="96" r="30" fill="#f5a623" stroke="#151932" stroke-width="4"/>'
+        '<path d="M88 84V108M104 84V108" stroke="#151932" stroke-width="9"/>'
+    ),
+    "suspended": (
+        '<circle cx="96" cy="96" r="30" fill="#d0312d" stroke="#151932" stroke-width="4"/>'
+        '<path d="M80 96H112" stroke="#ffffff" stroke-width="10"/>'
+    ),
+}
+# Theme icons for when the logo cannot be rendered.
+FALLBACK_ICONS: dict[ActionStateName, str] = {
+    "enabled": "camera-photo",
+    "paused": "media-playback-pause",
+    "suspended": "action-unavailable",
+}
 UNAVAILABLE = (
     "Sharing indicator unavailable: no compatible tray host or registration failed. "
     "Stop with framewisp --stop-sharing (your configured shortcut) or Ctrl+C in this terminal."
@@ -22,7 +55,10 @@ UNAVAILABLE = (
 
 
 def interface_xml(
-    name: str, properties: dict[str, GLib.Variant], methods: dict[str, tuple[str, str]]
+    name: str,
+    properties: dict[str, GLib.Variant],
+    methods: dict[str, tuple[str, str]],
+    signals: dict[str, str],
 ) -> str:
     """Describe the fixed interfaces without duplicating property signatures."""
     entries = [
@@ -35,43 +71,60 @@ def interface_xml(
             for argument in signature.split():
                 args.append(f'<arg type="{argument}" direction="{direction}"/>')
         entries.append(f'<method name="{method}">{"".join(args)}</method>')
+    for signal, signature in signals.items():
+        arguments = "".join(f'<arg type="{arg}"/>' for arg in signature.split())
+        entries.append(f'<signal name="{signal}">{arguments}</signal>')
     return f'<node><interface name="{name}">{"".join(entries)}</interface></node>'
 
 
-def icon_pixmaps() -> GLib.Variant:
-    logo = Path(__file__).with_name("logo-monochrome.svg")
+def icon_pixmaps() -> dict[ActionStateName, GLib.Variant]:
+    """Render the icon of each action state, or no pixmaps without a loader."""
+    pixmaps: dict[ActionStateName, GLib.Variant] = {}
     try:
-        # Keep the stop menu available even without the icon loader.
+        logo = Path(__file__).with_name("logo-monochrome.svg").read_text("utf-8")
+        # Keep the menu available even without the icon loader.
         gi.require_version("GdkPixbuf", "2.0")
         from gi.repository import GdkPixbuf
 
-        icon = GdkPixbuf.Pixbuf.new_from_file_at_scale(str(logo), 32, 32, True)
-    except (ImportError, ValueError, GLib.Error) as error:
+        for state, badge in BADGES.items():
+            svg = logo.replace("</svg>", f"{badge}</svg>").encode()
+            icon = GdkPixbuf.Pixbuf.new_from_stream_at_scale(
+                Gio.MemoryInputStream.new_from_bytes(GLib.Bytes.new(svg)),
+                32,
+                32,
+                True,
+                None,
+            )
+            if icon is None:
+                raise ValueError("the image loader returned no image")
+            # GdkPixbuf supplies RGBA. StatusNotifierItem expects network-order ARGB.
+            rgba = icon.get_pixels()
+            argb = bytearray(len(rgba))
+            argb[0::4] = rgba[3::4]
+            argb[1::4] = rgba[0::4]
+            argb[2::4] = rgba[1::4]
+            argb[3::4] = rgba[2::4]
+            pixmaps[state] = GLib.Variant("a(iiay)", [(32, 32, bytes(argb))])
+    except (ImportError, OSError, ValueError, GLib.Error) as error:
         print(f"Cannot load sharing indicator icon: {error}", file=sys.stderr)
-        icon = None
-    if icon is None:
-        return GLib.Variant("a(iiay)", [])
-
-    # GdkPixbuf supplies RGBA. StatusNotifierItem expects network-order ARGB.
-    rgba = icon.get_pixels()
-    argb = bytearray(len(rgba))
-    argb[0::4] = rgba[3::4]
-    argb[1::4] = rgba[0::4]
-    argb[2::4] = rgba[1::4]
-    argb[3::4] = rgba[2::4]
-    return GLib.Variant("a(iiay)", [(32, 32, bytes(argb))])
+        return {state: GLib.Variant("a(iiay)", []) for state in BADGES}
+    return pixmaps
 
 
 class SharingIndicator:
     """Offer the sharing indicator to the desktop's tray when it has a host.
 
     Every call to the watcher is asynchronous, so an unresponsive watcher cannot
-    block input cancellation or the foreground-terminal check.
+    block input cancellation or the foreground-terminal check. With a gate, the
+    indicator offers suspend and resume; `show` displays the action state.
     """
 
-    def __init__(self, bus: Gio.DBusConnection, stop: Event):
+    def __init__(
+        self, bus: Gio.DBusConnection, stop: Event, gate: ActionGate | None = None
+    ):
         self.bus = bus
         self.stop = stop
+        self.gate = gate
         self.objects: list[int] = []
         self.watch = 0
         self.proxy: Gio.DBusProxy | None = None
@@ -80,7 +133,8 @@ class SharingIndicator:
         self.registering = False
         self.generation = 0
         self.available: bool | None = None
-        pixmaps = icon_pixmaps()
+        self.icons = icon_pixmaps()
+        self.revision = 1
         self.properties = {
             ITEM: {
                 "Category": GLib.Variant("s", "SystemServices"),
@@ -88,19 +142,14 @@ class SharingIndicator:
                 "Title": GLib.Variant("s", LABEL),
                 "Status": GLib.Variant("s", "Active"),
                 "WindowId": GLib.Variant("u", 0),
-                "IconName": GLib.Variant(
-                    "s", "" if pixmaps.n_children() else "camera-photo"
-                ),
-                "IconPixmap": pixmaps,
+                "IconName": GLib.Variant("s", ""),
+                "IconPixmap": self.icons["enabled"],
                 "OverlayIconName": GLib.Variant("s", ""),
                 "OverlayIconPixmap": GLib.Variant("a(iiay)", []),
                 "AttentionIconName": GLib.Variant("s", ""),
                 "AttentionIconPixmap": GLib.Variant("a(iiay)", []),
                 "AttentionMovieName": GLib.Variant("s", ""),
-                "ToolTip": GLib.Variant(
-                    "(sa(iiay)ss)",
-                    ("", pixmaps.unpack(), LABEL, "Open the menu to stop sharing."),
-                ),
+                "ToolTip": GLib.Variant("(sa(iiay)ss)", ("", [], "", "")),
                 "ItemIsMenu": GLib.Variant("b", True),
                 "Menu": GLib.Variant("o", MENU_PATH),
             },
@@ -111,11 +160,63 @@ class SharingIndicator:
                 "IconThemePath": GLib.Variant("as", []),
             },
         }
-        self.menu_properties = {
-            "label": GLib.Variant("s", "Stop sharing"),
-            "enabled": GLib.Variant("b", True),
-            "visible": GLib.Variant("b", True),
-        }
+
+        def item(label: str, enabled: bool = True) -> dict[str, GLib.Variant]:
+            return {
+                "label": GLib.Variant("s", label),
+                "enabled": GLib.Variant("b", enabled),
+                "visible": GLib.Variant("b", True),
+            }
+
+        # Menu items in display order. Only an attached session has actions.
+        self.items = {STOP: item("Stop sharing")}
+        if gate is not None:
+            self.items = {
+                STATE: item("", enabled=False),
+                SUSPEND: item("Suspend actions"),
+                RESUME: item("Resume actions"),
+                **self.items,
+            }
+        self.display("enabled")
+
+    def display(self, state: ActionStateName) -> None:
+        """Set the properties that show the action state, without signals."""
+        icon = self.icons[state]
+        item = self.properties[ITEM]
+        item["IconPixmap"] = icon
+        item["IconName"] = GLib.Variant(
+            "s", "" if icon.n_children() else FALLBACK_ICONS[state]
+        )
+        title, hint = LABEL, "Open the menu to stop sharing."
+        if self.gate is not None:
+            title = f"{LABEL}: {STATES[state].lower()}"
+            action = "resume" if state == "suspended" else "suspend"
+            hint = f"Open the menu to {action} agent actions or stop sharing."
+            self.items[STATE]["label"] = GLib.Variant("s", STATES[state])
+            self.items[SUSPEND]["visible"] = GLib.Variant("b", state != "suspended")
+            self.items[RESUME]["visible"] = GLib.Variant("b", state == "suspended")
+        item["Title"] = GLib.Variant("s", title)
+        item["ToolTip"] = GLib.Variant("(sa(iiay)ss)", ("", icon.unpack(), title, hint))
+
+    def show(self, state: ActionStateName) -> None:
+        """Display a new action state and tell the host to refresh it."""
+        self.display(state)
+        if not self.objects:
+            return
+        self.revision += 1
+        try:
+            for signal in ("NewIcon", "NewTitle", "NewToolTip"):
+                self.bus.emit_signal(None, ITEM_PATH, ITEM, signal, None)
+            self.bus.emit_signal(
+                None,
+                MENU_PATH,
+                MENU,
+                "LayoutUpdated",
+                GLib.Variant("(ui)", (self.revision, 0)),
+            )
+        except GLib.Error as error:
+            # The share is ending; the terminal still announces the state.
+            print(f"Cannot update the sharing indicator: {error}", file=sys.stderr)
 
     def start(self) -> None:
         methods = {
@@ -135,9 +236,13 @@ class SharingIndicator:
                 "AboutToShowGroup": ("ai", "ai ai"),
             },
         }
+        signals = {
+            ITEM: {"NewIcon": "", "NewTitle": "", "NewToolTip": ""},
+            MENU: {"LayoutUpdated": "u i"},
+        }
         for name, path in [(ITEM, ITEM_PATH), (MENU, MENU_PATH)]:
             info = Gio.DBusNodeInfo.new_for_xml(
-                interface_xml(name, self.properties[name], methods[name])
+                interface_xml(name, self.properties[name], methods[name], signals[name])
             ).interfaces[0]
             self.objects.append(
                 self.bus.register_object(path, info, self.method, self.property, None)
@@ -273,15 +378,24 @@ class SharingIndicator:
         properties = (
             {"children-display": GLib.Variant("s", "submenu")}
             if node == 0
-            else self.menu_properties
+            else self.items[node]
         )
         return {
             key: value for key, value in properties.items() if not names or key in names
         }
 
+    def known(self, node: int) -> bool:
+        return node == 0 or node in self.items
+
     def event(self, node: int, event: str) -> None:
-        if node == 1 and event == "clicked":
+        if event != "clicked":
+            return
+        if node == STOP:
             self.stop.set()
+        elif self.gate is not None and node == SUSPEND:
+            self.gate.suspend()
+        elif self.gate is not None and node == RESUME:
+            self.gate.resume()
 
     def method(
         self,
@@ -300,19 +414,27 @@ class SharingIndicator:
         result: GLib.Variant | None = None
         if method == "GetLayout":
             parent, depth, names = args
-            if parent not in (0, 1):
+            if not self.known(parent):
                 invocation.return_dbus_error(
                     "com.canonical.dbusmenu.Error.InvalidMenuItem", "Unknown menu item"
                 )
                 return
             children = (
-                [GLib.Variant("(ia{sv}av)", (1, self.node_properties(1, names), []))]
+                [
+                    GLib.Variant(
+                        "(ia{sv}av)", (node, self.node_properties(node, names), [])
+                    )
+                    for node in self.items
+                ]
                 if parent == 0 and depth != 0
                 else []
             )
             result = GLib.Variant(
                 "(u(ia{sv}av))",
-                (1, (parent, self.node_properties(parent, names), children)),
+                (
+                    self.revision,
+                    (parent, self.node_properties(parent, names), children),
+                ),
             )
         elif method == "GetGroupProperties":
             nodes, names = args
@@ -321,14 +443,14 @@ class SharingIndicator:
                 (
                     [
                         (node, self.node_properties(node, names))
-                        for node in (nodes or [0, 1])
-                        if node in (0, 1)
+                        for node in (nodes or [0, *self.items])
+                        if self.known(node)
                     ],
                 ),
             )
         elif method == "GetProperty":
             node, name = args
-            properties = self.node_properties(node, []) if node in (0, 1) else {}
+            properties = self.node_properties(node, []) if self.known(node) else {}
             if name not in properties:
                 invocation.return_dbus_error(
                     "com.canonical.dbusmenu.Error.InvalidProperty",
@@ -341,7 +463,7 @@ class SharingIndicator:
         elif method == "EventGroup":
             errors: list[int] = []
             for node, event, _data, _timestamp in args[0]:
-                if node not in (0, 1):
+                if not self.known(node):
                     errors.append(node)
                 else:
                     self.event(node, event)
@@ -350,7 +472,7 @@ class SharingIndicator:
             result = GLib.Variant("(b)", (False,))
         elif method == "AboutToShowGroup":
             result = GLib.Variant(
-                "(aiai)", ([], [node for node in args[0] if node not in (0, 1)])
+                "(aiai)", ([], [node for node in args[0] if not self.known(node)])
             )
         invocation.return_value(result)
 
