@@ -2386,20 +2386,20 @@ def test_terminal_resumes_only_on_a_lone_enter_after_a_quiet_delay() -> None:
         for at in (2, 3.5, 5):
             assert press(b"\n", at) == "suspended"
         assert press(b"\x04", 6.5) == "suspended"
+        assert press(b"\n", 8) == "suspended"
         # After the delay, neither text nor a burst of lines resumes.
-        assert press(b"resume\n", 9) == "suspended"
-        assert press(b"\nhello\n", 11.5) == "suspended"
-        assert press(b"", 11.5) == "suspended"
-        assert press(b"\n", 13.5) == "enabled"
+        assert press(b"resume\n", 10) == "suspended"
+        assert press(b"\nhello\n", 12) == "suspended"
+        assert press(b"\n", 14) == "enabled"
         # A suspension straight after a resume starts a fresh delay.
         gate.suspend()
-        assert press(b"\n", 13.6) == "suspended"
-        assert press(b"\n", 15.6) == "enabled"
+        assert press(b"\n", 14.1) == "suspended"
+        assert press(b"\n", 16.1) == "enabled"
         # A burst of lines is read at once, so no leftover line can undo a
         # resume from the sharing indicator.
-        assert press(b"a\nb\nc\n", 16) == "suspended"
+        assert press(b"a\nb\nc\n", 17) == "suspended"
         gate.resume()
-        assert press(b"", 16.1) == "enabled"
+        assert press(b"", 17.1) == "enabled"
     finally:
         os.close(master)
         os.close(slave)

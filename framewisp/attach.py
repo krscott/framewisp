@@ -596,6 +596,12 @@ def _share_desktop(
     def request_stop(signum: int, frame: FrameType | None) -> None:
         stop.set()
 
+    def check_terminal() -> None:
+        if terminal is not None and not foreground_terminal(terminal):
+            raise RuntimeError(
+                "This session's terminal is no longer in the foreground; disconnecting."
+            )
+
     def announce_ready() -> None:
         ready.set()
         label = "Teaching session ready" if teaching is not None else "Attached"
@@ -824,19 +830,15 @@ def _share_desktop(
                         except GLib.Error:
                             indicator.close()
                             print(UNAVAILABLE, file=sys.stderr, flush=True)
+                        # Neither admit actions nor flush input once the
+                        # terminal belongs to another job.
+                        check_terminal()
                         if teaching is None:
-                            # Flush input only while this runner owns the
-                            # terminal; otherwise the loop below disconnects.
-                            if terminal is not None and foreground_terminal(terminal):
+                            if terminal is not None:
                                 control = TerminalControl(terminal, gate)
                             announce_ready()
                         while not stop.wait(0.02):
-                            if terminal is not None and not foreground_terminal(
-                                terminal
-                            ):
-                                raise RuntimeError(
-                                    "This session's terminal is no longer in the foreground; disconnecting."
-                                )
+                            check_terminal()
                             if guard is not None and guard.poll() is not None:
                                 raise RuntimeError(
                                     "The X11 input release helper exited; disconnecting."
