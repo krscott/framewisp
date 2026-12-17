@@ -533,11 +533,29 @@ investigate or ask; never invent a rationale.
   Rationale: The portal can acknowledge motion before the desktop applies it.
   Even a low-latency click needs time for the pointer to reach its target.
 
+- **R-ATTACH-11** [test] In an attached session, Enter in the attach terminal
+  suspends actions that are enabled or paused. A lone empty line resumes
+  suspended actions once no other line or Ctrl+D has been typed in the terminal
+  for 2 seconds since they became suspended; either restarts that delay. Input
+  typed before `Attached:` is discarded. The sharing indicator offers "Suspend
+  actions" while actions are not suspended and "Resume actions" while they are.
+
+  Rationale: The user can hold the agent off from either place. A repeated
+  keypress, or input still arriving from a cancelled action, must not undo a
+  suspension.
+
+- **R-ATTACH-12** [test] The attach terminal announces each change of action
+  state, and the sharing indicator shows the current action state with its own
+  icon and label.
+
+  Rationale: The user must know whether the agent can act without inferring it
+  from the agent's behaviour.
+
 ## Takeovers (TAKEOVER)
 
-TODO: Nothing sends activity reports or the user's suspend and resume to an
-attached session yet, so tests simulate them. Remove this note when an attached
-session receives them and its tests cover each requirement.
+TODO: Nothing sends activity reports to an attached session yet, so tests
+simulate takeovers and pauses. Remove this note when an attached session
+receives activity reports and its tests cover each requirement.
 
 - **R-TAKEOVER-1** [test] Physical input while actions are enabled is a
   takeover, which pauses the attached session's actions or, under

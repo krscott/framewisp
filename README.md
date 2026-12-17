@@ -367,7 +367,10 @@ It refuses to switch into or out of a desktop share or follow a replacement
 share. Create a new client for a new share. Teaching sessions allow only
 screenshots. Clicks and desktop screenshots have a 15-second socket timeout.
 On a session failure, catch `framewisp.errors.SessionError`. A failed click
-may already have reached the app, so avoid automatically retrying it.
+may already have reached the app, so avoid automatically retrying it. When an
+attached session blocks an action, its `blocked` attribute gives the
+`action_state` and `retry_after` seconds, or `None` when only the user can
+resume actions.
 
 See the [click latency benchmark](docs/input-latency.md#click-to-visible-change)
 to compare the client with separate CLI invocations.
@@ -564,6 +567,20 @@ the dialog again. Test your binding before handing control to an agent.
 While the agent holds Shift, Ctrl+C in the attach terminal arrives as
 Ctrl+Shift+C, which many terminals treat as copy. Use the Shift shortcut or the
 sharing indicator instead.
+
+To hold the agent off without ending the desktop share, press Enter in the
+attach terminal or choose "Suspend actions" in the sharing indicator. Framewisp
+cancels the action in progress, releases the keys and buttons it holds, and
+refuses agent input until you press Enter again or choose "Resume actions".
+Agents can still take screenshots and stream, and every stop method still works.
+Only Enter on an empty line resumes, and only 2 seconds after the suspension
+and any earlier line in that terminal, so a repeated or held Enter cannot
+resume actions. Input typed before `Attached:` is ignored, and from then until
+the share ends Ctrl+S does not pause that terminal's output. The terminal
+announces each change, and the indicator's icon and menu show whether actions
+are enabled or suspended. Agents have no command to resume actions. Framewisp
+does not yet notice your own keyboard and mouse use, so suspend actions before
+you work on the shared desktop.
 
 ### X11 desktops
 
