@@ -4,9 +4,12 @@ TODO: No desktop share observes physical input yet, and no live GNOME Xorg
 desktop has been checked. Remove this note when an attached session on GNOME
 Xorg applies takeovers from it and has been checked there.
 
-`framewisp.xorg_physical_input` reduces an Xorg display's input to the samples
-the takeover policy observes (R-TAKEOVER-5 to R-TAKEOVER-7). It runs as an
-ordinary X client, without root access or extra permissions.
+`framewisp.xorg_physical_input` reduces an Xorg display's input to samples
+that say only whether physical input occurred and whether a key, button or
+touch is held (R-TAKEOVER-9 to R-TAKEOVER-11). They are not activity reports:
+an attached session is to receive only the reports that `framewisp.activity`
+coalesces from them (R-TAKEOVER-8). The detector runs as an ordinary X client,
+without root access or extra permissions.
 
 It listens for XInput 2.2 raw events on the root window from every device,
 which the server delivers even while another client grabs input. It keeps the

@@ -15,11 +15,12 @@ from typing import Literal, TypeGuard, TypeVar, cast, get_args
 from framewisp.errors import SOCKET_ACCESS_HINT, SessionError
 from framewisp.finalization import CaptionOptions
 from framewisp.layout import ConsolePanel
+from framewisp.takeover import Blocked
 
 # The version of what a session command and a runner exchange: session metadata,
 # requests and replies. A session command refuses a session that publishes
 # another value, so bump it in any change to their fields or meaning.
-COMMAND_PROTOCOL = 15
+COMMAND_PROTOCOL = 16
 MAX_REQUEST_BYTES = 1024 * 1024
 # Time to send the initial session request, including a stream subscription.
 REQUEST_SECONDS = 2.0
@@ -356,7 +357,12 @@ def desktop_command(
             raise SessionError(disconnected(session.kind), returncode=1)
         result = json.loads(line)
         if result["error"] or result["status"] != 0:
-            raise SessionError(result["error"] or f"{command} failed", returncode=1)
+            blocked = result["blocked"]
+            raise SessionError(
+                result["error"] or f"{command} failed",
+                returncode=1,
+                blocked=None if blocked is None else Blocked.parse(blocked),
+            )
         if session.kind == "attached" and command == "screenshot":
             return AttachedScreenshot(**result["data"])
         return None

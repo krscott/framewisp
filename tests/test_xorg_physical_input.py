@@ -178,7 +178,7 @@ def idle(sample: InputSample | Unavailable) -> bool:
     return sampled(sample) == (False, False)
 
 
-# R-TAKEOVER-5
+# R-TAKEOVER-9
 def test_physical_keys_and_buttons_count_at_once(
     devices: XvfbDevices,
 ) -> None:
@@ -195,7 +195,7 @@ def test_physical_keys_and_buttons_count_at_once(
         assert idle(source.read())
 
 
-# R-TAKEOVER-5
+# R-TAKEOVER-9
 def test_physical_input_held_before_observing_counts_as_held(
     devices: XvfbDevices,
 ) -> None:
@@ -209,7 +209,7 @@ def test_physical_input_held_before_observing_counts_as_held(
         assert sampled(source.read()) == (True, False)
 
 
-# R-TAKEOVER-5
+# R-TAKEOVER-9
 def test_physical_motion_counts_after_5_pixels(devices: XvfbDevices) -> None:
     with opened() as source:
         devices.move(3, 0)
@@ -229,7 +229,7 @@ def test_disabling_a_device_drops_its_held_input(devices: XvfbDevices) -> None:
         assert not sampled(source.read())[1]
 
 
-# R-TAKEOVER-5
+# R-TAKEOVER-9
 def test_xtest_input_is_not_physical_input(
     holder: None, applied: list[DeviceEvent]
 ) -> None:
@@ -262,7 +262,7 @@ def test_xtest_input_is_not_physical_input(
     }
 
 
-# R-TAKEOVER-5
+# R-TAKEOVER-9
 def test_devices_added_later_are_classified(
     xvfb_display: str, applied: list[DeviceEvent]
 ) -> None:
@@ -285,7 +285,7 @@ def test_devices_added_later_are_classified(
         assert {e.device_id for e in added} <= removed
 
 
-# R-TAKEOVER-6
+# R-TAKEOVER-10
 def test_lost_server_makes_physical_input_unavailable(
     xvfb_server: subprocess.Popen[bytes],
 ) -> None:
@@ -299,14 +299,14 @@ def test_lost_server_makes_physical_input_unavailable(
         assert source.fileno() >= 0
 
 
-# R-TAKEOVER-6
+# R-TAKEOVER-10
 def test_missing_display_is_unavailable() -> None:
     result = XorgPhysicalInput.open(":framewisp-missing")
     assert isinstance(result, Unavailable)
     assert "Could not connect" in result.reason
 
 
-# R-TAKEOVER-6
+# R-TAKEOVER-10
 @pytest.mark.integration
 def test_xwayland_is_unavailable(tmp_path: Path) -> None:
     probe = (

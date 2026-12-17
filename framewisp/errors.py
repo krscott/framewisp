@@ -9,6 +9,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import cast
 
+from framewisp.takeover import Blocked
+
 
 class SessionError(RuntimeError):
     """An expected operational failure that the CLI can report without a traceback."""
@@ -20,9 +22,12 @@ class SessionError(RuntimeError):
         returncode: int | None = None,
         input_message: str | None = None,
         unreachable: bool = False,
+        blocked: Blocked | None = None,
     ):
         super().__init__(message)
         self.returncode = returncode
+        # Why an attached session refused or cancelled an action.
+        self.blocked = blocked
         # Only supply diagnostics constructed without literal or encoded input.
         self.input_message = input_message
         self.unreachable = unreachable

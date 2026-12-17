@@ -89,13 +89,20 @@ What limits a user to one desktop share at a time.
 _Avoid_: desktop lease, desktop reservation
 
 **Sharing indicator**:
-The item in the desktop's tray that shows a desktop share is active and can end it.
+The item in the desktop's tray that shows a desktop share is active and can
+end it. For an **attached session**, it also shows the **action state** and
+can suspend and resume actions.
 _Avoid_: tray item, tray icon
 
 **Physical input**:
 Input from the user's own keyboard, pointer and touch devices, as opposed to
 **actions**.
 _Avoid_: user input, manual input
+
+**Activity report**:
+What an **attached session** learns of **physical input**: that some occurred
+by a given time, and whether a key or button is held then.
+_Avoid_: input event
 
 **Action state**:
 Whether an **attached session** may send **actions** now: enabled, paused or
@@ -113,6 +120,11 @@ stops for a while.
 **Suspension**:
 The **action state** that only the user's explicit resume ends.
 _Avoid_: pause (for a suspension), stop
+
+**Blocked action**:
+An **action** that an **attached session** refuses or cancels because actions
+are paused or suspended, or have been since it was requested.
+_Avoid_: interrupted action
 
 ### Input and batches
 

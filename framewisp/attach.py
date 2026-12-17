@@ -13,6 +13,7 @@ import signal
 import socket
 import subprocess
 import sys
+import termios
 import time
 import traceback
 import uuid
@@ -55,6 +56,7 @@ from framewisp.release_guard import (
 )
 from framewisp.sessions import create_session_dir
 from framewisp.stream_server import StreamServer
+from framewisp.takeover import PAUSE_IDLE, ActionGate, ActionStateName, Blocked
 from framewisp.teaching import Teaching
 from framewisp.tray import UNAVAILABLE, SharingIndicator
 
@@ -135,15 +137,37 @@ def caller_gone(connection: socket.socket) -> bool:
     return bool(poll.poll(0))
 
 
+class ActionBlocked(Exception):
+    """The action state refuses further input from a command."""
+
+    def __init__(self, blocked: Blocked) -> None:
+        super().__init__(blocked)
+        self.blocked = blocked
+
+
+def unblocked() -> None:
+    """The action state never refuses a command that sends no input."""
+
+
 class AttachedInput:
     """The input one command holds on the desktop while its caller waits."""
 
-    def __init__(self, geometry: AttachedGeometry, gone: Callable[[], bool]) -> None:
+    def __init__(
+        self,
+        geometry: AttachedGeometry,
+        gone: Callable[[], bool],
+        blocked: Callable[[], Blocked | None],
+    ) -> None:
         self.geometry = geometry
         self.portal = geometry.portal
         self.display: AttachedScreenshot | None = None
         self.stop = self.portal.stop
         self.gone = gone
+        # Checked before each input and while waiting, so a pause or
+        # suspension cancels the command and `perform` releases what it holds.
+        self.blocked = blocked
+        # Whether any input may have reached the desktop.
+        self.sent = False
         self.keys: list[int] = []
         self.buttons: set[int] = set()
 
@@ -153,30 +177,35 @@ class AttachedInput:
             remaining = max(0, deadline - time.monotonic())
             if self.stop.wait(min(remaining, 0.02)) or self.gone():
                 raise InterruptedError(COMMAND_CANCELLED)
+            blocked = self.blocked()
+            if blocked is not None:
+                raise ActionBlocked(blocked)
             if self.display is not None:
                 self.geometry.check_current(self.display)
             if not remaining:
                 return
 
-    def key(self, code: int, pressed: bool) -> None:
+    def send(self, method: str, signature: str, *values: object) -> None:
         self.wait()
-        self.portal.input("NotifyKeyboardKeycode", "iu", code, int(pressed))
+        self.sent = True
+        self.portal.input(method, signature, *values)
+
+    def key(self, code: int, pressed: bool) -> None:
+        self.send("NotifyKeyboardKeycode", "iu", code, int(pressed))
         if pressed:
             self.keys.append(code)
         else:
             self.keys.remove(code)
 
     def button(self, name: str, pressed: bool) -> None:
-        self.wait()
         number = BUTTONS[name]
-        self.portal.input("NotifyPointerButton", "iu", number, int(pressed))
+        self.send("NotifyPointerButton", "iu", number, int(pressed))
         (self.buttons.add if pressed else self.buttons.discard)(number)
 
     def move(self, x: int, y: int) -> None:
-        self.wait()
         assert self.display is not None and self.portal.size is not None
         portal_width, portal_height = self.portal.size
-        self.portal.input(
+        self.send(
             "NotifyPointerMotionAbsolute",
             "udd",
             self.portal.node,
@@ -260,16 +289,15 @@ class AttachedInput:
                 axis = 0 if direction in {"up", "down"} else 1
                 sign = -1 if direction in {"up", "left"} else 1
                 for _ in range(p["ticks"]):
-                    self.wait()
-                    self.portal.input("NotifyPointerAxisDiscrete", "ui", axis, sign)
+                    self.send("NotifyPointerAxisDiscrete", "ui", axis, sign)
             elif action == "type":
                 for index, character in enumerate(p["text"]):
                     if index:
                         self.wait(p["interval"])
                     code = ord(character)
                     symbol = code if code <= 255 else 0x01000000 | code
-                    self.wait()
-                    self.portal.input("NotifyKeyboardKeysym", "iu", symbol, 1)
+                    self.send("NotifyKeyboardKeysym", "iu", symbol, 1)
+                    # Release at once: a block must not leave the keysym held.
                     self.portal.input("NotifyKeyboardKeysym", "iu", symbol, 0)
             elif action == "key":
                 chord = physical_keys(p["chord"])
@@ -357,6 +385,106 @@ def foreground_terminal(descriptor: int) -> bool:
         return os.isatty(descriptor) and os.tcgetpgrp(descriptor) == os.getpgrp()
     except OSError:
         return False
+
+
+# Seconds without a line typed in the terminal, after actions become suspended,
+# before Enter can resume them. A line or Ctrl+D sooner, such as a repeated or
+# held Enter or input still arriving from a cancelled action, restarts the
+# delay. It exceeds common key-repeat delays, so a held Enter keeps restarting
+# it.
+RESUME_DELAY = 2.0
+ANNOUNCEMENTS: dict[ActionStateName, str] = {
+    "enabled": (
+        "Actions enabled: agents can send input. Press Enter here or choose "
+        '"Suspend actions" in the sharing indicator to suspend them.'
+    ),
+    "paused": (
+        "Actions paused while you use the desktop; they resume "
+        f"{PAUSE_IDLE:g} seconds after you stop. Press Enter here or choose "
+        '"Suspend actions" in the sharing indicator to suspend them.'
+    ),
+    "suspended": (
+        "Actions suspended: agents can still view the desktop but cannot send input. "
+        f"To resume, stop typing here for {RESUME_DELAY:g} seconds, then press Enter "
+        'on an empty line, or choose "Resume actions" in the sharing indicator.'
+    ),
+}
+
+
+class TerminalControl:
+    """Enter in the attach terminal suspends actions, or resumes a suspension.
+
+    Any line suspends actions. Only a lone empty line resumes them, and only
+    after RESUME_DELAY seconds without another line or Ctrl+D since they
+    became suspended. It turns off XON/XOFF flow control until close().
+    """
+
+    def __init__(
+        self,
+        terminal: int,
+        gate: ActionGate,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self.terminal = terminal
+        self.gate = gate
+        self.clock = clock
+        # When Enter may resume a suspension, or None while not suspended.
+        self.resumable: float | None = None
+        # Whether close() turns XON/XOFF flow control back on.
+        self.ixon = False
+        try:
+            # Input typed before the desktop share started is not a request.
+            termios.tcflush(terminal, termios.TCIFLUSH)
+            # Without XON/XOFF flow control, Ctrl+S cannot stop output, and so
+            # cannot block the loop that runs the controls when it prints.
+            # Turning it off also restarts output already stopped.
+            mode = termios.tcgetattr(terminal)
+            self.ixon = bool(mode[0] & termios.IXON)
+            mode[0] &= ~termios.IXON
+            termios.tcsetattr(terminal, termios.TCSANOW, mode)
+        except termios.error:
+            pass  # The foreground check reports a lost terminal.
+
+    def close(self) -> None:
+        # Another foreground job owns the terminal's settings.
+        if not (self.ixon and foreground_terminal(self.terminal)):
+            return
+        try:
+            mode = termios.tcgetattr(self.terminal)
+            mode[0] |= termios.IXON
+            termios.tcsetattr(self.terminal, termios.TCSANOW, mode)
+        except termios.error:
+            pass
+
+    def readable(self) -> bool:
+        return bool(select.select([self.terminal], [], [], 0)[0])
+
+    def poll(self, state: ActionStateName) -> None:
+        now = self.clock()
+        if state != "suspended":
+            self.resumable = None
+        elif self.resumable is None:
+            self.resumable = now + RESUME_DELAY
+        # The terminal is in canonical mode, so each read returns one complete
+        # line, or nothing for Ctrl+D; unfinished lines are not seen. Read
+        # every pending line, so none is left to act after a later change.
+        lines: list[bytes] = []
+        try:
+            while len(lines) < 64 and self.readable():
+                lines.append(os.read(self.terminal, 4096))
+        except OSError:
+            return  # The foreground check reports a lost terminal.
+        if not lines:
+            return
+        if self.resumable is None:
+            if any(b"\n" in line for line in lines):
+                self.gate.suspend()
+                self.resumable = now + RESUME_DELAY
+        elif now >= self.resumable and lines == [b"\n"]:
+            self.gate.resume()
+            self.resumable = None
+        else:
+            self.resumable = now + RESUME_DELAY
 
 
 def attach_session(
@@ -475,6 +603,7 @@ def _share_desktop(
     indicator: SharingIndicator | None = None
     guard: subprocess.Popen[bytes] | None = None
     share_token = uuid.uuid4().hex
+    gate = ActionGate()
     kind: DesktopKind = "attached" if teaching is None else "teaching"
     metadata_path = session_dir / "session.json"
     wrote_metadata = False
@@ -482,9 +611,17 @@ def _share_desktop(
     shared = False
     # Why a started share ended, for the summary printed when it stops.
     reasons: list[str] = []
+    control: TerminalControl | None = None
+    shown: ActionStateName = "enabled"
 
     def request_stop(signum: int, frame: FrameType | None) -> None:
         stop.set()
+
+    def check_terminal() -> None:
+        if terminal is not None and not foreground_terminal(terminal):
+            raise RuntimeError(
+                "This session's terminal is no longer in the foreground; disconnecting."
+            )
 
     def announce_ready() -> None:
         ready.set()
@@ -493,21 +630,37 @@ def _share_desktop(
             f"{label}: {session_dir}. Press Ctrl+C here to stop; framewisp --stop-sharing is the emergency stop for whichever session is sharing.",
             flush=True,
         )
+        if teaching is None:
+            print(ANNOUNCEMENTS["enabled"], flush=True)
 
     previous = {
         sig: signal.signal(sig, request_stop)
         for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGTSTP)
     }
+    # A background read of the terminal then fails, and a flush proceeds,
+    # instead of stopping the runner; the foreground check ends the share.
+    previous |= {
+        sig: signal.signal(sig, signal.SIG_IGN)
+        for sig in (signal.SIGTTIN, signal.SIGTTOU)
+    }
 
-    def handle(connection: socket.socket) -> None:
+    def handle(
+        connection: socket.socket, admitted: Callable[[], Blocked | None]
+    ) -> None:
         assert portal is not None
-        inputs = AttachedInput(geometry, lambda: caller_gone(connection))
         data: dict[str, object] | None = None
         with connection:
 
-            def answer(status: int, error: str | None) -> None:
+            def answer(
+                status: int, error: str | None, blocked: Blocked | None = None
+            ) -> None:
                 try:
-                    result = {"status": status, "error": error, "data": data}
+                    result = {
+                        "status": status,
+                        "error": error,
+                        "data": data,
+                        "blocked": None if blocked is None else asdict(blocked),
+                    }
                     connection.sendall((json.dumps(result) + "\n").encode())
                 except OSError:
                     pass
@@ -544,6 +697,11 @@ def _share_desktop(
                 if isinstance(request, Path)
                 else "teach-note" if isinstance(request, str) else request.action
             )
+            inputs = AttachedInput(
+                geometry,
+                lambda: caller_gone(connection),
+                admitted if isinstance(request, InputAction) else unblocked,
+            )
 
             def failed(failure: BaseException) -> str:
                 """Classify a failure while holding the command's lock, if it took one.
@@ -552,6 +710,8 @@ def _share_desktop(
                 a failure stops it; a lesson's lock keeps its final status from
                 being chosen before a note's failure is recorded."""
                 assert portal is not None
+                if isinstance(failure, ActionBlocked):
+                    return failure.blocked.message(command, sent=inputs.sent)
                 if isinstance(failure, (ValueError, TimeoutError)):
                     return input_error(command, failure)
                 # A stop closes the portal under a running command, which is then
@@ -585,8 +745,9 @@ def _share_desktop(
                 if isinstance(request, str) and teaching is not None
                 else lock
             )
-            status, error, locked = 0, None, False
+            status, error, blocked, locked = 0, None, None, False
             try:
+                inputs.wait()
                 while not (locked := held.acquire(timeout=0.05)):
                     inputs.wait()
                 inputs.wait()
@@ -601,10 +762,12 @@ def _share_desktop(
                     inputs.perform(request)
             except BaseException as failure:
                 status, error = 1, failed(failure)
+                if isinstance(failure, ActionBlocked):
+                    blocked = failure.blocked
             finally:
                 if locked:
                     held.release()
-            answer(status, error)
+            answer(status, error, blocked)
 
     def serve(listener: socket.socket, emergency: socket.socket) -> None:
         try:
@@ -615,7 +778,11 @@ def _share_desktop(
                     if endpoint is emergency:
                         connection.close()
                         continue
-                    worker = Thread(target=handle, args=(connection,), daemon=True)
+                    # Admit on arrival, so a pause or suspension while the
+                    # request is read or waits for the input lock refuses it.
+                    worker = Thread(
+                        target=handle, args=(connection, gate.admit()), daemon=True
+                    )
                     workers[:] = [thread for thread in workers if thread.is_alive()]
                     workers.append(worker)
                     worker.start()
@@ -676,21 +843,23 @@ def _share_desktop(
                             )
                         if stop.is_set():
                             raise portal.interruption("Stopped while starting.")
-                        indicator = SharingIndicator(portal.bus, stop)
+                        indicator = SharingIndicator(
+                            portal.bus, stop, gate if teaching is None else None
+                        )
                         try:
                             indicator.start()
                         except GLib.Error:
                             indicator.close()
                             print(UNAVAILABLE, file=sys.stderr, flush=True)
+                        # Neither admit actions nor flush input once the
+                        # terminal belongs to another job.
+                        check_terminal()
                         if teaching is None:
+                            if terminal is not None:
+                                control = TerminalControl(terminal, gate)
                             announce_ready()
                         while not stop.wait(0.02):
-                            if terminal is not None and not foreground_terminal(
-                                terminal
-                            ):
-                                raise RuntimeError(
-                                    "This session's terminal is no longer in the foreground; disconnecting."
-                                )
+                            check_terminal()
                             if guard is not None and guard.poll() is not None:
                                 raise RuntimeError(
                                     "The X11 input release helper exited; disconnecting."
@@ -698,7 +867,15 @@ def _share_desktop(
                             dispatch_events()
                             if stop.is_set():
                                 break
-                            if teaching is not None:
+                            if teaching is None:
+                                state = gate.state()
+                                if state != shown:
+                                    shown = state
+                                    print(ANNOUNCEMENTS[state], flush=True)
+                                    indicator.show(state)
+                                if control is not None:
+                                    control.poll(state)
+                            else:
                                 source_stop = teaching.poll()
                                 if source_stop is not None:
                                     # PipeWire EOS or a capture-source error can precede
@@ -783,6 +960,8 @@ def _share_desktop(
         stop.set()
         if portal is not None:
             portal.close()
+        if control is not None:
+            control.close()
         if capture_descriptor is not None:
             os.close(capture_descriptor)
         for sig, handler in previous.items():

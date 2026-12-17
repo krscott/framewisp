@@ -1,9 +1,11 @@
-"""Reduce physical input to the samples the takeover policy observes.
+"""Reduce a desktop's device events to physical input samples.
 
 A desktop's input source reports device events; the tracker keeps only what
-the policy needs: whether physical input occurred and whether a key, button or
-touch is held. Keys, buttons and touches, positions and past input stay inside
-the tracker and never appear in its samples or its repr.
+activity reports need: whether physical input occurred and whether a key,
+button or touch is held. Keys, buttons and touches, positions and past input
+stay inside the tracker and never appear in its samples or its repr. Samples
+are not activity reports: an attached session is to learn of them only through
+the reports `activity.record` coalesces from them.
 """
 
 import math
@@ -108,7 +110,8 @@ DeviceEvent = (
 
 @dataclass(frozen=True)
 class InputSample:
-    """One sample for `takeover.observe`, at a `time.monotonic()` time."""
+    """Physical input as of a `time.monotonic()` time: whether any occurred
+    since the previous sample, and whether a key, button or touch is held."""
 
     now: float
     active: bool

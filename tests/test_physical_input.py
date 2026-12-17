@@ -42,7 +42,7 @@ def tracker() -> PhysicalInputTracker:
 def test_keys_buttons_and_touches_count_at_once_and_hold(
     tracker: PhysicalInputTracker,
 ) -> None:
-    # R-TAKEOVER-5
+    # R-TAKEOVER-9
     for device_id, pressable in (
         (4, Pressable.KEY),
         (1, Pressable.BUTTON),
@@ -70,7 +70,7 @@ def test_hold_lasts_until_everything_is_released(
 
 
 def test_input_held_before_observing_holds_until_released() -> None:
-    # R-TAKEOVER-5
+    # R-TAKEOVER-9
     tracker = PhysicalInputTracker(2000, 1000)
     held = frozenset({(Pressable.KEY, 37), (Pressable.BUTTON, 1)})
     tracker.apply(DeviceAdded(4, KEYBOARD, held))
@@ -84,7 +84,7 @@ def test_input_held_before_observing_holds_until_released() -> None:
 def test_touch_that_began_before_observing_holds_once_it_moves(
     tracker: PhysicalInputTracker,
 ) -> None:
-    # R-TAKEOVER-5
+    # R-TAKEOVER-9
     assert tracker.apply(TouchMoved(2, 7))
     assert tracker.held
     tracker.apply(Released(2, Pressable.TOUCH, 7))
@@ -92,7 +92,7 @@ def test_touch_that_began_before_observing_holds_once_it_moves(
 
 
 def test_injected_input_never_counts(tracker: PhysicalInputTracker) -> None:
-    # R-TAKEOVER-5
+    # R-TAKEOVER-9
     assert not tracker.apply(Pressed(3, Pressable.KEY, 38))
     assert not tracker.apply(Pressed(3, Pressable.BUTTON, 1))
     assert not tracker.apply(Moved(3, 0, {0: 500.0, 1: 500.0}))
@@ -104,7 +104,7 @@ def test_injected_input_never_counts(tracker: PhysicalInputTracker) -> None:
 
 
 def test_scrolling_counts_at_once(tracker: PhysicalInputTracker) -> None:
-    # R-TAKEOVER-5
+    # R-TAKEOVER-9
     assert tracker.apply(Moved(1, 1000, {2: 0.1}))
     assert tracker.apply(Moved(1, 2000, {0: 0.1, 3: -0.1}))
 
@@ -112,7 +112,7 @@ def test_scrolling_counts_at_once(tracker: PhysicalInputTracker) -> None:
 def test_motion_counts_after_5_pixels_within_250_ms(
     tracker: PhysicalInputTracker,
 ) -> None:
-    # R-TAKEOVER-5
+    # R-TAKEOVER-9
     assert not tracker.apply(Moved(1, 1000, {0: 3.0}))
     assert not tracker.apply(Moved(1, 1100, {1: 3.9}))
     assert tracker.apply(Moved(1, 1250, {1: 0.1}))
@@ -124,7 +124,7 @@ def test_motion_counts_after_5_pixels_within_250_ms(
 def test_motion_spread_over_more_than_250_ms_is_jitter(
     tracker: PhysicalInputTracker,
 ) -> None:
-    # R-TAKEOVER-5
+    # R-TAKEOVER-9
     assert not tracker.apply(Moved(1, 1000, {0: 4.0}))
     assert not tracker.apply(Moved(1, 1251, {0: 4.0}))
     # Back-and-forth jitter cancels out.
@@ -152,7 +152,7 @@ def test_motion_on_each_device_counts_separately(
 def test_absolute_motion_is_scaled_to_the_screen(
     tracker: PhysicalInputTracker,
 ) -> None:
-    # R-TAKEOVER-5
+    # R-TAKEOVER-9
     # The first position after observing starts is only a reference.
     assert not tracker.apply(Moved(2, 1000, {0: 500.0, 1: 500.0}))
     assert not tracker.apply(Moved(2, 1100, {0: 502.4}))
@@ -205,7 +205,7 @@ def test_adding_or_removing_a_device_replaces_its_held_input(
 def test_samples_and_events_never_show_keys_or_positions(
     tracker: PhysicalInputTracker,
 ) -> None:
-    # R-TAKEOVER-7
+    # R-TAKEOVER-11
     tracker.apply(Pressed(4, Pressable.KEY, 38))
     tracker.apply(Moved(2, 1000, {0: 777.0, 1: 778.0}))
     shown = " ".join(

@@ -533,11 +533,30 @@ investigate or ask; never invent a rationale.
   Rationale: The portal can acknowledge motion before the desktop applies it.
   Even a low-latency click needs time for the pointer to reach its target.
 
+- **R-ATTACH-11** [test] In an attached session, Enter in the attach terminal
+  suspends actions that are enabled or paused. A lone empty line resumes
+  suspended actions once no other line or Ctrl+D has been typed in the terminal
+  for 2 seconds since they became suspended; either restarts that delay. Input
+  typed before `Attached:` is discarded. The sharing indicator offers "Suspend
+  actions" while actions are not suspended and "Resume actions" while they are.
+
+  Rationale: The user can hold the agent off from either place. A repeated
+  keypress, or input still arriving from a cancelled action, must not undo a
+  suspension.
+
+- **R-ATTACH-12** [test] The attach terminal announces each change of action
+  state, and the sharing indicator shows the current action state with its own
+  icon and label.
+
+  Rationale: The user must know whether the agent can act without inferring it
+  from the agent's behaviour.
+
 ## Takeovers (TAKEOVER)
 
-TODO: Attached sessions do not apply these rules yet; the tests cover only the
-policy and the Xorg physical input detector. Remove this note when an attached
-session applies them and its tests cover each requirement.
+TODO: Nothing sends activity reports to an attached session yet, so tests
+simulate takeovers and pauses and check the Xorg physical input detector on
+its own. Remove this note when an attached session receives activity reports
+from a detector and its tests cover each requirement.
 
 - **R-TAKEOVER-1** [test] Physical input while actions are enabled is a
   takeover, which pauses the attached session's actions or, under
@@ -566,7 +585,49 @@ session applies them and its tests cover each requirement.
   Rationale: The user needs a way to hold the agent off without ending the
   desktop share, including on desktops where takeovers cannot be detected.
 
-- **R-TAKEOVER-5** [test] On an Xorg desktop, physical input is input from any
+- **R-TAKEOVER-5** [test] When actions are paused or suspended, an attached
+  session cancels the action in progress and releases its held keys and
+  buttons. It refuses every action it received before then, even after actions
+  are enabled again, and never replays one.
+
+  Rationale: The user's takeover must win at once, and input already waiting in
+  the session must not reach the desktop after the user changed it.
+
+- **R-TAKEOVER-6** [test] While actions are paused or suspended, an attached
+  session refuses a new action without sending any input. Each blocked action's
+  reply names the action state, says when to retry if known or that it depends
+  on the user, and asks the agent to look at the desktop again before acting.
+
+  Rationale: An agent must tell a blocked action from a failure and know when
+  to retry, without repeating input chosen for a desktop that has changed.
+
+- **R-TAKEOVER-7** [test] Screenshots, streams and stopping the desktop share
+  work in every action state.
+
+  Rationale: Blocking actions must not hide the desktop from the agent or keep
+  the user from ending the share.
+
+- **R-TAKEOVER-8** [test] An attached session learns of physical input only
+  through activity reports. Input at least 1 second after the latest report,
+  with no key or button held since then, is reported at once. Other input is
+  reported within 250 ms, at most once per 250 ms, at a time that does not
+  depend on when within that period it occurred. Reports never say which key,
+  button or device produced input, or where the pointer is, and no log of input
+  is kept.
+
+  Rationale: The takeover rules need no more, and the timing of individual
+  keystrokes can reveal what the user types; replies to blocked actions
+  (R-TAKEOVER-6) then reveal no more than the reports. Reporting input after a
+  quiet second at once keeps a takeover immediate. When actions become enabled
+  at attach or resume while the user is active, the next report can cover input
+  from before that moment, after it, or both, so whether and when it is a
+  takeover depends on how actions are enabled. Reports never end a pause early,
+  but their delay can make a pause last up to 250 ms longer, and input in that
+  time continues the pause instead of counting as another takeover. Reports can
+  therefore suspend actions (R-TAKEOVER-3) earlier, later, or in different cases
+  than exact timing would; the agent still waits for 5 seconds without input.
+
+- **R-TAKEOVER-9** [test] On an Xorg desktop, physical input is input from any
   keyboard, pointer or touch device other than XTEST devices, which carry the
   portal's actions. A key, button, touch or scroll counts at once. A key or
   button held when framewisp starts observing physical input counts as held; a
@@ -577,18 +638,20 @@ session applies them and its tests cover each requirement.
   injected input is told apart by its device, not by timing. A nudged desk or a
   jittery sensor is not the user taking back the desktop.
 
-- **R-TAKEOVER-6** [test] When framewisp cannot observe physical input,
-  including on Xwayland or after losing the X server connection, it reports
+- **R-TAKEOVER-10** [test] When framewisp cannot observe physical input,
+  including on Xwayland or after losing the X server connection, it treats
   physical input as unavailable, never as idle.
 
   Rationale: Xwayland sees only input sent to its own clients. Treating a
   blind spot as idle would let actions run over the user.
 
-- **R-TAKEOVER-7** [test] Observing physical input never reports or logs which
-  keys or buttons are used, where the pointer is, or past input.
+- **R-TAKEOVER-11** [test] Observing physical input on an Xorg desktop passes on
+  only whether input occurred and whether a key, button or touch is held. It
+  never exposes or logs which keys or buttons are used, where the pointer is,
+  or past input.
 
-  Rationale: The policy needs only whether input occurred and whether it is
-  held. Anything more would make framewisp a keylogger.
+  Rationale: Activity reports (R-TAKEOVER-8) need no more, and anything more
+  would make framewisp a keylogger.
 
 ## Teaching and lessons (TEACH)
 
