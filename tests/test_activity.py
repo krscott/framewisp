@@ -54,14 +54,14 @@ def flush(state: ActivityState, now: float, reports: list[Report]) -> ActivitySt
 
 
 def test_reports_carry_only_time_and_hold() -> None:
-    # R-TAKEOVER-5
+    # R-TAKEOVER-8
     assert [f.name for f in fields(Report)] == ["at", "held"]
     # Between reports, too, nothing more about past input is kept.
     assert [f.name for f in fields(Busy)] == ["reported", "held", "due"]
 
 
 def test_first_input_after_quiet_is_reported_at_once() -> None:
-    # R-TAKEOVER-5
+    # R-TAKEOVER-8
     for held in [False, True]:
         state, reports = record(Quiet(), 3, held=held)
         assert reports == (Report(3, held),)
@@ -69,7 +69,7 @@ def test_first_input_after_quiet_is_reported_at_once() -> None:
 
 
 def test_later_input_is_reported_on_the_grid() -> None:
-    # R-TAKEOVER-5
+    # R-TAKEOVER-8
     inputs = [(0.0, False), (0.0, False), (0.1, True), (0.2, False), (0.3, False)]
     inputs += [(0.9, False)]
     assert report_all(inputs, 2) == [
@@ -81,7 +81,7 @@ def test_later_input_is_reported_on_the_grid() -> None:
 
 
 def test_quiet_follows_a_period_without_input() -> None:
-    # R-TAKEOVER-5
+    # R-TAKEOVER-8
     assert report_all([(0, False), (1 - TICK, False), (2, False)], 5) == [
         Report(0, False),
         Report(1, False),
@@ -100,7 +100,7 @@ def test_quiet_follows_a_period_without_input() -> None:
 
 
 def test_input_on_a_grid_point_starts_the_next_interval() -> None:
-    # R-TAKEOVER-5
+    # R-TAKEOVER-8
     for pending in [[], [(0.125, False)]]:
         inputs = [(0.0, False), *pending, (0.25, True), (0.25, False)]
         assert report_all(inputs, 2)[-1:] == [Report(0.5, False)]
@@ -108,7 +108,7 @@ def test_input_on_a_grid_point_starts_the_next_interval() -> None:
 
 
 def test_hold_keeps_reports_on_the_grid() -> None:
-    # R-TAKEOVER-5
+    # R-TAKEOVER-8
     state, _ = record(Quiet(), 0, held=True)
     state, report = advance(state, 60)
     assert (state, report) == (Busy(reported=0, held=True, due=None), None)
@@ -167,7 +167,7 @@ def report_times(inputs: list[Input]) -> list[float]:
 
 
 def test_reports_follow_input_within_an_interval() -> None:
-    # R-TAKEOVER-5
+    # R-TAKEOVER-8
     # Times far from 0 or off the 1/64 grid are rounded as monotonic times are.
     for base in [0.0, 0.3, 123456.789]:
         slack = abs(base) * 1e-12
@@ -188,7 +188,7 @@ def test_reports_follow_input_within_an_interval() -> None:
 
 
 def test_reports_do_not_depend_on_when_inputs_within_an_interval_occurred() -> None:
-    # R-TAKEOVER-5
+    # R-TAKEOVER-8
     for seed in range(200):
         inputs = random_inputs(random.Random(seed), count=60)
         end = inputs[-1][0] + 2 * QUIET
@@ -254,7 +254,7 @@ def replay(inputs: list[Input], end: float) -> Iterator[Step]:
 
 
 def test_reports_never_end_a_pause_early() -> None:
-    # R-TAKEOVER-2, R-TAKEOVER-5
+    # R-TAKEOVER-2, R-TAKEOVER-8
     for seed in range(100):
         inputs = random_inputs(random.Random(seed), count=40)
         last = None
@@ -272,7 +272,7 @@ def test_reports_never_end_a_pause_early() -> None:
 
 
 def test_reports_add_no_takeovers() -> None:
-    # R-TAKEOVER-1, R-TAKEOVER-3, R-TAKEOVER-5
+    # R-TAKEOVER-1, R-TAKEOVER-3, R-TAKEOVER-8
     for seed in range(100):
         inputs = random_inputs(random.Random(seed), count=40)
         for step in replay(inputs, inputs[-1][0] + 2 * PAUSE_IDLE):
@@ -300,7 +300,7 @@ def final(inputs: list[Input], end: float) -> tuple[ActionState, ActionState]:
 
 
 def test_reports_make_a_pause_last_up_to_an_interval_longer() -> None:
-    # R-TAKEOVER-2, R-TAKEOVER-5
+    # R-TAKEOVER-2, R-TAKEOVER-8
     inputs = [(0.0, False), (0.125, False)]
     assert final(inputs, 5.125) == (
         Enabled((0,)),
@@ -317,7 +317,7 @@ def test_reports_make_a_pause_last_up_to_an_interval_longer() -> None:
 
 
 def test_reports_can_merge_a_third_takeover_into_a_pause() -> None:
-    # R-TAKEOVER-3, R-TAKEOVER-5
+    # R-TAKEOVER-3, R-TAKEOVER-8
     inputs = [(0.0, False), (0.125, False), (5.1875, False), (20.0, False)]
     assert final(inputs, 20) == (
         Suspended(),
@@ -326,7 +326,7 @@ def test_reports_can_merge_a_third_takeover_into_a_pause() -> None:
 
 
 def test_hold_suspends_after_sustained_input_with_or_without_reports() -> None:
-    # R-TAKEOVER-3, R-TAKEOVER-5
+    # R-TAKEOVER-3, R-TAKEOVER-8
     inputs = [(0.0, True)]
     assert final(inputs, 15 - TICK) == (
         Paused(since=0, idle_since=None, earlier=()),
@@ -336,7 +336,7 @@ def test_hold_suspends_after_sustained_input_with_or_without_reports() -> None:
 
 
 def test_reports_can_bring_a_suspension_forward_by_an_interval() -> None:
-    # R-TAKEOVER-3, R-TAKEOVER-5
+    # R-TAKEOVER-3, R-TAKEOVER-8
     inputs = [(k * 0.125, False) for k in range(int(14.625 / 0.125) + 1)]
     exact, reported = final(inputs, 15)
     assert exact == Paused(since=0, idle_since=14.625, earlier=())
@@ -348,7 +348,7 @@ def test_reports_can_bring_a_suspension_forward_by_an_interval() -> None:
 
 
 def test_takeover_as_a_pause_ends_counts_toward_the_limit() -> None:
-    # R-TAKEOVER-3, R-TAKEOVER-5
+    # R-TAKEOVER-3, R-TAKEOVER-8
     inputs = [(0.0, False), (20.0, False), (22.0, False), (27.0, False)]
     *_, step = replay(inputs, 27)
     for before, after in [
@@ -361,7 +361,7 @@ def test_takeover_as_a_pause_ends_counts_toward_the_limit() -> None:
 
 
 def test_third_takeover_boundary_is_exact() -> None:
-    # R-TAKEOVER-3, R-TAKEOVER-5
+    # R-TAKEOVER-3, R-TAKEOVER-8
     takeovers = [(0.0, False), (0.125, False), (20.0, False), (22.125, False)]
     for third, expected in [
         (60 - TICK, Suspended()),

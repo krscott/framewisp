@@ -119,6 +119,11 @@ stops for a while.
 The **action state** that only the user's explicit resume ends.
 _Avoid_: pause (for a suspension), stop
 
+**Blocked action**:
+An **action** that an **attached session** refuses or cancels because actions
+are paused or suspended, or have been since it was requested.
+_Avoid_: interrupted action
+
 ### Input and batches
 
 **Action**:

@@ -535,9 +535,9 @@ investigate or ask; never invent a rationale.
 
 ## Takeovers (TAKEOVER)
 
-TODO: Attached sessions do not read physical input or apply these rules yet,
-and the tests cover only the policy and activity reports. Remove this note when
-an attached session applies them and its tests cover each requirement.
+TODO: Nothing reports physical input or the user's suspend and resume to an
+attached session yet, so tests simulate them. Remove this note when an attached
+session receives them and its tests cover each requirement.
 
 - **R-TAKEOVER-1** [test] Physical input while actions are enabled is a
   takeover, which pauses the attached session's actions or, under
@@ -566,7 +566,29 @@ an attached session applies them and its tests cover each requirement.
   Rationale: The user needs a way to hold the agent off without ending the
   desktop share, including on desktops where takeovers cannot be detected.
 
-- **R-TAKEOVER-5** [test] An attached session learns of physical input only
+- **R-TAKEOVER-5** [test] When actions are paused or suspended, an attached
+  session cancels the action in progress and releases its held keys and
+  buttons. It refuses every action it received before then, even after actions
+  are enabled again, and never replays one.
+
+  Rationale: The user's takeover must win at once, and input already waiting in
+  the session must not reach the desktop after the user changed it.
+
+- **R-TAKEOVER-6** [test] While actions are paused or suspended, an attached
+  session refuses a new action without sending any input. Each blocked action's
+  reply names the action state, says when to retry if known or that it depends
+  on the user, and asks the agent to look at the desktop again before acting.
+
+  Rationale: An agent must tell a blocked action from a failure and know when
+  to retry, without repeating input chosen for a desktop that has changed.
+
+- **R-TAKEOVER-7** [test] Screenshots, streams and stopping the desktop share
+  work in every action state.
+
+  Rationale: Blocking actions must not hide the desktop from the agent or keep
+  the user from ending the share.
+
+- **R-TAKEOVER-8** [test] An attached session learns of physical input only
   through activity reports. Input at least 1 second after the latest report,
   with no key or button held since then, is reported at once. Other input is
   reported within 250 ms, at most once per 250 ms, at a time that does not
@@ -575,9 +597,12 @@ an attached session applies them and its tests cover each requirement.
   is kept.
 
   Rationale: The takeover rules need no more, and the timing of individual
-  keystrokes can reveal what the user types. Reporting input after a quiet
-  second at once keeps a takeover immediate. The delay of other input never
-  ends a pause early: it can make a pause last up to 250 ms longer and bring a
+  keystrokes can reveal what the user types; replies to blocked actions
+  (R-TAKEOVER-6) then reveal no more than the reports. Reporting input after a
+  quiet second at once keeps a takeover immediate. Only when actions become
+  enabled while the user is active, such as at attach or resume, can a takeover
+  in the next second come up to 250 ms late. The delay of other input never ends
+  a pause early: it can make a pause last up to 250 ms longer and bring a
   suspension forward. Input in that longer pause continues it instead of
   counting as another takeover, which in rare cases avoids a suspension that
   exact timing would cause; the agent still waits for 5 seconds without input.

@@ -15,7 +15,7 @@ import sys
 import tempfile
 import time
 from ast import literal_eval
-from collections.abc import Generator, Iterator
+from collections.abc import Callable, Generator, Iterator
 from contextlib import contextmanager, nullcontext, suppress
 from pathlib import Path
 from threading import Event, Thread, Timer
@@ -30,9 +30,11 @@ from framewisp.actions import InputAction
 from framewisp.attach import (
     BUTTONS,
     KEYCODES,
+    ActionBlocked,
     AttachedInput,
     attach_session,
     share_desktop,
+    unblocked,
 )
 from framewisp.client import Client
 from framewisp.connection import (
@@ -73,6 +75,7 @@ from framewisp.release_guard import (
     finish_release_guard,
     start_release_guard,
 )
+from framewisp.takeover import ActionGate, Blocked
 from framewisp.teaching import Teaching
 
 
@@ -106,14 +109,19 @@ def request(action: str, parameters: dict[str, object]) -> InputAction:
     return InputAction.parse(action, defaults | parameters)
 
 
-def input_without_bus(stop: Event, *, low_latency: bool = False) -> AttachedInput:
+def input_without_bus(
+    stop: Event,
+    *,
+    low_latency: bool = False,
+    blocked: Callable[[], Blocked | None] = unblocked,
+) -> AttachedInput:
     portal = object.__new__(DesktopPortal)
     portal.size = (800, 600)
     portal.layout_changed = Event()
     portal.node = 1
     geometry = AttachedGeometry(portal, Path("unused"), low_latency=low_latency)
     portal.stop = stop
-    return AttachedInput(geometry, lambda: False)
+    return AttachedInput(geometry, lambda: False, blocked)
 
 
 @pytest.mark.parametrize(
@@ -352,6 +360,83 @@ def test_stop_releases_drag_and_modifiers(
     assert portal_calls == before
 
 
+# R-TAKEOVER-5, R-INPUT-5
+@pytest.mark.parametrize("transition", ["takeover", "suspend"])
+def test_blocking_cancels_drag_and_releases_held_input(
+    portal_calls: list[tuple[str, tuple[object, ...]]],
+    monkeypatch: pytest.MonkeyPatch,
+    transition: str,
+) -> None:
+    now = [0.0]
+    gate = ActionGate(lambda: now[0])
+    inputs = input_without_bus(Event(), blocked=gate.admit())
+    original_move = inputs.move
+
+    def move_and_block(x: int, y: int) -> None:
+        original_move(x, y)
+        if inputs.buttons:
+            if transition == "takeover":
+                gate.observe(active=True, held=False)
+            else:
+                gate.suspend()
+
+    monkeypatch.setattr(inputs, "move", move_and_block)
+    drag = request(
+        "drag",
+        {
+            "x1": 10,
+            "y1": 10,
+            "x2": 100,
+            "y2": 100,
+            "button": "left",
+            "modifier": ["ctrl"],
+            "modifier_lead": 0,
+            "duration": 1,
+        },
+    )
+    with pytest.raises(ActionBlocked):
+        inputs.perform(drag)
+    assert portal_calls[-2:] == [
+        ("NotifyPointerButton", (BUTTONS["left"], 0)),
+        ("NotifyKeyboardKeycode", (KEYCODES["ctrl"], 0)),
+    ]
+    assert not inputs.keys and not inputs.buttons
+    if transition == "takeover":
+        now[0] += 5
+    else:
+        gate.resume()
+    assert gate.admit()() is None
+    # The blocked command's later input stays refused once actions are enabled.
+    before = list(portal_calls)
+    with pytest.raises(ActionBlocked) as refused:
+        inputs.perform(request("type", {"text": "never sent", "interval": 0}))
+    assert refused.value.blocked == Blocked("enabled", 0.0)
+    assert portal_calls == before
+
+
+# R-TAKEOVER-5, R-INPUT-5
+def test_failed_release_after_blocking_raises_the_release_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def send(self: DesktopPortal, method: str, signature: str, *values: object) -> None:
+        if values[1] == 0:
+            raise GLib.Error("release refused")
+
+    monkeypatch.setattr(DesktopPortal, "input", send)
+    gate = ActionGate()
+    inputs = input_without_bus(Event(), blocked=gate.admit())
+
+    def suspend_while_held() -> bool:
+        if inputs.keys:
+            gate.suspend()
+        return False
+
+    inputs.gone = suspend_while_held
+    # A failed release still ends the share rather than counting as a refusal.
+    with pytest.raises(GLib.Error, match="release refused"):
+        inputs.perform(request("key", {"chord": "z", "hold": 60}))
+
+
 @pytest.mark.parametrize(
     ("action", "target"),
     [
@@ -415,7 +500,18 @@ from pathlib import Path
 import framewisp.attach as attach
 import framewisp.desktop_capture as desktop_capture
 from framewisp.portal import DesktopPortal
+from framewisp.takeover import ActionGate
 from gi.repository import Gio, GLib
+class Gate(ActionGate):
+    def __init__(self):
+        super().__init__()
+        Gate.active = self
+    def admit(self):
+        check = super().admit()
+        with (root / 'admitted').open('a') as out:
+            out.write('admitted\\n')
+        return check
+attach.ActionGate = Gate
 test_bus = Gio.TestDBus.new(Gio.TestDBusFlags.NONE)
 test_bus.up()
 root = Path(sys.argv[1])
@@ -583,6 +679,15 @@ def dispatch():
         (root / 'changed').touch()
     global revoke_at, pending_signal, injected_error
     original_dispatch()
+    if (root / 'transitions').exists():
+        # Simulated action state changes, applied together in order.
+        for transition in (root / 'transitions').read_text().split():
+            if transition == 'hold':
+                Gate.active.observe(active=True, held=True)
+            else:
+                getattr(Gate.active, transition)()
+        (root / 'transitions').unlink()
+        (root / 'transitioned').touch()
     if pending_signal is not None and time.monotonic() >= pending_signal[1]:
         active = Portal.active()
         if pending_signal[0] == 'revoke':
@@ -2803,3 +2908,114 @@ def test_stream_and_screenshot_apply_monitor_orientation(
                     "RGB", (800, 600), bytes(frame.pixels), "raw", "BGRX"
                 ).tobytes()
             )
+
+
+def transition(tmp_path: Path, *transitions: str) -> None:
+    """Apply simulated action state changes in the runner and wait for them."""
+    (tmp_path / "transitioned").unlink(missing_ok=True)
+    # Rename into place, so the runner never reads a partial file.
+    (tmp_path / "transitions.tmp").write_text(" ".join(transitions))
+    (tmp_path / "transitions.tmp").replace(tmp_path / "transitions")
+    wait_file(tmp_path / "transitioned")
+
+
+def framewisp_command(tmp_path: Path, *arguments: str) -> subprocess.Popen[str]:
+    return subprocess.Popen(
+        [sys.executable, "-m", "framewisp", str(tmp_path / "session"), *arguments],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+
+
+# R-TAKEOVER-6, R-TAKEOVER-7
+@pytest.mark.parametrize(
+    "transition_name,action_state,explanation",
+    [
+        # A held key keeps actions paused until the sustained input limit.
+        ("hold", "paused", "Actions are paused while the user uses the desktop"),
+        ("suspend", "suspended", "Actions are suspended until the user resumes them"),
+    ],
+)
+def test_blocking_refuses_input_but_keeps_viewing_and_stop(
+    tmp_path: Path,
+    runner: subprocess.Popen[str],
+    attached_client: Client,
+    transition_name: str,
+    action_state: str,
+    explanation: str,
+) -> None:
+    transition(tmp_path, transition_name)
+    with attached_client.stream() as stream:
+        frame = stream.latest()
+        with pytest.raises(
+            SessionError, match="This click action was not sent"
+        ) as refused:
+            attached_client.click(1, 1, geometry_generation=frame.geometry_generation)
+        assert refused.value.blocked is not None
+        assert refused.value.blocked.action_state == action_state
+        assert (
+            attached_client.screenshot(tmp_path / "s.png") == frame.geometry_generation
+        )
+    typing = framewisp_command(tmp_path, "type", "hunter2")
+    _, stderr = typing.communicate(timeout=5)
+    assert typing.returncode == 1
+    assert "This type action was not sent." in stderr
+    assert explanation in stderr
+    assert "take a new screenshot" in stderr
+    log = (tmp_path / "session" / "inputs.jsonl").read_text()
+    assert "hunter2" not in stderr + log
+    assert not (tmp_path / "events").exists()
+    runner.send_signal(signal.SIGINT)
+    assert runner.wait(timeout=5) == 0
+
+
+# R-TAKEOVER-5, R-TAKEOVER-6
+def test_suspension_cancels_input_in_flight_and_queued_even_after_resume(
+    tmp_path: Path, runner: subprocess.Popen[str]
+) -> None:
+    (tmp_path / "approve").touch()
+    assert runner.stdout is not None
+    read_terminal(runner.stdout.fileno(), b"Attached:")
+    events = tmp_path / "events"
+    typing = framewisp_command(tmp_path, "type", "hunter2", "--interval", "3")
+    queued: subprocess.Popen[str] | None = None
+    try:
+        deadline = time.monotonic() + 5
+        while "NotifyKeyboardKeysym" not in (
+            events.read_text() if events.exists() else ""
+        ):
+            assert time.monotonic() < deadline, "Timed out waiting for a keysym"
+            time.sleep(0.01)
+        queued = framewisp_command(tmp_path, "move", "7", "7")
+        admitted = tmp_path / "admitted"
+        while not admitted.exists() or len(admitted.read_text().splitlines()) < 2:
+            assert time.monotonic() < deadline, "Timed out waiting for admission"
+            time.sleep(0.01)
+        transition(tmp_path, "suspend", "resume")
+        _, typing_stderr = typing.communicate(timeout=5)
+        _, queued_stderr = queued.communicate(timeout=5)
+        assert typing.returncode == queued.returncode == 1
+        assert (
+            "This type action was cancelled; part of it may have reached the desktop."
+            in typing_stderr
+        )
+        assert "hunter2" not in typing_stderr
+        assert "This move action was not sent." in queued_stderr
+        for stderr in (typing_stderr, queued_stderr):
+            assert "enabled again" in stderr
+            assert "take a new screenshot" in stderr
+        # Actions admitted after the suspension run, and nothing is replayed.
+        moved = framewisp_command(tmp_path, "move", "8", "8")
+        _, stderr = moved.communicate(timeout=5)
+        assert moved.returncode == 0, stderr
+        sent = events.read_text()
+        assert sent.count("NotifyKeyboardKeysym") == 2
+        assert "(7.0, 7.0)" not in sent
+        assert "(1, 8.0, 8.0)" in sent
+        assert runner.poll() is None
+    finally:
+        for process in (typing, queued):
+            if process is not None and process.poll() is None:
+                process.terminate()
+                process.wait(timeout=5)
