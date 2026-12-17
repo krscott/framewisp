@@ -1,9 +1,9 @@
 """Decide whether an attached session may send actions while the user is active.
 
 The policy sees only whether physical input occurred and whether any key or
-button is held. Callers pass monotonic times in seconds, in order, observe each
-input, including each release, when it happens or each activity report at its
-time, and observe a current sample before acting on the resulting state. A
+button is held. Callers pass monotonic times in seconds, in order, observe
+either each input, including each release, when it happens, or each activity
+report at its time, and observe a current sample before acting on the resulting state. A
 report comes no earlier than the input it covers and before that input's pause
 could end, so reports never end a pause early. They can lengthen one, and input
 in the extra time continues the pause instead of taking over again.

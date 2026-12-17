@@ -568,7 +568,7 @@ an attached session applies them and its tests cover each requirement.
 
 - **R-TAKEOVER-5** [test] An attached session learns of physical input only
   through activity reports. Input at least 1 second after the latest report,
-  while no key or button is held, is reported at once. Other input is reported
+  with no key or button held since then, is reported at once. Other input is reported
   within 250 ms, at most once per 250 ms, at a time that does not depend on when
   within that period it occurred. Reports never say which key, button or device
   produced input, or where the pointer is, and no log of input is kept.
