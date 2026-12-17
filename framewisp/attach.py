@@ -22,7 +22,7 @@ from dataclasses import asdict
 from pathlib import Path
 from threading import Event, Lock, Thread
 from types import FrameType
-from typing import Any, TypedDict, cast
+from typing import TypedDict, cast
 
 from gi.repository import GLib
 
@@ -416,7 +416,7 @@ class TerminalControl:
 
     Any line suspends actions. Only a lone empty line resumes them, and only
     after RESUME_DELAY seconds without another line or Ctrl+D since they
-    became suspended.
+    became suspended. It turns off XON/XOFF flow control until close().
     """
 
     def __init__(
@@ -430,27 +430,31 @@ class TerminalControl:
         self.clock = clock
         # When Enter may resume a suspension, or None while not suspended.
         self.resumable: float | None = None
-        # The terminal's settings to restore when the share ends.
-        self.saved: list[Any] | None = None
+        # Whether close() turns XON/XOFF flow control back on.
+        self.ixon = False
         try:
             # Input typed before the desktop share started is not a request.
             termios.tcflush(terminal, termios.TCIFLUSH)
-            self.saved = termios.tcgetattr(terminal)
             # Without XON/XOFF flow control, Ctrl+S cannot stop output, and so
             # cannot block the loop that runs the controls when it prints.
             # Turning it off also restarts output already stopped.
-            mode = list(self.saved)
+            mode = termios.tcgetattr(terminal)
+            self.ixon = bool(mode[0] & termios.IXON)
             mode[0] &= ~termios.IXON
             termios.tcsetattr(terminal, termios.TCSANOW, mode)
         except termios.error:
             pass  # The foreground check reports a lost terminal.
 
     def close(self) -> None:
-        if self.saved is not None:
-            try:
-                termios.tcsetattr(self.terminal, termios.TCSANOW, self.saved)
-            except termios.error:
-                pass
+        # Another foreground job owns the terminal's settings.
+        if not (self.ixon and foreground_terminal(self.terminal)):
+            return
+        try:
+            mode = termios.tcgetattr(self.terminal)
+            mode[0] |= termios.IXON
+            termios.tcsetattr(self.terminal, termios.TCSANOW, mode)
+        except termios.error:
+            pass
 
     def readable(self) -> bool:
         return bool(select.select([self.terminal], [], [], 0)[0])

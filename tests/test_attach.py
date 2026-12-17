@@ -2422,7 +2422,8 @@ def test_terminal_enter_during_a_pause_suspends_actions(
     process, master = terminal_process
     os.write(master, b"ATTACH\n")
     wait_file(tmp_path / "waiting")
-    # Output stopped with Ctrl+S before the share is ready restarts with it.
+    # Output stopped with Ctrl+S before the share is ready restarts when the
+    # share starts.
     os.write(master, b"\x13")
     (tmp_path / "approve").touch()
     read_terminal(master, b'choose "Suspend actions"')

@@ -575,8 +575,8 @@ refuses agent input until you press Enter again or choose "Resume actions".
 Agents can still take screenshots and stream, and every stop method still works.
 Only Enter on an empty line resumes, and only 2 seconds after the suspension
 and any earlier line in that terminal, so a repeated or held Enter cannot
-resume actions. Input typed before `Attached:` is ignored, and Ctrl+S does not
-pause that terminal's output during the share. The terminal announces each
+resume actions. Input typed before `Attached:` is ignored, and from then on
+Ctrl+S does not pause that terminal's output. The terminal announces each
 change, and the indicator's icon and menu show whether actions are enabled or
 suspended. Agents have no command to resume actions. Framewisp does not yet
 notice your own keyboard and mouse use, so suspend actions before you work on
