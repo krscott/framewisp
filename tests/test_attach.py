@@ -2341,29 +2341,62 @@ def test_terminal_enter_suspends_and_resumes_actions(
     assert blocked_state(client) is None
     os.write(master, b"\n")
     read_terminal(master, b"Actions suspended")
-    # A repeated Enter cannot resume actions, however long it continues.
-    printed = b""
-    deadline = time.monotonic() + attach.RESUME_DELAY + 0.5
-    while time.monotonic() < deadline:
-        os.write(master, b"\n")
-        printed += read_for(master, 0.2)
-    # Nor can a line with text, even after a quiet delay.
-    printed += read_for(master, attach.RESUME_DELAY + 0.2)
-    os.write(master, b"resume\n")
-    printed += read_for(master, 0.3)
-    assert b"Actions enabled" not in printed
+    # A second Enter at once restarts the resume delay.
+    os.write(master, b"\n")
+    assert b"Actions enabled" not in read_for(master, attach.RESUME_DELAY)
     assert blocked_state(client) == "suspended"
     assert client.screenshot(tmp_path / "suspended.png") is not None
-    # Lines read together are one request, so the second Enter cannot
-    # suspend actions again.
-    time.sleep(attach.RESUME_DELAY + 0.3)
-    os.write(master, b"\n\n")
-    printed = read_terminal(master, b"Actions enabled")
-    printed += read_for(master, 0.2)
-    assert b"Actions suspended" not in printed
+    os.write(master, b"\n")
+    read_terminal(master, b"Actions enabled")
     assert blocked_state(client) is None
     process.send_signal(signal.SIGINT)
     assert process.wait(timeout=5) == 0
+
+
+def wait_readable(descriptor: int) -> None:
+    assert select.select([descriptor], [], [], 5)[0], "Timed out waiting for input"
+
+
+# R-ATTACH-11
+def test_terminal_resumes_only_on_a_lone_enter_after_a_quiet_delay() -> None:
+    now = 0.0
+    gate = ActionGate(lambda: now)
+    master, slave = pty.openpty()
+
+    def press(typed: bytes, at: float) -> str:
+        nonlocal now
+        now = at
+        if typed:
+            os.write(master, typed)
+            wait_readable(slave)
+            # Let the terminal deliver every line of a burst.
+            time.sleep(0.02)
+        control.poll(gate.state())
+        return gate.state()
+
+    try:
+        os.write(master, b"typed during consent\n")
+        wait_readable(slave)
+        control = attach.TerminalControl(slave, gate, lambda: now)
+        assert press(b"", 0) == "enabled"
+        assert press(b"\n", 1) == "suspended"
+        # Each input within the delay restarts it, so a repeated or held
+        # Enter never resumes.
+        for at in (2, 3.5, 5):
+            assert press(b"\n", at) == "suspended"
+        assert press(b"\x04", 6.5) == "suspended"
+        # After the delay, neither text nor a burst of lines resumes.
+        assert press(b"resume\n", 9) == "suspended"
+        assert press(b"\nhello\n", 11.5) == "suspended"
+        assert press(b"", 11.5) == "suspended"
+        assert press(b"\n", 13.5) == "enabled"
+        # A suspension straight after a resume starts a fresh delay.
+        gate.suspend()
+        assert press(b"\n", 13.6) == "suspended"
+        assert press(b"\n", 15.6) == "enabled"
+    finally:
+        os.close(master)
+        os.close(slave)
 
 
 # R-ATTACH-11, R-ATTACH-12, R-TAKEOVER-4

@@ -534,12 +534,11 @@ investigate or ask; never invent a rationale.
   Even a low-latency click needs time for the pointer to reach its target.
 
 - **R-ATTACH-11** [test] In an attached session, Enter in the attach terminal
-  suspends actions that are enabled or paused. An empty line resumes suspended
-  actions once the terminal has had no input for 2 seconds since they became
-  suspended; earlier input restarts that delay. The sharing indicator offers
-  "Suspend actions" while actions are not suspended and "Resume actions" while
-  they are. Input typed before `Attached:` is discarded, and lines read together
-  count as one.
+  suspends actions that are enabled or paused. A lone empty line resumes
+  suspended actions once the terminal has had no input for 2 seconds since they
+  became suspended; any other input restarts that delay. Input typed before
+  `Attached:` is discarded. The sharing indicator offers "Suspend actions"
+  while actions are not suspended and "Resume actions" while they are.
 
   Rationale: The user can hold the agent off from either place. A repeated
   keypress, or input still arriving from a cancelled action, must not undo a

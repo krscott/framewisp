@@ -413,44 +413,54 @@ ANNOUNCEMENTS: dict[ActionStateName, str] = {
 class TerminalControl:
     """Enter in the attach terminal suspends actions, or resumes a suspension.
 
-    Any line suspends actions. Only an empty line resumes them, and only after
-    RESUME_DELAY seconds without terminal input since they became suspended.
+    Any line suspends actions. Only a lone empty line resumes them, and only
+    after RESUME_DELAY seconds without terminal input since they became
+    suspended.
     """
 
-    def __init__(self, terminal: int, gate: ActionGate) -> None:
+    def __init__(
+        self,
+        terminal: int,
+        gate: ActionGate,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
         self.terminal = terminal
         self.gate = gate
+        self.clock = clock
         # When Enter may resume a suspension, or None while not suspended.
         self.resumable: float | None = None
-        # Enter typed before the desktop share started is not a request.
-        self.discard()
-
-    def discard(self) -> None:
+        # Input typed before the desktop share started is not a request.
         try:
-            termios.tcflush(self.terminal, termios.TCIFLUSH)
+            termios.tcflush(terminal, termios.TCIFLUSH)
         except termios.error:
             pass  # The foreground check reports a lost terminal.
 
+    def readable(self) -> bool:
+        return bool(select.select([self.terminal], [], [], 0)[0])
+
     def poll(self, state: ActionStateName) -> None:
-        now = time.monotonic()
+        now = self.clock()
         if state != "suspended":
             self.resumable = None
         elif self.resumable is None:
             self.resumable = now + RESUME_DELAY
         try:
-            if not select.select([self.terminal], [], [], 0)[0]:
+            if not self.readable():
                 return
-            # The terminal is in canonical mode, so this reads one line.
+            # The terminal is in canonical mode, so this reads one line. More
+            # input in the same burst, such as the rest of a paste, means the
+            # line is not a lone Enter.
             typed = os.read(self.terminal, 4096)
+            alone = not self.readable()
         except OSError:
             return  # The foreground check reports a lost terminal.
-        # Lines typed before this read are part of the same request.
-        self.discard()
         if self.resumable is None:
             if b"\n" in typed:
                 self.gate.suspend()
-        elif now >= self.resumable and typed == b"\n":
+                self.resumable = now + RESUME_DELAY
+        elif now >= self.resumable and typed == b"\n" and alone:
             self.gate.resume()
+            self.resumable = None
         else:
             self.resumable = now + RESUME_DELAY
 
@@ -814,7 +824,9 @@ def _share_desktop(
                             indicator.close()
                             print(UNAVAILABLE, file=sys.stderr, flush=True)
                         if teaching is None:
-                            if terminal is not None:
+                            # Flush input only while this runner owns the
+                            # terminal; otherwise the loop below disconnects.
+                            if terminal is not None and foreground_terminal(terminal):
                                 control = TerminalControl(terminal, gate)
                             announce_ready()
                         while not stop.wait(0.02):
