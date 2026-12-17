@@ -52,12 +52,6 @@ ActionState = Enabled | Paused | Suspended
 ActionStateName = Literal["enabled", "paused", "suspended"]
 
 
-def state_name(state: ActionState) -> ActionStateName:
-    if isinstance(state, Enabled):
-        return "enabled"
-    return "paused" if isinstance(state, Paused) else "suspended"
-
-
 def observe(state: ActionState, now: float, *, active: bool, held: bool) -> ActionState:
     """Apply one sample of physical input.
 
@@ -207,7 +201,10 @@ class ActionGate:
 
     def state(self) -> ActionStateName:
         with self._lock:
-            return state_name(self._current(self._clock()))
+            state = self._current(self._clock())
+        if isinstance(state, Enabled):
+            return "enabled"
+        return "paused" if isinstance(state, Paused) else "suspended"
 
     def suspend(self) -> None:
         with self._lock:

@@ -387,9 +387,9 @@ def foreground_terminal(descriptor: int) -> bool:
         return False
 
 
-# Seconds after actions become suspended before Enter can resume them. Enter
-# typed sooner, including a repeated Enter or input still arriving from a
-# cancelled action, is discarded.
+# Seconds without terminal input, after actions become suspended, before Enter
+# can resume them. Input sooner, such as a repeated or held Enter or input
+# still arriving from a cancelled action, restarts the delay.
 RESUME_DELAY = 1.0
 ANNOUNCEMENTS: dict[ActionStateName, str] = {
     "enabled": (
@@ -398,7 +398,8 @@ ANNOUNCEMENTS: dict[ActionStateName, str] = {
     ),
     "paused": (
         "Actions paused while you use the desktop; they resume "
-        f"{PAUSE_IDLE:g} seconds after you stop. Press Enter here to suspend them."
+        f"{PAUSE_IDLE:g} seconds after you stop. Press Enter here or choose "
+        '"Suspend actions" in the sharing indicator to suspend them.'
     ),
     "suspended": (
         "Actions suspended: agents can still view the desktop but cannot send input. "
@@ -408,14 +409,16 @@ ANNOUNCEMENTS: dict[ActionStateName, str] = {
 
 
 class TerminalControl:
-    """Enter in the attach terminal suspends actions, or resumes a suspension."""
+    """Enter in the attach terminal suspends actions, or resumes a suspension.
+
+    Any line suspends actions. Only an empty line resumes them, and only after
+    RESUME_DELAY seconds without terminal input.
+    """
 
     def __init__(self, terminal: int, gate: ActionGate) -> None:
         self.terminal = terminal
         self.gate = gate
-        # Whether actions were suspended at the last poll, and until when
-        # Enter cannot resume them.
-        self.suspended = False
+        # When Enter may resume a suspension, or None while not suspended.
         self.resumable: float | None = None
         # Enter typed before the desktop share started is not a request.
         self.discard()
@@ -426,31 +429,29 @@ class TerminalControl:
         except termios.error:
             pass  # The foreground check reports a lost terminal.
 
-    def poll(self) -> None:
+    def poll(self, state: ActionStateName) -> None:
         now = time.monotonic()
-        suspended = self.gate.state() == "suspended"
-        if suspended and not self.suspended:
-            self.resumable = now + RESUME_DELAY
-        self.suspended = suspended
-        if suspended and self.resumable is not None:
-            if now < self.resumable:
-                return
+        if state != "suspended":
             self.resumable = None
-            self.discard()
+        elif self.resumable is None:
+            self.resumable = now + RESUME_DELAY
         try:
             if not select.select([self.terminal], [], [], 0)[0]:
                 return
+            # The terminal is in canonical mode, so this reads one line.
             typed = os.read(self.terminal, 4096)
         except OSError:
             return  # The foreground check reports a lost terminal.
+        # Lines read together are one request.
+        self.discard()
         if b"\n" not in typed:
             return
-        # Several buffered lines are one request.
-        self.discard()
-        if suspended:
+        if self.resumable is None:
+            self.gate.suspend()
+        elif now >= self.resumable and not typed.strip():
             self.gate.resume()
         else:
-            self.gate.suspend()
+            self.resumable = now + RESUME_DELAY
 
 
 def attach_session(
@@ -597,8 +598,8 @@ def _share_desktop(
         sig: signal.signal(sig, request_stop)
         for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGTSTP)
     }
-    # A background read or flush of the terminal then fails instead of stopping
-    # the runner; the foreground check ends the share.
+    # A background read of the terminal then fails, and a flush proceeds,
+    # instead of stopping the runner; the foreground check ends the share.
     previous |= {
         sig: signal.signal(sig, signal.SIG_IGN)
         for sig in (signal.SIGTTIN, signal.SIGTTOU)
@@ -829,12 +830,14 @@ def _share_desktop(
                             dispatch_events()
                             if stop.is_set():
                                 break
-                            if control is not None:
-                                control.poll()
-                            if teaching is None and (state := gate.state()) != shown:
-                                shown = state
-                                print(ANNOUNCEMENTS[state], flush=True)
-                                indicator.show(state)
+                            if teaching is None:
+                                state = gate.state()
+                                if state != shown:
+                                    shown = state
+                                    print(ANNOUNCEMENTS[state], flush=True)
+                                    indicator.show(state)
+                                if control is not None:
+                                    control.poll(state)
                             if teaching is not None:
                                 source_stop = teaching.poll()
                                 if source_stop is not None:

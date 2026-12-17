@@ -367,10 +367,10 @@ It refuses to switch into or out of a desktop share or follow a replacement
 share. Create a new client for a new share. Teaching sessions allow only
 screenshots. Clicks and desktop screenshots have a 15-second socket timeout.
 On a session failure, catch `framewisp.errors.SessionError`. A failed click
-may already have reached the app, so avoid automatically retrying it. When the
-user has suspended an attached session's actions, its `blocked` attribute gives
-the `action_state` and `retry_after` seconds, or `None` when only the user can
-resume them.
+may already have reached the app, so avoid automatically retrying it. When an
+attached session blocks an action, its `blocked` attribute gives the
+`action_state` and `retry_after` seconds, or `None` when only the user can
+resume actions.
 
 See the [click latency benchmark](docs/input-latency.md#click-to-visible-change)
 to compare the client with separate CLI invocations.
@@ -573,8 +573,9 @@ attach terminal or choose "Suspend actions" in the sharing indicator. Framewisp
 cancels the action in progress, releases the keys and buttons it holds, and
 refuses agent input until you press Enter again or choose "Resume actions".
 Agents can still take screenshots and stream, and every stop method still works.
-Enter typed before `Attached:` or within a second of a suspension is ignored, so
-a repeated keypress cannot resume actions. The terminal announces each change,
+Only Enter on an empty line resumes, and only after a second without typing in
+that terminal, so a repeated or held Enter cannot resume actions. Input typed
+before `Attached:` is ignored. The terminal announces each change,
 and the indicator's icon and menu show whether actions are enabled or
 suspended. Agents have no command to resume actions. Framewisp does not yet
 notice your own keyboard and mouse use, so suspend actions before you work on

@@ -2341,14 +2341,22 @@ def test_terminal_enter_suspends_and_resumes_actions(
     assert blocked_state(client) is None
     os.write(master, b"\n")
     read_terminal(master, b"Actions suspended")
-    # Enter typed soon after the suspension, such as a repeated press, cannot
-    # resume actions.
-    time.sleep(0.3)
-    os.write(master, b"\n")
-    assert b"Actions enabled" not in read_for(master, attach.RESUME_DELAY)
+    # A repeated Enter cannot resume actions, however long it continues.
+    printed = b""
+    deadline = time.monotonic() + 2 * attach.RESUME_DELAY + 0.5
+    while time.monotonic() < deadline:
+        os.write(master, b"\n")
+        printed += read_for(master, 0.2)
+    # Nor can a line with text, even after a quiet second.
+    printed += read_for(master, attach.RESUME_DELAY + 0.2)
+    os.write(master, b"resume\n")
+    printed += read_for(master, 0.3)
+    assert b"Actions enabled" not in printed
     assert blocked_state(client) == "suspended"
     assert client.screenshot(tmp_path / "suspended.png") is not None
-    # Buffered lines are one request, so the second Enter cannot suspend again.
+    # Lines read together are one request, so the second Enter cannot
+    # suspend actions again.
+    time.sleep(attach.RESUME_DELAY)
     os.write(master, b"\n\n")
     printed = read_terminal(master, b"Actions enabled")
     printed += read_for(master, 0.2)

@@ -46,7 +46,7 @@ BADGES: dict[ActionStateName, str] = {
 FALLBACK_ICONS: dict[ActionStateName, str] = {
     "enabled": "camera-photo",
     "paused": "media-playback-pause",
-    "suspended": "action-unavailable",
+    "suspended": "process-stop",
 }
 UNAVAILABLE = (
     "Sharing indicator unavailable: no compatible tray host or registration failed. "
@@ -182,11 +182,10 @@ class SharingIndicator:
     def display(self, state: ActionStateName) -> None:
         """Set the properties that show the action state, without signals."""
         icon = self.icons[state]
+        name = "" if icon.n_children() else FALLBACK_ICONS[state]
         item = self.properties[ITEM]
         item["IconPixmap"] = icon
-        item["IconName"] = GLib.Variant(
-            "s", "" if icon.n_children() else FALLBACK_ICONS[state]
-        )
+        item["IconName"] = GLib.Variant("s", name)
         title, hint = LABEL, "Open the menu to stop sharing."
         if self.gate is not None:
             title = f"{LABEL}: {STATES[state].lower()}"
@@ -196,7 +195,9 @@ class SharingIndicator:
             self.items[SUSPEND]["visible"] = GLib.Variant("b", state != "suspended")
             self.items[RESUME]["visible"] = GLib.Variant("b", state == "suspended")
         item["Title"] = GLib.Variant("s", title)
-        item["ToolTip"] = GLib.Variant("(sa(iiay)ss)", ("", icon.unpack(), title, hint))
+        item["ToolTip"] = GLib.Variant(
+            "(sa(iiay)ss)", (name, icon.unpack(), title, hint)
+        )
 
     def show(self, state: ActionStateName) -> None:
         """Display a new action state and tell the host to refresh it."""
@@ -424,7 +425,9 @@ class SharingIndicator:
                     GLib.Variant(
                         "(ia{sv}av)", (node, self.node_properties(node, names), [])
                     )
-                    for node in self.items
+                    for node, properties in self.items.items()
+                    # Hosts that ignore "visible" must not show hidden items.
+                    if properties["visible"].unpack()
                 ]
                 if parent == 0 and depth != 0
                 else []

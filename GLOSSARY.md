@@ -89,8 +89,9 @@ What limits a user to one desktop share at a time.
 _Avoid_: desktop lease, desktop reservation
 
 **Sharing indicator**:
-The item in the desktop's tray that shows a desktop share is active and its
-**action state**, and can end the share or suspend and resume its actions.
+The item in the desktop's tray that shows a desktop share is active and can
+end it. For an **attached session**, it also shows the **action state** and
+can suspend and resume actions.
 _Avoid_: tray item, tray icon
 
 **Physical input**:

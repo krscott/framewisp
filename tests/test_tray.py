@@ -200,15 +200,13 @@ def test_menu_and_active_text(
 def visible_menu(
     bus: Gio.DBusConnection, destination: str, menu: str = MENU_PATH
 ) -> dict[str, int]:
-    """Map each visible menu item's label to its ID."""
+    """Map the label of each item the menu shows to its ID."""
     layout = call(
         bus, destination, menu, MENU, "GetLayout", GLib.Variant("(iias)", (0, -1, []))
     ).unpack()
-    return {
-        properties["label"]: node
-        for node, properties, _children in layout[1][2]
-        if properties["visible"]
-    }
+    items = layout[1][2]
+    assert all(properties["visible"] for _node, properties, _children in items)
+    return {properties["label"]: node for node, properties, _children in items}
 
 
 def click(
@@ -284,6 +282,13 @@ def test_menu_suspends_and_resumes_actions(
         assert gate.state() == "enabled"
         # A deliberate suspension replaces a pause; resume cannot end a pause.
         gate.observe(active=True, held=True)
+        indicator.show("paused")
+        assert visible_menu(client, destination) == {
+            "Agent actions paused while you use the desktop": STATE,
+            "Suspend actions": SUSPEND,
+            "Stop sharing": STOP,
+        }
+        assert "agent actions paused" in title(client, destination)
         click(client, destination, RESUME)
         assert gate.state() == "paused"
         click(client, destination, SUSPEND)
