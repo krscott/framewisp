@@ -393,6 +393,22 @@ def test_resume_waits_for_its_own_input_to_be_reported() -> None:
     assert check() == Blocked("paused", 5.0)
 
 
+def test_suspend_cancels_a_pending_resume() -> None:
+    # R-TAKEOVER-4
+    clock = Clock()
+    source = Source(clock)
+    gate = started(clock, source)
+    gate.suspend()
+    clock.now = 110.0
+    source.input(held=True)
+    gate.resume()
+    gate.suspend()
+    clock.now = 110.125
+    source.input(held=False)
+    clock.now = 110.25
+    assert gate.state() == "suspended"
+
+
 @pytest.mark.parametrize("polled_at_report", [True, False])
 def test_input_just_after_a_resume_report_is_a_takeover(
     polled_at_report: bool,

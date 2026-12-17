@@ -238,20 +238,16 @@ class ActionGate:
         for report in reports:
             self._observe(report.at, active=True, held=report.held)
             # A report without a hold covers all input until its time, so
-            # later reports in this batch are input after a resume.
-            self._finish_resuming(settled=not report.held)
+            # later reports in this batch are input after a resume. Only such
+            # a report settles the reporter while a resume waits.
+            if not report.held:
+                self._finish_resuming()
         self._observe(now, active=False, held=self._held)
-        self._finish_resuming(settled=self._settled())
         return self._state, now
 
-    def _settled(self) -> bool:
-        """Whether all physical input so far is reported and nothing is held."""
-        return self._reporter is None or self._reporter.settled
-
-    def _finish_resuming(self, *, settled: bool) -> None:
-        state = self._state
-        if settled and isinstance(state, Suspended) and state.resuming:
-            self._update(resume(state))
+    def _finish_resuming(self) -> None:
+        if isinstance(self._state, Suspended) and self._state.resuming:
+            self._update(resume(self._state))
 
     def observe(self, *, active: bool, held: bool) -> None:
         """Apply an activity report as a sample of physical input now."""
@@ -283,7 +279,8 @@ class ActionGate:
             state, _ = self._current()
             if isinstance(state, Suspended) and self._lost is None:
                 self._update(Suspended(resuming=True))
-                self._finish_resuming(settled=self._settled())
+                if self._reporter is None or self._reporter.settled:
+                    self._finish_resuming()
 
     def admit(self) -> Callable[[], Blocked | None]:
         """Admit an action requested now.

@@ -3184,6 +3184,7 @@ def test_activity_reports_start_and_pause_attached_actions(
     events = tmp_path / "events"
     typing = framewisp_command(tmp_path, "type", "hunter2", "--interval", "3")
     try:
+        deadline = time.monotonic() + 5
         while "NotifyKeyboardKeysym" not in events.read_text():
             assert time.monotonic() < deadline, "Timed out waiting for a keysym"
             time.sleep(0.01)
@@ -3218,3 +3219,32 @@ def test_losing_physical_input_ends_the_share(
     stderr = runner.stderr.read()
     assert "Physical input can no longer be observed" in stderr
     assert "The simulated source stopped." in stderr
+
+
+# R-ATTACH-12, R-TAKEOVER-4
+@pytest.mark.parametrize("runner", ["physical-input"], indirect=True)
+def test_suspending_a_pending_resume_announces_the_suspension(
+    tmp_path: Path, runner: subprocess.Popen[str]
+) -> None:
+    (tmp_path / "approve").touch()
+    assert runner.stdout is not None
+    read_terminal(runner.stdout.fileno(), b"Actions enabled")
+    transition(tmp_path, "suspend")
+    read_terminal(runner.stdout.fileno(), b"Actions suspended")
+    physical(tmp_path, "press")
+    deadline = time.monotonic() + 5
+    while (tmp_path / "physical").exists():
+        assert time.monotonic() < deadline, "Timed out waiting for the held key"
+        time.sleep(0.01)
+    # The resume waits for the release, and the user suspends again.
+    transition(tmp_path, "resume")
+    transition(tmp_path, "suspend")
+    read_terminal(runner.stdout.fileno(), b"Actions suspended")
+    physical(tmp_path, "release")
+    time.sleep(0.5)
+    moving = framewisp_command(tmp_path, "move", "5", "5")
+    _, stderr = moving.communicate(timeout=5)
+    assert moving.returncode == 1
+    assert "Actions are suspended until the user resumes them" in stderr
+    runner.send_signal(signal.SIGINT)
+    assert runner.wait(timeout=5) == 0

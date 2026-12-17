@@ -615,6 +615,8 @@ def _share_desktop(
     control: TerminalControl | None = None
     # The action state last announced, or None before actions start.
     shown: ActionStateName | None = None
+    # The action state the loop last read, None while a resume waits.
+    state: ActionStateName | None = None
 
     def request_stop(signum: int, frame: FrameType | None) -> None:
         stop.set()
@@ -623,6 +625,14 @@ def _share_desktop(
         if terminal is not None and not foreground_terminal(terminal):
             raise RuntimeError(
                 "This session's terminal is no longer in the foreground; disconnecting."
+            )
+
+    def check_observing() -> None:
+        lost = gate.lost()
+        if lost is not None:
+            raise RuntimeError(
+                "Physical input can no longer be observed, so actions cannot "
+                f"pause for you: {lost}"
             )
 
     def announce_ready() -> None:
@@ -855,10 +865,11 @@ def _share_desktop(
                         # terminal belongs to another job.
                         check_terminal()
                         if teaching is None:
-                            if terminal is not None:
-                                control = TerminalControl(terminal, gate)
                             # Physical input during approval is not a takeover.
                             gate.resume()
+                            check_observing()
+                            if terminal is not None:
+                                control = TerminalControl(terminal, gate)
                             announce_ready()
                         while not stop.wait(0.02):
                             check_terminal()
@@ -870,16 +881,14 @@ def _share_desktop(
                             if stop.is_set():
                                 break
                             if teaching is None:
-                                state = gate.state()
-                                lost = gate.lost()
-                                if lost is not None:
-                                    raise RuntimeError(
-                                        "Physical input can no longer be observed, so "
-                                        f"actions cannot pause for you: {lost}"
-                                    )
+                                state, polled = gate.state(), state
+                                check_observing()
                                 # A resume shows once the input that came
-                                # with it is reported.
-                                if state is not None and state != shown:
+                                # with it is reported. Suspending while it
+                                # waits shows the suspension again.
+                                if state is not None and (
+                                    state != shown or polled is None
+                                ):
                                     shown = state
                                     print(ANNOUNCEMENTS[state], flush=True)
                                     indicator.show(state)
