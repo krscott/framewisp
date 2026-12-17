@@ -92,6 +92,31 @@ _Avoid_: desktop lease, desktop reservation
 The item in the desktop's tray that shows a desktop share is active and can end it.
 _Avoid_: tray item, tray icon
 
+**Physical input**:
+Input from the user's own keyboard and pointer devices, as opposed to
+**actions**.
+_Avoid_: user input, manual input
+
+**Action state**:
+Whether an **attached session** may send **actions** now: enabled, paused or
+suspended. Viewing continues in every action state, and none ends the
+**desktop share** as a stop does.
+_Type_: `ActionState`
+
+**Takeover**:
+**Physical input** that pauses enabled **actions**.
+_Avoid_: interruption, override
+
+**Pause**:
+The **action state** after a **takeover**, which ends once **physical input**
+stops for a while.
+_Type_: `Paused`
+
+**Suspension**:
+The **action state** that only the user's explicit resume ends.
+_Type_: `Suspended`
+_Avoid_: pause (for a suspension), stop
+
 ### Input and batches
 
 **Action**:
