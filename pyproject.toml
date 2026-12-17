@@ -9,6 +9,7 @@ dependencies = [
     "vncdotool~=1.2",
     "PyGObject",
     "pywayland>=0.4.19",
+    "python-xlib",
 ]
 
 [project.optional-dependencies]
@@ -64,5 +65,5 @@ markers = [
 ]
 
 [[tool.mypy.overrides]]
-module = ["vncdotool", "vncdotool.*"]
+module = ["vncdotool", "vncdotool.*", "Xlib", "Xlib.*"]
 ignore_missing_imports = true

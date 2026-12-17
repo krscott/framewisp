@@ -554,8 +554,9 @@ investigate or ask; never invent a rationale.
 ## Takeovers (TAKEOVER)
 
 TODO: Nothing sends activity reports to an attached session yet, so tests
-simulate takeovers and pauses. Remove this note when an attached session
-receives activity reports and its tests cover each requirement.
+simulate takeovers and pauses and check the Xorg physical input detector on
+its own. Remove this note when an attached session receives activity reports
+from a detector and its tests cover each requirement.
 
 - **R-TAKEOVER-1** [test] Physical input while actions are enabled is a
   takeover, which pauses the attached session's actions or, under
@@ -625,6 +626,33 @@ receives activity reports and its tests cover each requirement.
   time continues the pause instead of counting as another takeover. Reports can
   therefore suspend actions (R-TAKEOVER-3) earlier, later, or in different cases
   than exact timing would; the agent still waits for 5 seconds without input.
+
+- **R-TAKEOVER-9** [test] On an Xorg desktop, physical input is input from any
+  keyboard, pointer or touch device other than XTEST devices, which carry the
+  portal's actions. Any key, button, touch or scroll event counts, and a held
+  touch counts as a held button. A key or button held when framewisp starts
+  observing physical input counts as held; a touch held then counts as held
+  only once it moves, until it ends. Pointer motion counts once a device moves
+  5 pixels within 250 ms.
+
+  Rationale: Taking over must not depend on how quickly the agent acts, so
+  injected input is told apart by its device, not by timing. A nudged desk or a
+  jittery sensor is not the user taking back the desktop.
+
+- **R-TAKEOVER-10** [test] When framewisp cannot observe physical input,
+  including on Xwayland or after losing the X server connection, it reports
+  physical input as unavailable, never as idle.
+
+  Rationale: Xwayland sees only input sent to its own clients. Treating a
+  blind spot as idle would let actions run over the user.
+
+- **R-TAKEOVER-11** [test] Observing physical input on an Xorg desktop passes on
+  only whether input occurred and whether a key, button or touch is held. It
+  never exposes or logs which keys or buttons are used, where the pointer is,
+  or past input.
+
+  Rationale: Activity reports (R-TAKEOVER-8) need no more, and anything more
+  would make framewisp a keylogger.
 
 ## Teaching and lessons (TEACH)
 
