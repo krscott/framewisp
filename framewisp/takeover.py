@@ -90,8 +90,8 @@ class Blocked:
 
     action_state: Literal["enabled", "paused", "suspended"]
     # The earliest number of seconds after which a new action may run: 0 once
-    # actions are enabled again, or None while that depends on the user, who
-    # is still using the desktop or must resume a suspension.
+    # actions are enabled again, or None while a key or button is held or a
+    # suspension waits for the user to resume.
     retry_after: float | None
 
     def __post_init__(self) -> None:
@@ -104,7 +104,7 @@ class Blocked:
             # NaN fails every comparison.
             valid = isinstance(retry, float) and (
                 (state == "enabled" and retry == 0.0)
-                or (state == "paused" and 0 < retry < math.inf)
+                or (state == "paused" and 0 < retry <= PAUSE_IDLE)
             )
         if not valid:
             raise ValueError(f"Invalid blocked action: {state!r}, {retry!r}.")

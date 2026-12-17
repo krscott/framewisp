@@ -201,6 +201,12 @@ def test_resume_ends_a_suspension_reached_while_unobserved() -> None:
     assert gate.admit()() is None
 
 
+def test_an_expired_pause_reports_enabled() -> None:
+    assert Blocked.of(Paused(since=0, idle_since=0, earlier=()), 5) == Blocked(
+        "enabled", 0.0
+    )
+
+
 def test_release_starts_the_retry_time() -> None:
     # R-TAKEOVER-6
     clock = Clock()
@@ -235,8 +241,10 @@ def test_blocked_round_trips(blocked: Blocked) -> None:
         {"action_state": "paused", "retry_after": 0.0},
         {"action_state": "paused", "retry_after": 10**400},
         {"action_state": "paused", "retry_after": math.nan},
-        {"action_state": "suspended", "retry_after": 1},
-        {"action_state": "paused", "retry_after": -1},
+        {"action_state": "suspended", "retry_after": 1.0},
+        {"action_state": "paused", "retry_after": -1.0},
+        {"action_state": "paused", "retry_after": 5.01},
+        {"action_state": "paused", "retry_after": 1e308},
         {"action_state": "paused", "retry_after": True},
         {"action_state": "paused", "retry_after": math.inf},
         {"action_state": "paused", "retry_after": "1"},

@@ -2913,7 +2913,9 @@ def test_stream_and_screenshot_apply_monitor_orientation(
 def transition(tmp_path: Path, *transitions: str) -> None:
     """Apply simulated action state changes in the runner and wait for them."""
     (tmp_path / "transitioned").unlink(missing_ok=True)
-    (tmp_path / "transitions").write_text(" ".join(transitions))
+    # Rename into place, so the runner never reads a partial file.
+    (tmp_path / "transitions.tmp").write_text(" ".join(transitions))
+    (tmp_path / "transitions.tmp").replace(tmp_path / "transitions")
     wait_file(tmp_path / "transitioned")
 
 
