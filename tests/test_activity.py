@@ -1,8 +1,8 @@
 """Activity reports, alone and as input to the takeover policy.
 
-Boundaries use the specified durations, not the modules' constants. Times in
-the random and policy tests are multiples of 1/64 s so that sums stay exact and
-boundaries are not blurred by rounding.
+Fixed boundary cases use the specified durations, not the modules' constants.
+Times in the random and policy tests are multiples of 1/64 s so that sums stay
+exact and boundaries are not blurred by rounding.
 """
 
 import random
@@ -221,7 +221,8 @@ def replay(inputs: list[Input], end: float) -> Iterator[Step]:
 
     Yields at each input and every TICK, after an idle sample of each policy.
     The user resumes a suspended policy after PAUSE_IDLE without input, so
-    that later input is tested too.
+    that later input is tested too. No input from before a resume is then
+    reported after it.
     """
     exact: ActionState = Enabled()
     exact_held = False

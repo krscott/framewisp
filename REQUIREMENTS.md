@@ -535,7 +535,7 @@ investigate or ask; never invent a rationale.
 
 ## Takeovers (TAKEOVER)
 
-TODO: Nothing reports physical input or the user's suspend and resume to an
+TODO: Nothing sends activity reports or the user's suspend and resume to an
 attached session yet, so tests simulate them. Remove this note when an attached
 session receives them and its tests cover each requirement.
 
@@ -599,13 +599,16 @@ session receives them and its tests cover each requirement.
   Rationale: The takeover rules need no more, and the timing of individual
   keystrokes can reveal what the user types; replies to blocked actions
   (R-TAKEOVER-6) then reveal no more than the reports. Reporting input after a
-  quiet second at once keeps a takeover immediate. Only when actions become
-  enabled while the user is active, such as at attach or resume, can a takeover
-  in the next second come up to 250 ms late. The delay of other input never ends
-  a pause early: it can make a pause last up to 250 ms longer and bring a
-  suspension forward. Input in that longer pause continues it instead of
-  counting as another takeover, which in rare cases avoids a suspension that
-  exact timing would cause; the agent still waits for 5 seconds without input.
+  quiet second at once keeps a takeover immediate. When actions become enabled
+  while the user is active, such as at attach or resume, a report can come up to
+  250 ms after the input it covers: a takeover can be that late, and input from
+  before actions were enabled can be reported after it but is not a takeover
+  (R-TAKEOVER-1). The delay of other input never ends a pause early: it can make
+  a pause last up to 250 ms longer, delay a suspension by as much, and let input
+  up to 250 ms before the 15-second limit of R-TAKEOVER-3 suspend actions. Input
+  in that longer pause continues it instead of counting as another takeover,
+  which in rare cases avoids a suspension that exact timing would cause; the
+  agent still waits for 5 seconds without input.
 
 ## Teaching and lessons (TEACH)
 

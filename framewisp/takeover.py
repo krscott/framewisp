@@ -194,10 +194,7 @@ class ActionGate:
         return self._state
 
     def observe(self, *, active: bool, held: bool) -> None:
-        """Apply a sample of physical input that occurred now.
-
-        Report each input, including each release, as it happens.
-        """
+        """Apply an activity report, as a sample of physical input, when it arrives."""
         with self._lock:
             self._held = held
             self._update(observe(self._state, self._clock(), active=active, held=held))

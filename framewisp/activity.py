@@ -6,8 +6,8 @@ or device, nor where the pointer is. An activity report says only that physical
 input occurred, no later than the report's time, and whether a key or button is
 held.
 
-The first input after a quiet period is reported at once, so a takeover is not
-delayed. Later input is reported at most once per INTERVAL, on a grid that
+The first input after a quiet period is reported at once, so a takeover after
+one is not delayed. Later input is reported at most once per INTERVAL, on a grid that
 starts at that first report, so reports do not reveal when each input occurred.
 A report never precedes the input it covers and, during a pause, comes before
 that pause could end (see QUIET), so reports fed to `takeover.observe` never
