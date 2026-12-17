@@ -367,7 +367,8 @@ def test_blocking_cancels_drag_and_releases_held_input(
     monkeypatch: pytest.MonkeyPatch,
     transition: str,
 ) -> None:
-    gate = ActionGate()
+    now = [0.0]
+    gate = ActionGate(lambda: now[0])
     inputs = input_without_bus(Event(), blocked=gate.admit())
     original_move = inputs.move
 
@@ -400,11 +401,16 @@ def test_blocking_cancels_drag_and_releases_held_input(
         ("NotifyKeyboardKeycode", (KEYCODES["ctrl"], 0)),
     ]
     assert not inputs.keys and not inputs.buttons
-    gate.resume()
-    # The blocked command's later input stays refused once actions resume.
+    if transition == "takeover":
+        now[0] += 5
+    else:
+        gate.resume()
+    assert gate.admit()() is None
+    # The blocked command's later input stays refused once actions are enabled.
     before = list(portal_calls)
-    with pytest.raises(ActionBlocked):
+    with pytest.raises(ActionBlocked) as refused:
         inputs.perform(request("type", {"text": "never sent", "interval": 0}))
+    assert refused.value.blocked == Blocked("enabled", 0.0)
     assert portal_calls == before
 
 
@@ -500,6 +506,11 @@ class Gate(ActionGate):
     def __init__(self):
         super().__init__()
         Gate.active = self
+    def admit(self):
+        check = super().admit()
+        with (root / 'admitted').open('a') as out:
+            out.write('admitted\\n')
+        return check
 attach.ActionGate = Gate
 test_bus = Gio.TestDBus.new(Gio.TestDBusFlags.NONE)
 test_bus.up()
@@ -671,8 +682,8 @@ def dispatch():
     if (root / 'transitions').exists():
         # Simulated action state changes, applied together in order.
         for transition in (root / 'transitions').read_text().split():
-            if transition == 'takeover':
-                Gate.active.observe(active=True, held=False)
+            if transition == 'hold':
+                Gate.active.observe(active=True, held=True)
             else:
                 getattr(Gate.active, transition)()
         (root / 'transitions').unlink()
@@ -2916,17 +2927,31 @@ def framewisp_command(tmp_path: Path, *arguments: str) -> subprocess.Popen[str]:
 
 
 # R-TAKEOVER-6, R-TAKEOVER-7
-def test_suspension_refuses_input_but_keeps_viewing_and_stop(
-    tmp_path: Path, runner: subprocess.Popen[str], attached_client: Client
+@pytest.mark.parametrize(
+    "transition_name,action_state,explanation",
+    [
+        # A held key keeps actions paused until the sustained input limit.
+        ("hold", "paused", "Actions are paused while the user uses the desktop"),
+        ("suspend", "suspended", "Actions are suspended until the user resumes them"),
+    ],
+)
+def test_blocking_refuses_input_but_keeps_viewing_and_stop(
+    tmp_path: Path,
+    runner: subprocess.Popen[str],
+    attached_client: Client,
+    transition_name: str,
+    action_state: str,
+    explanation: str,
 ) -> None:
-    transition(tmp_path, "suspend")
+    transition(tmp_path, transition_name)
     with attached_client.stream() as stream:
         frame = stream.latest()
         with pytest.raises(
             SessionError, match="This click action was not sent"
         ) as refused:
             attached_client.click(1, 1, geometry_generation=frame.geometry_generation)
-        assert refused.value.blocked == Blocked("suspended", None)
+        assert refused.value.blocked is not None
+        assert refused.value.blocked.action_state == action_state
         assert (
             attached_client.screenshot(tmp_path / "s.png") == frame.geometry_generation
         )
@@ -2934,7 +2959,7 @@ def test_suspension_refuses_input_but_keeps_viewing_and_stop(
     _, stderr = typing.communicate(timeout=5)
     assert typing.returncode == 1
     assert "This type action was not sent." in stderr
-    assert "suspended until the user resumes them" in stderr
+    assert explanation in stderr
     assert "take a new screenshot" in stderr
     log = (tmp_path / "session" / "inputs.jsonl").read_text()
     assert "hunter2" not in stderr + log
@@ -2961,8 +2986,10 @@ def test_suspension_cancels_input_in_flight_and_queued_even_after_resume(
             assert time.monotonic() < deadline, "Timed out waiting for a keysym"
             time.sleep(0.01)
         queued = framewisp_command(tmp_path, "move", "7", "7")
-        # Let the queued command reach the runner and wait for the input lock.
-        time.sleep(0.5)
+        admitted = tmp_path / "admitted"
+        while not admitted.exists() or len(admitted.read_text().splitlines()) < 2:
+            assert time.monotonic() < deadline, "Timed out waiting for admission"
+            time.sleep(0.01)
         transition(tmp_path, "suspend", "resume")
         _, typing_stderr = typing.communicate(timeout=5)
         _, queued_stderr = queued.communicate(timeout=5)

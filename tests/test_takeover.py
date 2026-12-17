@@ -188,6 +188,19 @@ def test_held_input_has_no_retry_time_and_can_suspend_without_samples() -> None:
     assert gate.admit()() == Blocked("suspended", None)
 
 
+def test_resume_ends_a_suspension_reached_while_unobserved() -> None:
+    # R-TAKEOVER-3, R-TAKEOVER-4
+    clock = Clock()
+    gate = ActionGate(clock)
+    gate.observe(active=True, held=True)
+    clock.now += 16
+    gate.resume()
+    gate.observe(active=True, held=False)
+    assert gate.admit()() == Blocked("paused", 5.0)
+    clock.now += 5
+    assert gate.admit()() is None
+
+
 def test_release_starts_the_retry_time() -> None:
     # R-TAKEOVER-6
     clock = Clock()
@@ -238,22 +251,23 @@ def test_invalid_blocked_reasons_are_rejected(raw: object) -> None:
     [
         (Blocked("enabled", 0.0), "enabled again"),
         (Blocked("paused", 2.5), "idle for 2.5 more seconds"),
+        (Blocked("paused", 0.01), "idle for 0.1 more seconds"),
         (Blocked("paused", None), "5 seconds after the user stops"),
         (Blocked("suspended", None), "until the user resumes them"),
     ],
 )
 @pytest.mark.parametrize(
-    "started,outcome",
+    "sent,outcome",
     [
         (False, "This click action was not sent."),
         (True, "This click action was cancelled; part of it may have reached"),
     ],
 )
 def test_refusals_advise_a_fresh_observation(
-    blocked: Blocked, expected: str, started: bool, outcome: str
+    blocked: Blocked, expected: str, sent: bool, outcome: str
 ) -> None:
     # R-TAKEOVER-6
-    message = blocked.message("click", started=started)
+    message = blocked.message("click", sent=sent)
     assert message.startswith(outcome)
     assert expected in message
     assert "take a new screenshot" in message

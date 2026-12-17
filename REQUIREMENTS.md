@@ -568,11 +568,11 @@ session receives them and its tests cover each requirement.
 
 - **R-TAKEOVER-5** [test] When actions are paused or suspended, an attached
   session cancels the action in progress and releases its held keys and
-  buttons. It refuses every action requested before then, even after actions
+  buttons. It refuses every action it received before then, even after actions
   are enabled again, and never replays one.
 
-  Rationale: The user's takeover must win at once, and input planned for the
-  desktop as it was before the user changed it must not reach it later.
+  Rationale: The user's takeover must win at once, and input already waiting in
+  the session must not reach the desktop after the user changed it.
 
 - **R-TAKEOVER-6** [test] While actions are paused or suspended, an attached
   session refuses a new action without sending any input. Each blocked action's
