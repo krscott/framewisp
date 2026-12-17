@@ -613,8 +613,6 @@ def _share_desktop(
     # Why a started share ended, for the summary printed when it stops.
     reasons: list[str] = []
     control: TerminalControl | None = None
-    # The action state last announced, or None before actions start.
-    shown: ActionStateName | None = None
     # The action state the loop last read, None while a resume waits.
     state: ActionStateName | None = None
 
@@ -861,13 +859,14 @@ def _share_desktop(
                         except GLib.Error:
                             indicator.close()
                             print(UNAVAILABLE, file=sys.stderr, flush=True)
-                        # Neither admit actions nor flush input once the
-                        # terminal belongs to another job.
-                        check_terminal()
                         if teaching is None:
                             # Physical input during approval is not a takeover.
                             gate.resume()
                             check_observing()
+                        # Neither admit actions nor flush input once the
+                        # terminal belongs to another job.
+                        check_terminal()
+                        if teaching is None:
                             if terminal is not None:
                                 control = TerminalControl(terminal, gate)
                             announce_ready()
@@ -886,10 +885,7 @@ def _share_desktop(
                                 # A resume shows once the input that came
                                 # with it is reported. Suspending while it
                                 # waits shows the suspension again.
-                                if state is not None and (
-                                    state != shown or polled is None
-                                ):
-                                    shown = state
+                                if state is not None and state != polled:
                                     print(ANNOUNCEMENTS[state], flush=True)
                                     indicator.show(state)
                                 if control is not None:

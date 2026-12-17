@@ -405,6 +405,8 @@ def test_suspend_cancels_a_pending_resume() -> None:
     gate.suspend()
     clock.now = 110.125
     source.input(held=False)
+    assert gate.state() == "suspended"
+    # The release's report does not resume actions.
     clock.now = 110.25
     assert gate.state() == "suspended"
 
