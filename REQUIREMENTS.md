@@ -631,9 +631,9 @@ from a detector and its tests cover each requirement.
   keyboard, pointer or touch device other than XTEST devices, which carry the
   portal's actions. Any key, button, touch or scroll event counts, and a held
   touch counts as a held button. A key or button held when framewisp starts
-  observing physical input counts as held; a touch held then counts once it
-  moves or ends. Pointer motion counts once a device moves 5 pixels within
-  250 ms.
+  observing physical input counts as held; a touch held then counts as held
+  only once it moves, until it ends. Pointer motion counts once a device moves
+  5 pixels within 250 ms.
 
   Rationale: Taking over must not depend on how quickly the agent acts, so
   injected input is told apart by its device, not by timing. A nudged desk or a
