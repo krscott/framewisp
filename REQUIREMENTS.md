@@ -533,6 +533,39 @@ investigate or ask; never invent a rationale.
   Rationale: The portal can acknowledge motion before the desktop applies it.
   Even a low-latency click needs time for the pointer to reach its target.
 
+## Takeovers (TAKEOVER)
+
+TODO: Attached sessions do not apply these rules yet, and the tests cover only
+the policy. Remove this note when an attached session applies them and its
+tests cover each requirement.
+
+- **R-TAKEOVER-1** [test] Physical input while actions are enabled is a
+  takeover, which pauses the attached session's actions or, under
+  R-TAKEOVER-3, suspends them.
+
+  Rationale: The user must be able to take back their desktop at once, without
+  first finding the terminal or the sharing indicator.
+
+- **R-TAKEOVER-2** [test] A pause ends after 5 seconds without physical input.
+  Holding a key or button counts as physical input.
+
+  Rationale: Actions must not resume during short gaps in the user's own work,
+  or in the middle of a drag or a held key.
+
+- **R-TAKEOVER-3** [test] Actions are suspended when physical input continues
+  for 15 seconds after a takeover without the pause ending, or at the third
+  takeover within 60 seconds. Input during a pause is not a new takeover.
+
+  Rationale: Long or repeated takeovers show that the user wants the desktop
+  back. Resuming between them would make the agent fight the user.
+
+- **R-TAKEOVER-4** [test] The user can suspend actions at any time, whether or
+  not framewisp observes physical input. Only the user's explicit resume ends a
+  suspension. A resume forgets earlier takeovers.
+
+  Rationale: The user needs a way to hold the agent off without ending the
+  desktop share, including on desktops where takeovers cannot be detected.
+
 ## Teaching and lessons (TEACH)
 
 - **R-TEACH-1** [test] Teaching requests screen sharing without requesting
