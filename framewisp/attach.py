@@ -55,6 +55,7 @@ from framewisp.release_guard import (
 )
 from framewisp.sessions import create_session_dir
 from framewisp.stream_server import StreamServer
+from framewisp.takeover import ActionGate, Blocked
 from framewisp.teaching import Teaching
 from framewisp.tray import UNAVAILABLE, SharingIndicator
 
@@ -135,15 +136,35 @@ def caller_gone(connection: socket.socket) -> bool:
     return bool(poll.poll(0))
 
 
+class ActionBlocked(Exception):
+    """The action state refuses further input from a command."""
+
+    def __init__(self, blocked: Blocked) -> None:
+        super().__init__(blocked)
+        self.blocked = blocked
+
+
+def unblocked() -> None:
+    """The action state never refuses a command that sends no input."""
+
+
 class AttachedInput:
     """The input one command holds on the desktop while its caller waits."""
 
-    def __init__(self, geometry: AttachedGeometry, gone: Callable[[], bool]) -> None:
+    def __init__(
+        self,
+        geometry: AttachedGeometry,
+        gone: Callable[[], bool],
+        blocked: Callable[[], Blocked | None],
+    ) -> None:
         self.geometry = geometry
         self.portal = geometry.portal
         self.display: AttachedScreenshot | None = None
         self.stop = self.portal.stop
         self.gone = gone
+        # Checked before each input and while waiting, so a pause or
+        # suspension cancels the command and `perform` releases what it holds.
+        self.blocked = blocked
         self.keys: list[int] = []
         self.buttons: set[int] = set()
 
@@ -153,6 +174,9 @@ class AttachedInput:
             remaining = max(0, deadline - time.monotonic())
             if self.stop.wait(min(remaining, 0.02)) or self.gone():
                 raise InterruptedError(COMMAND_CANCELLED)
+            blocked = self.blocked()
+            if blocked is not None:
+                raise ActionBlocked(blocked)
             if self.display is not None:
                 self.geometry.check_current(self.display)
             if not remaining:
@@ -475,6 +499,7 @@ def _share_desktop(
     indicator: SharingIndicator | None = None
     guard: subprocess.Popen[bytes] | None = None
     share_token = uuid.uuid4().hex
+    gate = ActionGate()
     kind: DesktopKind = "attached" if teaching is None else "teaching"
     metadata_path = session_dir / "session.json"
     wrote_metadata = False
@@ -501,13 +526,19 @@ def _share_desktop(
 
     def handle(connection: socket.socket) -> None:
         assert portal is not None
-        inputs = AttachedInput(geometry, lambda: caller_gone(connection))
         data: dict[str, object] | None = None
         with connection:
 
-            def answer(status: int, error: str | None) -> None:
+            def answer(
+                status: int, error: str | None, blocked: Blocked | None = None
+            ) -> None:
                 try:
-                    result = {"status": status, "error": error, "data": data}
+                    result = {
+                        "status": status,
+                        "error": error,
+                        "data": data,
+                        "blocked": None if blocked is None else asdict(blocked),
+                    }
                     connection.sendall((json.dumps(result) + "\n").encode())
                 except OSError:
                     pass
@@ -544,6 +575,14 @@ def _share_desktop(
                 if isinstance(request, Path)
                 else "teach-note" if isinstance(request, str) else request.action
             )
+            # Admit input on arrival, so a pause or suspension while it waits
+            # for the input lock refuses it.
+            inputs = AttachedInput(
+                geometry,
+                lambda: caller_gone(connection),
+                gate.admit() if isinstance(request, InputAction) else unblocked,
+            )
+            started = False
 
             def failed(failure: BaseException) -> str:
                 """Classify a failure while holding the command's lock, if it took one.
@@ -552,6 +591,8 @@ def _share_desktop(
                 a failure stops it; a lesson's lock keeps its final status from
                 being chosen before a note's failure is recorded."""
                 assert portal is not None
+                if isinstance(failure, ActionBlocked):
+                    return failure.blocked.message(command, started=started)
                 if isinstance(failure, (ValueError, TimeoutError)):
                     return input_error(command, failure)
                 # A stop closes the portal under a running command, which is then
@@ -585,7 +626,7 @@ def _share_desktop(
                 if isinstance(request, str) and teaching is not None
                 else lock
             )
-            status, error, locked = 0, None, False
+            status, error, blocked, locked = 0, None, None, False
             try:
                 while not (locked := held.acquire(timeout=0.05)):
                     inputs.wait()
@@ -598,13 +639,16 @@ def _share_desktop(
                     if teaching is None:
                         data = asdict(info)
                 else:
+                    started = True
                     inputs.perform(request)
             except BaseException as failure:
                 status, error = 1, failed(failure)
+                if isinstance(failure, ActionBlocked):
+                    blocked = failure.blocked
             finally:
                 if locked:
                     held.release()
-            answer(status, error)
+            answer(status, error, blocked)
 
     def serve(listener: socket.socket, emergency: socket.socket) -> None:
         try:

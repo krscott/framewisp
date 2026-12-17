@@ -6,7 +6,12 @@ including each release, when it happens, and observe a current sample before
 acting on the resulting state.
 """
 
+import math
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
+from threading import Lock
+from typing import Literal, cast
 
 # Seconds without physical input that end a pause.
 PAUSE_IDLE = 5.0
@@ -76,3 +81,139 @@ def observe(state: ActionState, now: float, *, active: bool, held: bool) -> Acti
 def resume(state: ActionState) -> ActionState:
     """End a suspension at the user's request and forget earlier takeovers."""
     return Enabled() if isinstance(state, Suspended) else state
+
+
+@dataclass(frozen=True)
+class Blocked:
+    """Why an attached session refused or cancelled an action, as of now."""
+
+    action_state: Literal["enabled", "paused", "suspended"]
+    # The earliest number of seconds after which a new action may run: 0 once
+    # actions are enabled again, or None while that depends on the user, who
+    # is still using the desktop or must resume a suspension.
+    retry_after: float | None
+
+    @staticmethod
+    def of(state: ActionState, now: float) -> "Blocked":
+        if isinstance(state, Enabled):
+            return Blocked("enabled", 0.0)
+        if isinstance(state, Suspended):
+            return Blocked("suspended", None)
+        if state.idle_since is None:
+            return Blocked("paused", None)
+        return Blocked("paused", max(0.0, PAUSE_IDLE - (now - state.idle_since)))
+
+    @staticmethod
+    def parse(raw: object) -> "Blocked":
+        if not isinstance(raw, dict):
+            raise ValueError("blocked must be an object.")
+        fields = cast(dict[str, object], raw)
+        state, retry = fields.get("action_state"), fields.get("retry_after")
+        if fields.keys() == {"action_state", "retry_after"}:
+            if state in ("paused", "suspended") and retry is None:
+                return Blocked(state, None)
+            if (
+                state in ("enabled", "paused")
+                and isinstance(retry, (int, float))
+                and not isinstance(retry, bool)
+                and math.isfinite(retry)
+                and retry >= 0
+                and (state == "paused" or retry == 0)
+            ):
+                return Blocked(state, float(retry))
+        raise ValueError(f"Invalid blocked action state: {raw!r}.")
+
+    def message(self, command: str, *, started: bool) -> str:
+        """Explain the refusal of `command` without quoting its parameters."""
+        outcome = (
+            f"This {command} action was cancelled; part of it may have reached the desktop."
+            if started
+            else f"This {command} action was not sent."
+        )
+        if self.action_state == "enabled":
+            state = (
+                "Actions were paused or suspended after it was requested, "
+                "and they are enabled again."
+            )
+        elif self.action_state == "suspended":
+            state = "Actions are suspended until the user resumes them."
+        elif self.retry_after is None:
+            state = (
+                "Actions are paused while the user uses the desktop. They resume "
+                f"{PAUSE_IDLE:g} seconds after the user stops."
+            )
+        else:
+            state = (
+                "Actions are paused because the user used the desktop. They resume "
+                f"if the user stays idle for {self.retry_after:.1f} more seconds."
+            )
+        return (
+            f"{outcome} {state} The desktop may have changed: take a new screenshot "
+            "before choosing the next action, and do not repeat earlier actions "
+            "without checking their effect."
+        )
+
+
+class ActionGate:
+    """An attached session's action state, shared by the threads that use it.
+
+    Once actions stop being enabled, every action admitted before then stays
+    blocked, even after actions are enabled again.
+    """
+
+    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+        self._clock = clock
+        self._lock = Lock()
+        self._state: ActionState = Enabled()
+        # Whether the latest sample saw a key or button held. Checks sample
+        # with it, as a held key counts as input until its release is seen.
+        self._held = False
+        # Counts changes from enabled to paused or suspended.
+        self._blocks = 0
+
+    def _update(self, state: ActionState) -> None:
+        if isinstance(self._state, Enabled) and not isinstance(state, Enabled):
+            self._blocks += 1
+        self._state = state
+
+    def _current(self, now: float) -> ActionState:
+        """Apply the passage of time, as an idle sample at `now`."""
+        self._update(observe(self._state, now, active=False, held=self._held))
+        return self._state
+
+    def observe(self, *, active: bool, held: bool) -> None:
+        """Apply a sample of physical input that occurred now."""
+        with self._lock:
+            self._held = held
+            self._update(observe(self._state, self._clock(), active=active, held=held))
+
+    def suspend(self) -> None:
+        with self._lock:
+            self._update(Suspended())
+
+    def resume(self) -> None:
+        with self._lock:
+            self._update(resume(self._state))
+
+    def admit(self) -> Callable[[], Blocked | None]:
+        """Admit an action requested now.
+
+        The returned check says why the action must not send more input, or
+        None while it may.
+        """
+        with self._lock:
+            admitted = (
+                self._blocks
+                if isinstance(self._current(self._clock()), Enabled)
+                else None
+            )
+
+        def check() -> Blocked | None:
+            with self._lock:
+                now = self._clock()
+                state = self._current(now)
+                if admitted == self._blocks and isinstance(state, Enabled):
+                    return None
+                return Blocked.of(state, now)
+
+        return check

@@ -1,6 +1,21 @@
 """Boundaries use the specified durations, not the module's constants."""
 
-from framewisp.takeover import ActionState, Enabled, Paused, Suspended, observe, resume
+import json
+import math
+from dataclasses import asdict
+
+import pytest
+
+from framewisp.takeover import (
+    ActionGate,
+    ActionState,
+    Blocked,
+    Enabled,
+    Paused,
+    Suspended,
+    observe,
+    resume,
+)
 
 EPSILON = 0.01
 # (active, held) samples that report physical input.
@@ -121,3 +136,124 @@ def test_resume_forgets_earlier_takeovers() -> None:
     state = interact(state, 20)
     assert state == Suspended()
     assert interact(resume(state), 21) == Paused(since=21, idle_since=21, earlier=())
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now = 100.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def test_pause_blocks_actions_admitted_before_it() -> None:
+    # R-TAKEOVER-5, R-TAKEOVER-6
+    clock = Clock()
+    gate = ActionGate(clock)
+    before = gate.admit()
+    assert before() is None
+    gate.observe(active=True, held=False)
+    assert before() == Blocked("paused", 5.0)
+    assert gate.admit()() == Blocked("paused", 5.0)
+    clock.now += 2
+    assert gate.admit()() == Blocked("paused", 3.0)
+    clock.now += 3
+    # The pause has ended, but nothing replays the earlier action.
+    assert before() == Blocked("enabled", 0.0)
+    assert gate.admit()() is None
+
+
+def test_suspension_needs_no_physical_input_and_waits_for_resume() -> None:
+    # R-TAKEOVER-4, R-TAKEOVER-5, R-TAKEOVER-6
+    clock = Clock()
+    gate = ActionGate(clock)
+    before = gate.admit()
+    gate.suspend()
+    clock.now += 3600
+    assert before() == gate.admit()() == Blocked("suspended", None)
+    gate.resume()
+    assert before() == Blocked("enabled", 0.0)
+    assert gate.admit()() is None
+
+
+def test_held_input_has_no_retry_time_and_can_suspend_without_samples() -> None:
+    # R-TAKEOVER-2, R-TAKEOVER-3, R-TAKEOVER-6
+    clock = Clock()
+    gate = ActionGate(clock)
+    gate.observe(active=True, held=True)
+    clock.now += 10
+    assert gate.admit()() == Blocked("paused", None)
+    # A key still held when checked continues the takeover.
+    clock.now += 5
+    assert gate.admit()() == Blocked("suspended", None)
+
+
+def test_release_starts_the_retry_time() -> None:
+    # R-TAKEOVER-6
+    clock = Clock()
+    gate = ActionGate(clock)
+    gate.observe(active=True, held=True)
+    clock.now += 1
+    gate.observe(active=True, held=False)
+    clock.now += 1.5
+    assert gate.admit()() == Blocked("paused", 3.5)
+
+
+@pytest.mark.parametrize(
+    "blocked",
+    [
+        Blocked("enabled", 0.0),
+        Blocked("paused", 2.5),
+        Blocked("paused", None),
+        Blocked("suspended", None),
+    ],
+)
+def test_blocked_round_trips(blocked: Blocked) -> None:
+    assert Blocked.parse(json.loads(json.dumps(asdict(blocked)))) == blocked
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        None,
+        {"action_state": "enabled", "retry_after": None},
+        {"action_state": "enabled", "retry_after": 1},
+        {"action_state": "suspended", "retry_after": 1},
+        {"action_state": "paused", "retry_after": -1},
+        {"action_state": "paused", "retry_after": True},
+        {"action_state": "paused", "retry_after": math.inf},
+        {"action_state": "paused", "retry_after": "1"},
+        {"action_state": "stopped", "retry_after": None},
+        {"action_state": "paused", "retry_after": None, "extra": 1},
+        {"action_state": "paused"},
+    ],
+)
+def test_invalid_blocked_reasons_are_rejected(raw: object) -> None:
+    with pytest.raises(ValueError):
+        Blocked.parse(raw)
+
+
+@pytest.mark.parametrize(
+    "blocked,expected",
+    [
+        (Blocked("enabled", 0.0), "enabled again"),
+        (Blocked("paused", 2.5), "idle for 2.5 more seconds"),
+        (Blocked("paused", None), "5 seconds after the user stops"),
+        (Blocked("suspended", None), "until the user resumes them"),
+    ],
+)
+@pytest.mark.parametrize(
+    "started,outcome",
+    [
+        (False, "This click action was not sent."),
+        (True, "This click action was cancelled; part of it may have reached"),
+    ],
+)
+def test_refusals_advise_a_fresh_observation(
+    blocked: Blocked, expected: str, started: bool, outcome: str
+) -> None:
+    # R-TAKEOVER-6
+    message = blocked.message("click", started=started)
+    assert message.startswith(outcome)
+    assert expected in message
+    assert "take a new screenshot" in message
