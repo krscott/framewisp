@@ -1,5 +1,6 @@
 """Observe private X servers only, never the user's desktop."""
 
+import struct
 import subprocess
 import sys
 import time
@@ -7,25 +8,117 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+from Xlib import display as xdisplay
+from Xlib.protocol import rq
 
 from framewisp.physical_input import (
-    Control,
     DeviceAdded,
     DeviceEvent,
     DeviceRemoved,
     InputSample,
     Moved,
     PhysicalInputTracker,
+    Pressable,
     Pressed,
     Released,
     Unavailable,
 )
 from framewisp.xorg_physical_input import XorgPhysicalInput
 
-# Xvfb's XTEST devices, after the core pointer and keyboard (2 and 3).
+# Xvfb's XTEST devices, after the core pointer and keyboard (2 and 3), and
+# its own mouse and keyboard.
 XTEST_POINTER = 4
 XTEST_KEYBOARD = 5
+MOUSE = 6
+KEYBOARD = 7
 A_KEY = 38
+# XInput 1 event types, after the extension's first event.
+DEVICE_VALUATOR = 0
+DEVICE_KEY_PRESS = 1
+DEVICE_KEY_RELEASE = 2
+DEVICE_BUTTON_PRESS = 3
+DEVICE_BUTTON_RELEASE = 4
+DEVICE_MOTION = 5
+
+
+# Mypy sees python-xlib as Any, as no stubs are packaged for it.
+class _FakeDeviceInput(rq.Request):  # type: ignore[misc]
+    # XTEST's FakeInput aimed at one device, which reports the input as its own.
+    _request = rq.Struct(
+        rq.Card8("opcode"),
+        rq.Opcode(2),
+        rq.RequestLength(),
+        rq.Card8("event_type"),
+        rq.Card8("detail"),
+        # Time, root window and position, which device events do not use.
+        rq.Pad(29),
+        rq.Card8("deviceid"),
+        rq.Binary("valuators", pad=0),
+    )
+
+
+class XvfbDevices:
+    """Drive Xvfb's own mouse and keyboard, which are not XTEST devices, as
+    physical devices would."""
+
+    def __init__(self) -> None:
+        self._display = xdisplay.Display()
+        xtest = self._display.query_extension("XTEST")
+        xinput = self._display.query_extension("XInputExtension")
+        assert xtest is not None and xinput is not None
+        self._xtest = int(xtest.major_opcode)
+        self._first = int(xinput.first_event)
+
+    def _send(
+        self, device: int, kind: int, detail: int, valuators: bytes = b""
+    ) -> None:
+        _FakeDeviceInput(
+            display=self._display.display,
+            opcode=self._xtest,
+            event_type=self._first + kind,
+            detail=detail,
+            deviceid=device,
+            valuators=valuators,
+        )
+        self._display.sync()
+
+    def key(self, code: int, down: bool) -> None:
+        self._send(KEYBOARD, DEVICE_KEY_PRESS if down else DEVICE_KEY_RELEASE, code)
+
+    def button(self, button: int, down: bool) -> None:
+        kind = DEVICE_BUTTON_PRESS if down else DEVICE_BUTTON_RELEASE
+        self._send(MOUSE, kind, button)
+
+    def move(self, dx: int, dy: int) -> None:
+        valuators = struct.pack(
+            "=BBHHBB6i",
+            self._first + DEVICE_VALUATOR,
+            MOUSE,
+            0,
+            0,
+            2,
+            0,
+            dx,
+            dy,
+            0,
+            0,
+            0,
+            0,
+        )
+        # Detail 1 makes the motion relative.
+        self._send(MOUSE, DEVICE_MOTION, 1, valuators)
+
+    def close(self) -> None:
+        self._display.close()
+
+
+@pytest.fixture
+def devices(xvfb_display: str) -> Iterator[XvfbDevices]:
+    devices = XvfbDevices()
+    try:
+        yield devices
+    finally:
+        devices.close()
 
 
 @pytest.fixture
@@ -35,9 +128,9 @@ def applied(monkeypatch: pytest.MonkeyPatch) -> list[DeviceEvent]:
     events: list[DeviceEvent] = []
     apply = PhysicalInputTracker.apply
 
-    def record(self: PhysicalInputTracker, event: DeviceEvent, now: float) -> bool:
+    def record(self: PhysicalInputTracker, event: DeviceEvent) -> bool:
         events.append(event)
-        return apply(self, event, now)
+        return apply(self, event)
 
     monkeypatch.setattr(PhysicalInputTracker, "apply", record)
     return events
@@ -75,8 +168,62 @@ def opened() -> XorgPhysicalInput:
     return source
 
 
+def sampled(sample: InputSample | Unavailable) -> tuple[bool, bool]:
+    """Return a sample's active and held flags."""
+    assert isinstance(sample, InputSample), sample
+    return sample.active, sample.held
+
+
 def idle(sample: InputSample | Unavailable) -> bool:
-    return isinstance(sample, InputSample) and not sample.active and not sample.held
+    return sampled(sample) == (False, False)
+
+
+# R-TAKEOVER-5
+def test_physical_keys_and_buttons_count_at_once(
+    devices: XvfbDevices,
+) -> None:
+    with opened() as source:
+        assert idle(source.read())
+        devices.key(A_KEY, True)
+        assert sampled(source.read()) == (True, True)
+        devices.key(A_KEY, False)
+        assert sampled(source.read()) == (True, False)
+        devices.button(1, True)
+        assert sampled(source.read()) == (True, True)
+        devices.button(1, False)
+        assert sampled(source.read()) == (True, False)
+        assert idle(source.read())
+
+
+# R-TAKEOVER-5
+def test_physical_input_held_before_observing_counts_as_held(
+    devices: XvfbDevices,
+) -> None:
+    devices.key(A_KEY, True)
+    devices.button(1, True)
+    with opened() as source:
+        assert sampled(source.read()) == (False, True)
+        devices.key(A_KEY, False)
+        assert sampled(source.read()) == (True, True)
+        devices.button(1, False)
+        assert sampled(source.read()) == (True, False)
+
+
+# R-TAKEOVER-5
+def test_physical_motion_counts_after_5_pixels(devices: XvfbDevices) -> None:
+    with opened() as source:
+        devices.move(3, 0)
+        assert idle(source.read())
+        devices.move(0, 4)
+        assert sampled(source.read()) == (True, False)
+
+
+def test_disabling_a_device_drops_its_held_input(devices: XvfbDevices) -> None:
+    with opened() as source:
+        devices.key(A_KEY, True)
+        assert sampled(source.read()) == (True, True)
+        subprocess.run(["xinput", "disable", str(KEYBOARD)], check=True, timeout=10)
+        assert not sampled(source.read())[1]
 
 
 # R-TAKEOVER-5
@@ -93,16 +240,15 @@ def test_xtest_input_is_not_physical_input(
         )
         assert idle(source.read())
     added = {e.device_id: e for e in applied if isinstance(e, DeviceAdded)}
-    # The held key and button reached observation but did not count.
+    # The held key and button reached the tracker but did not count.
     assert added[XTEST_KEYBOARD].device.injected
-    assert (Control.KEY, A_KEY) in added[XTEST_KEYBOARD].held
-    assert added[XTEST_POINTER].held == {(Control.BUTTON, 1)}
-    # Xvfb's own devices are physical.
-    assert sum(not e.device.injected for e in added.values()) == 2
+    assert (Pressable.KEY, A_KEY) in added[XTEST_KEYBOARD].held
+    assert added[XTEST_POINTER].held == {(Pressable.BUTTON, 1)}
+    assert not added[MOUSE].device.injected and not added[KEYBOARD].device.injected
     input_events = [e for e in applied if not isinstance(e, DeviceAdded)]
-    assert Pressed(XTEST_POINTER, Control.BUTTON, 4) in input_events
-    assert Released(XTEST_KEYBOARD, Control.KEY, A_KEY) in input_events
-    assert Released(XTEST_POINTER, Control.BUTTON, 1) in input_events
+    assert Pressed(XTEST_POINTER, Pressable.BUTTON, 4) in input_events
+    assert Released(XTEST_KEYBOARD, Pressable.KEY, A_KEY) in input_events
+    assert Released(XTEST_POINTER, Pressable.BUTTON, 1) in input_events
     moved = [e for e in input_events if isinstance(e, Moved)]
     assert moved and moved[0].device_id == XTEST_POINTER
     assert {0, 1} <= moved[0].values.keys()
@@ -137,7 +283,7 @@ def test_devices_added_later_are_classified(
 
 
 # R-TAKEOVER-6
-def test_lost_server_makes_observation_unavailable(
+def test_lost_server_makes_physical_input_unavailable(
     xvfb_server: subprocess.Popen[bytes],
 ) -> None:
     with opened() as source:
@@ -146,10 +292,12 @@ def test_lost_server_makes_observation_unavailable(
         xvfb_server.wait(timeout=5)
         assert isinstance(source.read(), Unavailable)
         assert isinstance(source.read(), Unavailable)
+        # Event loops can still unregister it.
+        assert source.fileno() >= 0
 
 
 # R-TAKEOVER-6
-def test_missing_display_is_unavailable(tmp_path: Path) -> None:
+def test_missing_display_is_unavailable() -> None:
     result = XorgPhysicalInput.open(":framewisp-missing")
     assert isinstance(result, Unavailable)
     assert "Could not connect" in result.reason

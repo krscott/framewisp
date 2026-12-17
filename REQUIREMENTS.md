@@ -535,9 +535,9 @@ investigate or ask; never invent a rationale.
 
 ## Takeovers (TAKEOVER)
 
-TODO: Attached sessions do not apply these rules yet, and the tests cover only
-the policy. Remove this note when an attached session applies them and its
-tests cover each requirement.
+TODO: Attached sessions do not apply these rules yet; the tests cover only the
+policy and the Xorg physical input detector. Remove this note when an attached
+session applies them and its tests cover each requirement.
 
 - **R-TAKEOVER-1** [test] Physical input while actions are enabled is a
   takeover, which pauses the attached session's actions or, under
@@ -568,9 +568,10 @@ tests cover each requirement.
 
 - **R-TAKEOVER-5** [test] On an Xorg desktop, physical input is input from any
   keyboard, pointer or touch device other than XTEST devices, which carry the
-  portal's actions. A key, button, touch or scroll counts at once, including a
-  key, button or touch held when observation starts. Pointer motion counts once
-  a device moves 5 pixels within 250 ms.
+  portal's actions. A key, button, touch or scroll counts at once. A key or
+  button held when framewisp starts observing physical input counts as held; a
+  touch held then counts once it moves or ends. Pointer motion counts once a
+  device moves 5 pixels within 250 ms.
 
   Rationale: Taking over must not depend on how quickly the agent acts, so
   injected input is told apart by its device, not by timing. A nudged desk or a
@@ -578,7 +579,7 @@ tests cover each requirement.
 
 - **R-TAKEOVER-6** [test] When framewisp cannot observe physical input,
   including on Xwayland or after losing the X server connection, it reports
-  observation as unavailable, never as idle.
+  physical input as unavailable, never as idle.
 
   Rationale: Xwayland sees only input sent to its own clients. Treating a
   blind spot as idle would let actions run over the user.

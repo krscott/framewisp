@@ -93,7 +93,7 @@ The item in the desktop's tray that shows a desktop share is active and can end 
 _Avoid_: tray item, tray icon
 
 **Physical input**:
-Input from the user's own keyboard and pointer devices, as opposed to
+Input from the user's own keyboard, pointer and touch devices, as opposed to
 **actions**.
 _Avoid_: user input, manual input
 

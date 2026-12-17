@@ -20,15 +20,14 @@ from Xlib.protocol import rq
 
 from framewisp.physical_input import (
     Axis,
-    Control,
     Device,
     DeviceAdded,
-    DeviceChanged,
     DeviceEvent,
     DeviceRemoved,
     InputSample,
     Moved,
     PhysicalInputTracker,
+    Pressable,
     Pressed,
     Released,
     ScreenResized,
@@ -49,13 +48,13 @@ _RAW_MOTION = 17
 _RAW_TOUCH_BEGIN = 22
 _RAW_TOUCH_UPDATE = 23
 _RAW_TOUCH_END = 24
-_RAW_EVENTS: dict[int, tuple[type[Pressed] | type[Released], Control]] = {
-    _RAW_KEY_PRESS: (Pressed, Control.KEY),
-    _RAW_KEY_RELEASE: (Released, Control.KEY),
-    _RAW_BUTTON_PRESS: (Pressed, Control.BUTTON),
-    _RAW_BUTTON_RELEASE: (Released, Control.BUTTON),
-    _RAW_TOUCH_BEGIN: (Pressed, Control.TOUCH),
-    _RAW_TOUCH_END: (Released, Control.TOUCH),
+_RAW_EVENTS: dict[int, tuple[type[Pressed] | type[Released], Pressable]] = {
+    _RAW_KEY_PRESS: (Pressed, Pressable.KEY),
+    _RAW_KEY_RELEASE: (Released, Pressable.KEY),
+    _RAW_BUTTON_PRESS: (Pressed, Pressable.BUTTON),
+    _RAW_BUTTON_RELEASE: (Released, Pressable.BUTTON),
+    _RAW_TOUCH_BEGIN: (Pressed, Pressable.TOUCH),
+    _RAW_TOUCH_END: (Released, Pressable.TOUCH),
 }
 _EVENT_MASK = sum(
     1 << event
@@ -75,14 +74,6 @@ _XI1_KEY_STATE = 0
 _XI1_BUTTON_STATE = 1
 
 
-def _valuators(data: bytes, offset: int, words: int) -> tuple[list[int], int]:
-    """Return the valuator numbers set in a raw event's mask, and the offset
-    of the values after it."""
-    mask = data[offset : offset + 4 * words]
-    numbers = [n for n in range(8 * len(mask)) if mask[n // 8] >> (n % 8) & 1]
-    return numbers, offset + 4 * words
-
-
 def decode_raw_event(
     evtype: int, data: bytes
 ) -> Pressed | Released | TouchMoved | Moved | None:
@@ -92,7 +83,7 @@ def decode_raw_event(
     from its master. Only the slave copy, where the device is its own source,
     is kept.
     """
-    device_id, _, detail, source_id, words, _ = struct.unpack_from("=HIIHHI", data)
+    device_id, when, detail, source_id, words, _ = struct.unpack_from("=HIIHHI", data)
     if device_id != source_id:
         return None
     if evtype in _RAW_EVENTS:
@@ -102,14 +93,15 @@ def decode_raw_event(
         return TouchMoved(device_id, detail)
     if evtype != _RAW_MOTION:
         return None
-    # 22 bytes of fixed fields, then the mask, then accelerated values as
-    # FP3232, then the unaccelerated ones.
-    numbers, offset = _valuators(data, 22, words)
+    # 22 bytes of fixed fields, then the valuator mask, then accelerated values
+    # as FP3232, then the unaccelerated ones.
+    mask = data[22 : 22 + 4 * words]
+    numbers = [n for n in range(8 * len(mask)) if mask[n // 8] >> (n % 8) & 1]
     values: dict[int, float] = {}
     for index, number in enumerate(numbers):
-        integral, fraction = struct.unpack_from("=iI", data, offset + 8 * index)
+        integral, fraction = struct.unpack_from("=iI", data, 22 + 4 * words + 8 * index)
         values[number] = integral + fraction / 2**32
-    return Moved(device_id, values)
+    return Moved(device_id, when, values)
 
 
 def decode_hierarchy(data: bytes) -> list[tuple[int, int, bool]]:
@@ -124,15 +116,15 @@ def decode_hierarchy(data: bytes) -> list[tuple[int, int, bool]]:
     return changes
 
 
-def decode_device_state(data: bytes, classes: int) -> frozenset[tuple[Control, int]]:
+def decode_device_state(data: bytes, classes: int) -> frozenset[tuple[Pressable, int]]:
     """Return the keys and buttons down in an XI 1 QueryDeviceState reply."""
-    held: set[tuple[Control, int]] = set()
+    held: set[tuple[Pressable, int]] = set()
     offset = 0
     for _ in range(classes):
         kind, length = data[offset], data[offset + 1]
         if length < 2:
             break
-        control = {_XI1_KEY_STATE: Control.KEY, _XI1_BUTTON_STATE: Control.BUTTON}
+        control = {_XI1_KEY_STATE: Pressable.KEY, _XI1_BUTTON_STATE: Pressable.BUTTON}
         if kind in control:
             bits = data[offset + 4 : offset + length]
             held.update(
@@ -167,7 +159,7 @@ class _QueryDeviceState(rq.ReplyRequest):  # type: ignore[misc]
 
 def _device_held(
     display: xdisplay.Display, opcode: int, device_id: int
-) -> frozenset[tuple[Control, int]]:
+) -> frozenset[tuple[Pressable, int]]:
     """Return the keys and buttons a device holds; raise XError if it is gone."""
     state = _QueryDeviceState(
         display=display.display, opcode=opcode, deviceid=device_id
@@ -180,11 +172,9 @@ def _device(info: Any, injected: bool) -> Device:
     scroll: set[int] = set()
     for item in info.classes:
         if item.type == xinput.ValuatorClass and int(item.number) in (0, 1):
-            axes[int(item.number)] = Axis(
-                absolute=item.mode == xinput.ModeAbsolute,
-                minimum=float(item.min),
-                maximum=float(item.max),
-            )
+            absolute = item.mode == xinput.ModeAbsolute
+            span = float(item.max) - float(item.min) if absolute else None
+            axes[int(item.number)] = Axis(span)
         elif item.type == xinput.ScrollClass:
             scroll.add(int(item.number))
     return Device(injected, axes.get(0), axes.get(1), frozenset(scroll))
@@ -193,14 +183,17 @@ def _device(info: Any, injected: bool) -> Device:
 class XorgPhysicalInput:
     """Physical input on one Xorg display.
 
-    Call `read` when `fileno` is readable and before acting on the takeover
-    state. Once coverage is lost, `read` keeps returning `Unavailable`; open a
+    Call `read` right after `open`, whenever `fileno` is readable, and before
+    acting on the takeover state. Once coverage is lost, `read` keeps returning `Unavailable`; open a
     new instance to observe again.
     """
 
     def __init__(self, display: xdisplay.Display, opcode: int) -> None:
         self._display = display
         self._opcode = opcode
+        # python-xlib raises once the connection is lost; event loops still
+        # need the descriptor to unregister it.
+        self._fileno = int(display.fileno())
         self._xtest = int(display.intern_atom("XTEST Device"))
         screen = display.screen()
         self._root = screen.root
@@ -242,7 +235,7 @@ class XorgPhysicalInput:
         return source
 
     def fileno(self) -> int:
-        return int(self._display.fileno())
+        return self._fileno
 
     def close(self) -> None:
         _close(self._display)
@@ -260,18 +253,17 @@ class XorgPhysicalInput:
         """
         if self._lost is not None:
             return self._lost
-        now = time.monotonic()
         active = False
         try:
             self._display.sync()
             while self._display.pending_events():
                 for change in self._changes(self._display.next_event()):
-                    active |= self._tracker.apply(change, now)
+                    active |= self._tracker.apply(change)
         except (xerror.ConnectionClosedError, OSError) as error:
             self._lost = Unavailable(f"Lost the X display connection: {error}")
         if self._lost is not None:
             return self._lost
-        return InputSample(now, active, self._tracker.held)
+        return InputSample(time.monotonic(), active, self._tracker.held)
 
     def _failed(self, error: Any, request: Any) -> None:
         # Requests with replies raise their own errors; this sees the others,
@@ -295,19 +287,18 @@ class XorgPhysicalInput:
         )
         for info in reply.devices:
             if info.use in _SLAVES and info.enabled:
-                added = self._added(int(info.deviceid))
-                if added is not None:
-                    self._tracker.apply(added, time.monotonic())
+                self._tracker.apply(self._added(int(info.deviceid)))
 
-    def _added(self, device_id: int) -> DeviceAdded | None:
-        """Describe a device and what it holds, or None if it is gone."""
+    def _added(self, device_id: int) -> DeviceAdded | DeviceRemoved:
+        """Describe a device and what it holds now, or forget it if that fails,
+        so its input counts as physical."""
         try:
             info = self._describe(device_id)
             if info is None:
-                return None
+                return DeviceRemoved(device_id)
             held = _device_held(self._display, self._opcode, device_id)
         except xerror.XError:
-            return None
+            return DeviceRemoved(device_id)
         return DeviceAdded(device_id, info, held)
 
     def _describe(self, device_id: int) -> Device | None:
@@ -330,7 +321,12 @@ class XorgPhysicalInput:
         return _device(infos[0], injected.type != X.NONE)
 
     def _changes(self, event: Any) -> Iterator[DeviceEvent]:
-        if event.type == X.ConfigureNotify and event.window == self._root:
+        # Any client can send a ConfigureNotify; only the server's is the screen.
+        if (
+            event.type == X.ConfigureNotify
+            and event.window == self._root
+            and not event.send_event
+        ):
             yield ScreenResized(int(event.width), int(event.height))
             return
         if event.type != ge.GenericEventCode or event.extension != self._opcode:
@@ -341,17 +337,11 @@ class XorgPhysicalInput:
                 if flags & _GONE:
                     yield DeviceRemoved(device_id)
                 elif flags & _ARRIVED and enabled:
-                    added = self._added(device_id)
-                    yield DeviceRemoved(device_id) if added is None else added
+                    yield self._added(device_id)
         elif event.evtype == _DEVICE_CHANGED:
             device_id, _, _, source_id = struct.unpack_from("=HIHH", data)
             if device_id == source_id:
-                try:
-                    device = self._describe(device_id)
-                except xerror.XError:
-                    device = None
-                if device is not None:
-                    yield DeviceChanged(device_id, device)
+                yield self._added(device_id)
         else:
             decoded = decode_raw_event(int(event.evtype), data)
             if decoded is not None:
