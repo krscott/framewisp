@@ -1,11 +1,12 @@
 """Decide whether an attached session may send actions while the user is active.
 
 The policy sees only whether physical input occurred and whether any key or
-button is held. Callers pass monotonic times in seconds, observe each input,
-including each release, when it happens or later, and observe a current sample
-before acting on the resulting state. An activity report, which covers input up
-to its time, can be observed at that time: observing input late never ends a
-pause early.
+button is held. Callers pass monotonic times in seconds, in order, observe each
+input, including each release, when it happens or later, and observe a current
+sample before acting on the resulting state. An activity report, which covers
+input up to its time, can be observed at that time. Observing input late never
+ends a pause early, but it delays a takeover, and input observed late in a
+lengthened pause continues it instead of taking over again.
 """
 
 from dataclasses import dataclass

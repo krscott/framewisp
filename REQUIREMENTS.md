@@ -566,18 +566,20 @@ an attached session applies them and its tests cover each requirement.
   Rationale: The user needs a way to hold the agent off without ending the
   desktop share, including on desktops where takeovers cannot be detected.
 
-- **R-TAKEOVER-5** [test] framewisp learns of physical input only through
-  activity reports. The first input after a quiet second is reported at once.
-  Later input is reported within 250 ms, at most once per 250 ms, at a time that
-  does not depend on when within that period it occurred. framewisp never learns
-  which key, button or device produced input, or where the pointer is, and
-  keeps no record of input beyond its latest report.
+- **R-TAKEOVER-5** [test] An attached session learns of physical input only
+  through activity reports. Input at least 1 second after the latest report,
+  while no key or button is held, is reported at once. Other input is reported
+  within 250 ms, at most once per 250 ms, at a time that does not depend on when
+  within that period it occurred. Reports never say which key, button or device
+  produced input, or where the pointer is, and no log of input is kept.
 
   Rationale: The takeover rules need no more, and the timing of individual
-  keystrokes can reveal what the user types. Reporting the first input at once
-  keeps a takeover immediate. The delay of later input can only make a pause
-  last longer or bring a suspension forward, which holds the agent back rather
-  than letting it act during the user's input.
+  keystrokes can reveal what the user types. Reporting input after a quiet
+  second at once keeps a takeover immediate. The delay of other input never
+  ends a pause early: it can make a pause last up to 250 ms longer and bring a
+  suspension forward. Input in that longer pause continues it instead of
+  counting as another takeover, which in rare cases avoids a suspension that
+  exact timing would cause; the agent still waits for 5 seconds without input.
 
 ## Teaching and lessons (TEACH)
 

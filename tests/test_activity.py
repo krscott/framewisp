@@ -1,7 +1,8 @@
 """Activity reports, alone and as input to the takeover policy.
 
-Times are multiples of 1/64 s so that sums stay exact and boundaries are not
-blurred by rounding.
+Boundaries use the specified durations, not the modules' constants. Times in
+the random and policy tests are multiples of 1/64 s so that sums stay exact and
+boundaries are not blurred by rounding.
 """
 
 import random
@@ -83,15 +84,21 @@ def test_later_input_is_reported_on_the_grid() -> None:
 
 def test_quiet_follows_a_period_without_input() -> None:
     # R-TAKEOVER-5
-    assert report_all([(0, False), (QUIET - TICK, False), (QUIET + 1, False)], 5) == [
+    assert report_all([(0, False), (1 - TICK, False), (2, False)], 5) == [
         Report(0, False),
-        Report(QUIET, False),
-        Report(QUIET + 1, False),
+        Report(1, False),
+        Report(2, False),
+    ]
+    # Quiet starts a second after the latest report, not the latest input.
+    assert report_all([(0, False), (0.125, False), (1.125, False)], 5) == [
+        Report(0, False),
+        Report(0.25, False),
+        Report(1.25, False),
     ]
     state, _ = record(Quiet(), 0, held=False)
-    assert advance(state, QUIET - TICK) == (state, None)
-    assert advance(state, QUIET) == (Quiet(), None)
-    assert record(state, QUIET, held=False)[1] == (Report(QUIET, False),)
+    assert advance(state, 1 - TICK) == (state, None)
+    assert advance(state, 1) == (Quiet(), None)
+    assert record(state, 1, held=False)[1] == (Report(1, False),)
 
 
 def test_hold_keeps_reports_on_the_grid() -> None:
@@ -104,8 +111,8 @@ def test_hold_keeps_reports_on_the_grid() -> None:
     assert state == Busy(reported=0, held=False, due=60.25)
     state, report = advance(state, 60.25)
     assert report == Report(60.25, False)
-    assert isinstance(advance(state, 60.25 + QUIET - TICK)[0], Busy)
-    assert advance(state, 60.25 + QUIET)[0] == Quiet()
+    assert isinstance(advance(state, 61.25 - TICK)[0], Busy)
+    assert advance(state, 61.25)[0] == Quiet()
 
 
 def test_late_advance_sends_the_due_report_first() -> None:
@@ -174,13 +181,17 @@ def test_reports_do_not_depend_on_when_inputs_within_an_interval_occurred() -> N
     for seed in range(200):
         inputs = random_inputs(random.Random(seed), count=60)
         end = inputs[-1][0] + 2 * QUIET
-        # Move each input not reported at once to the end of its interval.
-        moved = [
-            (now if at == now else at - TICK, held)
-            for (now, held), at in zip(inputs, report_times(inputs))
-        ]
-        assert moved != inputs
-        assert report_all(moved, end) == report_all(inputs, end)
+        reports = report_all(inputs, end)
+        times = report_times(inputs)
+        # Move each input not reported at once to the start or the end of its
+        # interval, which keeps the inputs in order.
+        for offset in [INTERVAL - TICK, TICK]:
+            moved = [
+                (now if at == now else at - offset, held)
+                for (now, held), at in zip(inputs, times)
+            ]
+            assert moved != inputs
+            assert report_all(moved, end) == reports
 
 
 @dataclass
@@ -284,6 +295,15 @@ def test_reports_make_a_pause_last_up_to_an_interval_longer() -> None:
     assert final(inputs, 5.25) == (
         Paused(since=5.1875, idle_since=5.1875, earlier=(0,)),
         Paused(since=0, idle_since=5.1875, earlier=()),
+    )
+
+
+def test_reports_can_merge_a_third_takeover_into_a_pause() -> None:
+    # R-TAKEOVER-3, R-TAKEOVER-5
+    inputs = [(0.0, False), (0.125, False), (5.1875, False), (20.0, False)]
+    assert final(inputs, 20) == (
+        Suspended(),
+        Paused(since=20, idle_since=20, earlier=(0,)),
     )
 
 

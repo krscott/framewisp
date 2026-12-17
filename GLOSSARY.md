@@ -98,8 +98,8 @@ Input from the user's own keyboard and pointer devices, as opposed to
 _Avoid_: user input, manual input
 
 **Activity report**:
-What framewisp learns of **physical input**: that some occurred by a given
-time, and whether a key or button is held then.
+What an **attached session** learns of **physical input**: that some occurred
+by a given time, and whether a key or button is held then.
 _Avoid_: input event
 
 **Action state**:
