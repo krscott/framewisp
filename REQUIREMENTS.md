@@ -622,12 +622,13 @@ Remove this note when a service sends them only to eligible processes.
 
   Rationale: Activity reports reveal when someone uses the seat. Other users
   must not learn it, and no one may while the user's seat is switched away or
-  locked. Desktops start terminals through the service manager, outside
-  any login session, so those are refused only when the user's desktop would be
-  unknown. Any process of the user can start one there, so the user's own
-  processes, even from a remote login, are not a boundary. A seat counts as
-  locked only when its desktop reports that to logind, which some desktops,
-  such as COSMIC, do not.
+  locked. Desktops start terminals through the service manager, outside any
+  login session, so those are refused only when the user's desktop would be
+  unknown. A process in another login session serves no desktop, so it is
+  refused, but any process of the user can start one in the service manager, so
+  the user's own processes, even from a remote login, are not a boundary. A seat
+  counts as locked only when its desktop reports that to logind, which some
+  desktops, such as COSMIC, do not.
 
 ## Teaching and lessons (TEACH)
 

@@ -60,6 +60,7 @@ OTHER_SEAT = replace(DESKTOP, id="5", seat="seat1")
         InServiceManager(UID, (DESKTOP, replace(OTHER_SEAT, state="closing"))),
         # A text console on the same or another seat serves no desktop.
         InServiceManager(UID, (DESKTOP, replace(OTHER_SEAT, type="tty"))),
+        InServiceManager(UID, (DESKTOP, replace(DESKTOP, id="6", type="tty"))),
     ],
 )
 def test_eligible(placement: Placement) -> None:

@@ -5,8 +5,8 @@ SO_PEERPIDFD (Linux 6.5 or later) a pidfd for its process. logind places that
 process in a login session by its cgroup, which an unprivileged process cannot
 leave. The pidfd is checked again after logind answers: while it still names
 the same PID, that PID cannot have been reused by another process. logind takes
-PIDs in its own PID namespace, so a checker whose PID the bus reports differently
-is refused.
+PIDs in its own PID namespace, so a checker whose PID the bus reports
+differently than /proc shows it is refused.
 
 Terminals and apps that a desktop starts through the user's service manager
 (user@UID.service) are in no login session. Such a peer is placed in the user's
