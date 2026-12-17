@@ -47,12 +47,11 @@ def report_all(inputs: list[Input], end: float) -> list[Report]:
 
 
 def flush(state: ActivityState, now: float, reports: list[Report]) -> ActivityState:
-    """Advance at the due report, if it is due by `now`, as a timer would."""
-    if isinstance(state, Busy) and state.due is not None and state.due <= now:
-        state, report = advance(state, state.due)
-        assert report is not None
+    """Advance to `now`, collecting the report that was due by then."""
+    state, report = advance(state, now)
+    if report is not None:
         reports.append(report)
-    return advance(state, now)[0]
+    return state
 
 
 def test_reports_carry_only_time_and_hold() -> None:
@@ -99,6 +98,14 @@ def test_quiet_follows_a_period_without_input() -> None:
     assert advance(state, 1 - TICK) == (state, None)
     assert advance(state, 1) == (Quiet(), None)
     assert record(state, 1, held=False)[1] == (Report(1, False),)
+
+
+def test_input_on_a_grid_point_starts_the_next_interval() -> None:
+    # R-TAKEOVER-5
+    for pending in [[], [(0.125, False)]]:
+        inputs = [(0.0, False), *pending, (0.25, True), (0.25, False)]
+        assert report_all(inputs, 2)[-1:] == [Report(0.5, False)]
+        assert Report(0.25, True) not in report_all(inputs, 2)
 
 
 def test_hold_keeps_reports_on_the_grid() -> None:
@@ -163,17 +170,23 @@ def report_times(inputs: list[Input]) -> list[float]:
 
 def test_reports_follow_input_within_an_interval() -> None:
     # R-TAKEOVER-5
-    for seed in range(200):
-        inputs = random_inputs(random.Random(seed), count=60)
-        reports = report_all(inputs, inputs[-1][0] + 2 * QUIET)
-        for earlier, later in zip(reports, reports[1:]):
-            assert later.at - earlier.at >= INTERVAL
-        times = report_times(inputs)
-        assert sorted(set(times)) == [r.at for r in reports]
-        for (now, _), at in zip(inputs, times):
-            # No report precedes its input, or follows it by more than INTERVAL.
-            assert now <= at <= now + INTERVAL
-        assert reports[-1].held == inputs[-1][1]
+    # Times far from 0 or off the 1/64 grid are rounded as monotonic times are.
+    for base in [0.0, 0.3, 123456.789]:
+        slack = abs(base) * 1e-12
+        for seed in range(200):
+            inputs = [
+                (base + now, held)
+                for now, held in random_inputs(random.Random(seed), count=60)
+            ]
+            reports = report_all(inputs, inputs[-1][0] + 2 * QUIET)
+            for earlier, later in zip(reports, reports[1:]):
+                assert later.at - earlier.at >= INTERVAL - slack
+            times = report_times(inputs)
+            assert sorted(set(times)) == [r.at for r in reports]
+            for (now, _), at in zip(inputs, times):
+                # A report is at its input or later, by at most INTERVAL.
+                assert now <= at <= now + INTERVAL + slack
+            assert reports[-1].held == inputs[-1][1]
 
 
 def test_reports_do_not_depend_on_when_inputs_within_an_interval_occurred() -> None:
@@ -185,7 +198,7 @@ def test_reports_do_not_depend_on_when_inputs_within_an_interval_occurred() -> N
         times = report_times(inputs)
         # Move each input not reported at once to the start or the end of its
         # interval, which keeps the inputs in order.
-        for offset in [INTERVAL - TICK, TICK]:
+        for offset in [INTERVAL, TICK]:
             moved = [
                 (now if at == now else at - offset, held)
                 for (now, held), at in zip(inputs, times)
@@ -289,7 +302,8 @@ def test_reports_make_a_pause_last_up_to_an_interval_longer() -> None:
         Enabled((0,)),
         Paused(since=0, idle_since=0.25, earlier=()),
     )
-    assert final(inputs, 5.25 + TICK)[1] == Enabled((0,))
+    assert isinstance(final(inputs, 5.25 - TICK)[1], Paused)
+    assert final(inputs, 5.25)[1] == Enabled((0,))
     # Input in that time continues the pause instead of taking over again.
     inputs.append((5.1875, False))
     assert final(inputs, 5.25) == (
@@ -319,13 +333,13 @@ def test_hold_suspends_after_sustained_input_with_or_without_reports() -> None:
 
 def test_reports_can_bring_a_suspension_forward_by_an_interval() -> None:
     # R-TAKEOVER-3, R-TAKEOVER-5
-    inputs = [(k * 0.125, False) for k in range(int(14.75 / 0.125) + 1)]
-    exact, reported = final(inputs, 14.875)
-    assert exact == Paused(since=0, idle_since=14.75, earlier=())
-    assert reported == Paused(since=0, idle_since=14.75, earlier=())
-    inputs.append((14.875, False))
+    inputs = [(k * 0.125, False) for k in range(int(14.625 / 0.125) + 1)]
     exact, reported = final(inputs, 15)
-    assert exact == Paused(since=0, idle_since=14.875, earlier=())
+    assert exact == Paused(since=0, idle_since=14.625, earlier=())
+    assert reported == Paused(since=0, idle_since=14.75, earlier=())
+    inputs.append((14.75, False))
+    exact, reported = final(inputs, 15)
+    assert exact == Paused(since=0, idle_since=14.75, earlier=())
     assert reported == Suspended()
 
 

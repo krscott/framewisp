@@ -19,8 +19,8 @@ from dataclasses import dataclass
 INTERVAL = 0.25
 # Seconds after the latest report without input or a hold that make the next
 # input be reported at once. A multiple of INTERVAL, and below
-# takeover.PAUSE_IDLE: reports during continuous input are then never
-# PAUSE_IDLE apart, and any input after a pause ends is reported at once.
+# takeover.PAUSE_IDLE: input is then reported before its pause could end, and
+# any input after a pause ends is reported at once.
 QUIET = 1.0
 
 
@@ -86,7 +86,7 @@ def record(
 
 
 def _next_tick(reported: float, now: float) -> float:
-    """Return the first grid point after `reported` that is no earlier than `now`."""
-    due = reported + max(1, math.ceil((now - reported) / INTERVAL)) * INTERVAL
-    # Rounding must not let a report precede its input.
-    return due if due >= now else due + INTERVAL
+    """Return the first grid point after `now`, for `now` no earlier than `reported`."""
+    due = reported + (math.floor((now - reported) / INTERVAL) + 1) * INTERVAL
+    # Rounding must not let a report precede or coincide with its input.
+    return due if due > now else due + INTERVAL
