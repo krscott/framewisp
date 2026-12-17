@@ -124,6 +124,8 @@ def check_peer(
         placement = _place(bus, pid)
         if _pidfd_pid(pidfd) != pid:
             return Ineligible("the peer process exited during the check")
+    except OSError as error:
+        return Ineligible(f"cannot identify the peer process: {error.strerror}")
     finally:
         os.close(pidfd)
     if isinstance(placement, Ineligible):
@@ -192,10 +194,11 @@ def _place(bus: Gio.DBusConnection | None, pid: int) -> Placement | Ineligible:
             return Ineligible("the checker is in another PID namespace than the bus")
         try:
             (path,) = _call(bus, MANAGER_PATH, MANAGER, "GetSessionByPID", pid)
-            return InLoginSession(_login_session(bus, path))
         except GLib.Error as error:
             if Gio.dbus_error_get_remote_error(error) != f"{LOGIND}.NoSessionForPID":
                 raise
+        else:
+            return InLoginSession(_login_session(bus, path))
         try:
             (path,) = _call(bus, MANAGER_PATH, MANAGER, "GetUserByPID", pid)
         except GLib.Error as error:

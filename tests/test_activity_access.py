@@ -47,7 +47,7 @@ DESKTOP = LoginSession(
 SERVICE_MANAGER = replace(
     DESKTOP, id="1", seat="", type="unspecified", session_class="manager"
 )
-SSH = replace(DESKTOP, id="4", seat="", type="tty", remote=True, state="online")
+SSH = replace(DESKTOP, id="4", seat="", type="tty", remote=True)
 OTHER_SEAT = replace(DESKTOP, id="5", seat="seat1")
 
 
@@ -294,14 +294,14 @@ def peer() -> Generator[tuple[socket.socket, subprocess.Popen[bytes]]]:
             ],
             stdin=subprocess.PIPE,
         )
-        connection, _ = listener.accept()
-    assert child.stdin is not None
-    try:
-        with connection:
-            yield connection, child
-    finally:
-        child.stdin.close()
-        child.wait(timeout=5)
+        assert child.stdin is not None
+        try:
+            connection, _ = listener.accept()
+            with connection:
+                yield connection, child
+        finally:
+            child.stdin.close()
+            child.wait(timeout=5)
 
 
 # R-ACTIVITY-1
