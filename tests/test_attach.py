@@ -506,10 +506,15 @@ from framewisp.physical_input import InputSample, Unavailable
 from framewisp.takeover import ActionGate
 from gi.repository import Gio, GLib
 class PhysicalInput:
-    # Simulated physical input: each 'physical' file is one input.
+    # Simulated physical input: each 'physical' file is one input. Reading
+    # fails once 'lose-activity' exists and has allowed the number of
+    # reads it holds, if any.
     held = False
+    reads = 0
     def read(self):
-        if (root / 'lose-activity').exists():
+        PhysicalInput.reads += 1
+        lose = root / 'lose-activity'
+        if lose.exists() and PhysicalInput.reads > int(lose.read_text() or 0):
             return Unavailable('The simulated source stopped.')
         path = root / 'physical'
         active = path.exists()
@@ -3292,10 +3297,12 @@ def test_suspending_a_pending_resume_announces_the_suspension(
 
 # R-TAKEOVER-10, R-TAKEOVER-13
 @pytest.mark.parametrize("runner", ["physical-input"], indirect=True)
+# Starting reads the source for the sharing indicator, then to resume.
+@pytest.mark.parametrize("reads", ["0", "1"])
 def test_physical_input_lost_while_starting_never_announces_the_share(
-    tmp_path: Path, runner: subprocess.Popen[str]
+    tmp_path: Path, runner: subprocess.Popen[str], reads: str
 ) -> None:
-    (tmp_path / "lose-activity").touch()
+    (tmp_path / "lose-activity").write_text(reads)
     (tmp_path / "approve").touch()
     assert runner.stdout is not None and runner.stderr is not None
     assert runner.wait(timeout=5) == 1

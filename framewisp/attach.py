@@ -428,7 +428,8 @@ class TerminalControl:
         self.terminal = terminal
         self.gate = gate
         self.clock = clock
-        # When Enter may resume a suspension, or None while not suspended.
+        # When Enter may resume a suspension, or None while not suspended or
+        # while a resume waits.
         self.resumable: float | None = None
         # Whether close() turns XON/XOFF flow control back on.
         self.ixon = False
