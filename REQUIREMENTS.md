@@ -599,16 +599,14 @@ session receives them and its tests cover each requirement.
   Rationale: The takeover rules need no more, and the timing of individual
   keystrokes can reveal what the user types; replies to blocked actions
   (R-TAKEOVER-6) then reveal no more than the reports. Reporting input after a
-  quiet second at once keeps a takeover immediate. Only when actions become
-  enabled at attach or resume while the user is active can a takeover come up to
-  250 ms late, and its report can then cover input from both before and after
-  that moment. The delay never ends a pause early: it can make a pause last up
-  to 250 ms longer and a suspension come up to 250 ms later, or 500 ms after a
-  late takeover. Input in that longer pause continues it instead of counting as
-  another takeover. This can bring a suspension forward, let input up to 250 ms
-  before the 15-second limit of R-TAKEOVER-3 suspend actions, and in rare cases
-  avoid a suspension that exact timing would cause; the agent still waits for 5
-  seconds without input.
+  quiet second at once keeps a takeover immediate, except when actions become
+  enabled at attach or resume while the user is active: that takeover can come
+  up to 250 ms late, and its report can cover input from both before and after
+  that moment. Reports never end a pause early, but their delay can make a pause
+  last up to 250 ms longer, and input in that time continues the pause instead
+  of counting as another takeover. Reports can therefore suspend actions
+  (R-TAKEOVER-3) earlier, later, or in different cases than exact timing would;
+  the agent still waits for 5 seconds without input.
 
 ## Teaching and lessons (TEACH)
 

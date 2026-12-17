@@ -336,7 +336,7 @@ def test_hold_suspends_after_sustained_input_with_or_without_reports() -> None:
     assert final(inputs, 15) == (Suspended(), Suspended())
 
 
-def test_reports_can_bring_a_suspension_forward_by_an_interval() -> None:
+def test_input_an_interval_before_the_sustained_limit_can_suspend() -> None:
     # R-TAKEOVER-3, R-TAKEOVER-8
     inputs = [(k * 0.125, False) for k in range(int(14.625 / 0.125) + 1)]
     exact, reported = final(inputs, 15)
