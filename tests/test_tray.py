@@ -17,6 +17,7 @@ from PIL import Image
 from test_attach import input_without_bus, request, stub_portal
 
 from framewisp.desktop import stop_sharing
+from framewisp.physical_input import InputSample
 from framewisp.portal import dispatch_events
 from framewisp.takeover import ActionGate
 from framewisp.tray import (
@@ -233,6 +234,29 @@ def title(bus: Gio.DBusConnection, destination: str) -> str:
             GLib.Variant("(ss)", (ITEM, "Title")),
         ).unpack()[0]
     )
+
+
+class HeldKey:
+    """A physical input source that sees a key held from the start."""
+
+    def read(self) -> InputSample:
+        return InputSample(time.monotonic(), False, True)
+
+
+# R-ATTACH-11, R-ATTACH-12, R-TAKEOVER-12
+def test_indicator_shows_a_waiting_resume_as_suspended(
+    buses: tuple[Gio.DBusConnection, Gio.DBusConnection],
+) -> None:
+    item_bus, _client = buses
+    gate = ActionGate(physical_input=HeldKey())
+    gate.resume()
+    assert gate.state() is None
+    indicator = SharingIndicator(item_bus, Event(), gate)
+    try:
+        assert indicator.items[RESUME]["visible"].unpack()
+        assert not indicator.items[SUSPEND]["visible"].unpack()
+    finally:
+        indicator.close()
 
 
 # R-ATTACH-11, R-ATTACH-12, R-TAKEOVER-4

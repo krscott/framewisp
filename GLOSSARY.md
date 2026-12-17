@@ -118,7 +118,8 @@ The **action state** after a **takeover**, which ends once **physical input**
 stops for a while.
 
 **Suspension**:
-The **action state** that only the user's explicit resume ends.
+The **action state** that only the user's explicit resume ends, once the
+**physical input** that came with the resume is reported.
 _Avoid_: pause (for a suspension), stop
 
 **Blocked action**:

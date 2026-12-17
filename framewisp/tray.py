@@ -177,7 +177,9 @@ class SharingIndicator:
                 RESUME: item("Resume actions"),
                 **self.items,
             }
-        self.display("enabled")
+        # A resume that waits for physical input to be reported is still a
+        # suspension.
+        self.display("enabled" if gate is None else gate.state() or "suspended")
 
     def display(self, state: ActionStateName) -> None:
         """Set the properties that show the action state, without signals."""

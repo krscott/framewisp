@@ -63,6 +63,7 @@ def desktop_session(session_dir: Path) -> DesktopSessionMetadata:
 
 from framewisp.desktop import lock_desktop, stop_sharing
 from framewisp.errors import SessionError
+from framewisp.physical_input import InputSample
 from framewisp.portal import DesktopPortal
 from framewisp.recovery import (
     recover_session,
@@ -76,7 +77,7 @@ from framewisp.release_guard import (
     finish_release_guard,
     start_release_guard,
 )
-from framewisp.takeover import ActionGate, Blocked
+from framewisp.takeover import ActionGate, ActionStateName, Blocked
 from framewisp.teaching import Teaching
 
 
@@ -2368,7 +2369,7 @@ def test_terminal_resumes_only_on_a_lone_enter_after_a_quiet_delay() -> None:
     gate = ActionGate(lambda: now)
     master, slave = pty.openpty()
 
-    def press(typed: bytes, at: float) -> str:
+    def press(typed: bytes, at: float) -> ActionStateName | None:
         nonlocal now
         now = at
         if typed:
@@ -2380,7 +2381,7 @@ def test_terminal_resumes_only_on_a_lone_enter_after_a_quiet_delay() -> None:
         # Without a physical input source, actions start and resume at once.
         assert state is not None
         control.poll(state)
-        return str(gate.state())
+        return gate.state()
 
     try:
         os.write(master, b"typed during consent\n")
@@ -2407,6 +2408,45 @@ def test_terminal_resumes_only_on_a_lone_enter_after_a_quiet_delay() -> None:
         assert press(b"a\nb\nc\n", 17) == "suspended"
         gate.resume()
         assert press(b"", 17.1) == "enabled"
+    finally:
+        os.close(master)
+        os.close(slave)
+
+
+# R-ATTACH-11, R-TAKEOVER-12
+def test_terminal_enter_suspends_a_pending_resume() -> None:
+    now = 100.0
+    # Whether a key is held, and whether input arrived since the last read.
+    held, active = False, False
+
+    class Source:
+        def read(self) -> InputSample:
+            nonlocal active
+            sample = InputSample(now, active, held)
+            active = False
+            return sample
+
+    gate = ActionGate(lambda: now, Source())
+    gate.resume()
+    gate.suspend()
+    master, slave = pty.openpty()
+    try:
+        control = attach.TerminalControl(slave, gate, lambda: now)
+        now = 110.0
+        # The indicator resumes while a key is held.
+        held = active = True
+        gate.resume()
+        assert gate.state() is None
+        os.write(master, b"\n")
+        wait_readable(slave)
+        control.poll(gate.state())
+        assert gate.state() == "suspended"
+        now = 110.125
+        held, active = False, True
+        assert gate.state() == "suspended"
+        # The release's report does not resume actions.
+        now = 110.25
+        assert gate.state() == "suspended"
     finally:
         os.close(master)
         os.close(slave)

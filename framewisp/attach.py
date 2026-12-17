@@ -613,7 +613,8 @@ def _share_desktop(
     # Why a started share ended, for the summary printed when it stops.
     reasons: list[str] = []
     control: TerminalControl | None = None
-    # The action state the loop last read, None while a resume waits.
+    # The action state the loop last read: None before the first read or
+    # while a resume waits.
     state: ActionStateName | None = None
 
     def request_stop(signum: int, frame: FrameType | None) -> None:
@@ -849,6 +850,10 @@ def _share_desktop(
                             teaching.start(
                                 f"pipewiresrc fd={capture_descriptor} path={portal.node}"
                             )
+                        if teaching is None:
+                            # Physical input during approval is not a takeover.
+                            gate.resume()
+                            check_observing()
                         if stop.is_set():
                             raise portal.interruption("Stopped while starting.")
                         indicator = SharingIndicator(
@@ -859,10 +864,6 @@ def _share_desktop(
                         except GLib.Error:
                             indicator.close()
                             print(UNAVAILABLE, file=sys.stderr, flush=True)
-                        if teaching is None:
-                            # Physical input during approval is not a takeover.
-                            gate.resume()
-                            check_observing()
                         # Neither admit actions nor flush input once the
                         # terminal belongs to another job.
                         check_terminal()
