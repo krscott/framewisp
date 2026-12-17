@@ -52,6 +52,7 @@ jobs:
           tests/test_integration.py::test_agent_can_see_type_and_click \
           tests/test_stream.py \
           tests/test_x11.py \
+          tests/test_xorg_physical_input.py::test_xwayland_is_unavailable \
           tests/test_tempdirs.py \
           --durations=25 --basetemp "$RUNNER_TEMP/framewisp-tests"
 
