@@ -214,6 +214,9 @@ def test_physical_motion_counts_after_5_pixels(devices: XvfbDevices) -> None:
     with opened() as source:
         devices.move(3, 0)
         assert idle(source.read())
+    with opened() as source:
+        # Back to back, so a stalled test cannot split them across windows.
+        devices.move(3, 0)
         devices.move(0, 4)
         assert sampled(source.read()) == (True, False)
 

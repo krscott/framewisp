@@ -191,7 +191,7 @@ buildPythonPackage {
 
   nativeCheckInputs = [
     pytestCheckHook
-    # The X11 release test holds and releases XTEST input on a private Xvfb.
+    # Tests drive a private Xvfb through XTEST.
     xvfb
     xinput
     xdotool

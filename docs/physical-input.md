@@ -21,8 +21,8 @@ buttons each device already holds. It ignores devices with the server's
   another device counts as that device's input.
 - Any X client can hide a device's input, by disabling the device or marking
   it as an XTEST device. X does not isolate clients on the same display.
-- A touch that began before observing started counts once it moves or ends. The
-  server reports held keys and buttons, but not touches.
+- A touch that began before framewisp started observing counts once it moves
+  or ends. The server reports held keys and buttons, but not touches.
 - Motion slower than 5 pixels per 250 ms does not count. Relative motion is
   measured in accelerated pointer units; absolute motion is scaled from the
   device's range to the screen. Other axes than position and scrolling, such

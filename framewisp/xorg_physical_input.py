@@ -70,8 +70,8 @@ _EVENT_MASK = sum(
 _SLAVES = {xinput.SlavePointer, xinput.SlaveKeyboard, xinput.FloatingSlave}
 _GONE = xinput.SlaveRemoved | xinput.DeviceDisabled
 _ARRIVED = xinput.SlaveAdded | xinput.DeviceEnabled
-_XI1_KEY_STATE = 0
-_XI1_BUTTON_STATE = 1
+# XInput 1 state classes that report what is held.
+_XI1_HELD = {0: Pressable.KEY, 1: Pressable.BUTTON}
 
 
 def decode_raw_event(
@@ -87,8 +87,8 @@ def decode_raw_event(
     if device_id != source_id:
         return None
     if evtype in _RAW_EVENTS:
-        kind, control = _RAW_EVENTS[evtype]
-        return kind(device_id, control, detail)
+        kind, pressable = _RAW_EVENTS[evtype]
+        return kind(device_id, pressable, detail)
     if evtype == _RAW_TOUCH_UPDATE:
         return TouchMoved(device_id, detail)
     if evtype != _RAW_MOTION:
@@ -124,11 +124,10 @@ def decode_device_state(data: bytes, classes: int) -> frozenset[tuple[Pressable,
         kind, length = data[offset], data[offset + 1]
         if length < 2:
             break
-        control = {_XI1_KEY_STATE: Pressable.KEY, _XI1_BUTTON_STATE: Pressable.BUTTON}
-        if kind in control:
+        if kind in _XI1_HELD:
             bits = data[offset + 4 : offset + length]
             held.update(
-                (control[kind], n)
+                (_XI1_HELD[kind], n)
                 for n in range(8 * len(bits))
                 if bits[n // 8] >> (n % 8) & 1
             )
@@ -184,8 +183,8 @@ class XorgPhysicalInput:
     """Physical input on one Xorg display.
 
     Call `read` right after `open`, whenever `fileno` is readable, and before
-    acting on the takeover state. Once coverage is lost, `read` keeps returning `Unavailable`; open a
-    new instance to observe again.
+    acting on the takeover state. Once coverage is lost, `read` keeps returning
+    `Unavailable`; open a new instance to observe again.
     """
 
     def __init__(self, display: xdisplay.Display, opcode: int) -> None:
@@ -208,7 +207,7 @@ class XorgPhysicalInput:
         """Start observing the display `name`, or $DISPLAY.
 
         Input held before this call counts as held; a touch that began
-        before it counts once it moves.
+        before it counts once it moves or ends.
         """
         try:
             display = xdisplay.Display(name)
