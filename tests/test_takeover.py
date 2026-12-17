@@ -26,7 +26,7 @@ def test_takeover_pauses_actions() -> None:
     assert idle(Enabled(), 1) == Enabled()
     for active, held in SAMPLES:
         assert observe(Enabled(), 1, active=active, held=held) == Paused(
-            since=1, last_input=1, held=held, takeovers=(1,)
+            since=1, last_input=1, held=held, earlier=()
         )
 
 
@@ -41,24 +41,23 @@ def test_pause_ends_without_an_idle_sample() -> None:
     # R-TAKEOVER-2, R-TAKEOVER-3
     state = interact(interact(Enabled(), 0), 3)
     assert interact(state, 8 - EPSILON) == Paused(
-        since=0, last_input=8 - EPSILON, held=False, takeovers=(0,)
+        since=0, last_input=8 - EPSILON, held=False, earlier=()
     )
-    assert interact(state, 8) == Paused(
-        since=8, last_input=8, held=False, takeovers=(0, 8)
-    )
+    assert interact(state, 8) == Paused(since=8, last_input=8, held=False, earlier=(0,))
 
 
-def test_pause_never_ends_while_held() -> None:
-    # R-TAKEOVER-2
+def test_hold_counts_as_input() -> None:
+    # R-TAKEOVER-2, R-TAKEOVER-3
     state = observe(Enabled(), 0, active=True, held=True)
     for now in [5, 10, 15 - EPSILON]:
         state = observe(state, now, active=False, held=True)
-        assert state == Paused(since=0, last_input=now, held=True, takeovers=(0,))
-    # A sparse sample after a release still counts the hold as input until then.
+        assert state == Paused(since=0, last_input=now, held=True, earlier=())
+    assert observe(state, 15, active=False, held=True) == Suspended()
+    # The hold lasts until the sample that sees its release, even if inactive.
     state = observe(Enabled(), 0, active=True, held=True)
     for active in [True, False]:
         released = observe(state, 14, active=active, held=False)
-        assert released == Paused(since=0, last_input=14, held=False, takeovers=(0,))
+        assert released == Paused(since=0, last_input=14, held=False, earlier=())
         assert isinstance(idle(released, 19 - EPSILON), Paused)
         assert idle(released, 19) == Enabled((0,))
 
@@ -77,7 +76,7 @@ def test_idle_period_restarts_sustained_input() -> None:
     # R-TAKEOVER-3
     state = take_over_and_release(Enabled(), 0)
     assert interact(state, 15) == Paused(
-        since=15, last_input=15, held=False, takeovers=(0, 15)
+        since=15, last_input=15, held=False, earlier=(0,)
     )
 
 
@@ -87,7 +86,7 @@ def test_third_takeover_within_window_suspends_actions() -> None:
     state = take_over_and_release(state, 20)
     assert interact(state, 60 - EPSILON) == Suspended()
     assert interact(state, 60) == Paused(
-        since=60, last_input=60, held=False, takeovers=(20, 60)
+        since=60, last_input=60, held=False, earlier=(20,)
     )
 
 
@@ -96,7 +95,7 @@ def test_input_during_pause_is_not_a_new_takeover() -> None:
     state = interact(Enabled(), 0)
     for now in [1, 2, 3]:
         state = idle(interact(state, now), now + 0.5)
-    assert state == Paused(since=0, last_input=3, held=False, takeovers=(0,))
+    assert state == Paused(since=0, last_input=3, held=False, earlier=())
 
 
 def test_suspension_lasts_until_resume() -> None:
@@ -123,5 +122,5 @@ def test_resume_forgets_earlier_takeovers() -> None:
     state = interact(state, 20)
     assert state == Suspended()
     assert interact(resume(state), 21) == Paused(
-        since=21, last_input=21, held=False, takeovers=(21,)
+        since=21, last_input=21, held=False, earlier=()
     )

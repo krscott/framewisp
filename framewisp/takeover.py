@@ -1,8 +1,9 @@
 """Decide whether an attached session may send actions while the user is active.
 
 The policy sees only whether physical input occurred and whether any key or
-button is held. Callers pass monotonic times in seconds, and observe a current
-sample before acting on the resulting state.
+button is held. Callers pass monotonic times in seconds, observe each input,
+including each release, when it happens, and observe a current sample before
+acting on the resulting state.
 """
 
 from dataclasses import dataclass
@@ -32,7 +33,8 @@ class Paused:
     last_input: float
     # Whether a key or button was down at the last sample.
     held: bool
-    takeovers: tuple[float, ...]
+    # Start times of the takeovers before this one, oldest first.
+    earlier: tuple[float, ...]
 
 
 @dataclass(frozen=True)
@@ -46,27 +48,27 @@ ActionState = Enabled | Paused | Suspended
 def observe(state: ActionState, now: float, *, active: bool, held: bool) -> ActionState:
     """Apply one sample of physical input.
 
-    `active` says whether any physical input, including a release, occurred
-    since the previous sample; `held` says whether a key or button is down.
+    `active` says whether physical input, including a release, occurred at
+    `now`; `held` says whether a key or button is down.
     """
     if isinstance(state, Paused):
         if state.held:
-            # It stayed down until now or until a release since the last sample.
+            # A hold counts as input until the sample that sees its release.
             active = True
         elif now - state.last_input >= PAUSE_IDLE:
-            state = Enabled(state.takeovers)
+            state = Enabled((*state.earlier, state.since))
     if not (active or held):
         return state
     if isinstance(state, Enabled):
         recent = tuple(t for t in state.takeovers if now - t < TAKEOVER_WINDOW)
         if len(recent) + 1 >= TAKEOVER_LIMIT:
             return Suspended()
-        return Paused(since=now, last_input=now, held=held, takeovers=(*recent, now))
+        return Paused(since=now, last_input=now, held=held, earlier=recent)
     if isinstance(state, Paused):
         if now - state.since >= SUSTAINED_INPUT:
             return Suspended()
         return Paused(
-            since=state.since, last_input=now, held=held, takeovers=state.takeovers
+            since=state.since, last_input=now, held=held, earlier=state.earlier
         )
     return state
 

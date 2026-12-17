@@ -546,8 +546,8 @@ tests cover each requirement.
   Rationale: The user must be able to take back their desktop at once, without
   first finding the terminal or the sharing indicator.
 
-- **R-TAKEOVER-2** [test] A pause ends after 5 seconds without physical input,
-  and never while the user holds a key or button.
+- **R-TAKEOVER-2** [test] A pause ends after 5 seconds without physical input.
+  Holding a key or button counts as physical input.
 
   Rationale: Actions must not resume during short gaps in the user's own work,
   or in the middle of a drag or a held key.
@@ -561,7 +561,7 @@ tests cover each requirement.
 
 - **R-TAKEOVER-4** [test] The user can suspend actions at any time, whether or
   not framewisp observes physical input. Only the user's explicit resume ends a
-  suspension, and it forgets earlier takeovers.
+  suspension. A resume forgets earlier takeovers.
 
   Rationale: The user needs a way to hold the agent off without ending the
   desktop share, including on desktops where takeovers cannot be detected.
