@@ -535,11 +535,13 @@ investigate or ask; never invent a rationale.
 
 ## Takeovers (TAKEOVER)
 
-TODO: Attached sessions do not apply these rules yet. Remove this note when an
-attached session pauses its actions on physical input.
+TODO: Attached sessions do not apply these rules yet, and the tests cover only
+the policy. Remove this note when an attached session applies them and its
+tests cover each requirement.
 
 - **R-TAKEOVER-1** [test] Physical input while actions are enabled is a
-  takeover, which pauses the attached session's actions.
+  takeover, which pauses the attached session's actions or, under
+  R-TAKEOVER-3, suspends them.
 
   Rationale: The user must be able to take back their desktop at once, without
   first finding the terminal or the sharing indicator.

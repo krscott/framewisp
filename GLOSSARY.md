@@ -101,20 +101,17 @@ _Avoid_: user input, manual input
 Whether an **attached session** may send **actions** now: enabled, paused or
 suspended. Viewing continues in every action state, and none ends the
 **desktop share** as a stop does.
-_Type_: `ActionState`
 
 **Takeover**:
-**Physical input** that pauses enabled **actions**.
+**Physical input** that reclaims the desktop while **actions** are enabled.
 _Avoid_: interruption, override
 
 **Pause**:
 The **action state** after a **takeover**, which ends once **physical input**
 stops for a while.
-_Type_: `Paused`
 
 **Suspension**:
 The **action state** that only the user's explicit resume ends.
-_Type_: `Suspended`
 _Avoid_: pause (for a suspension), stop
 
 ### Input and batches
