@@ -40,7 +40,7 @@ def tracker() -> PhysicalInputTracker:
     return tracker
 
 
-def test_keys_buttons_and_touches_count_at_once_and_hold(
+def test_key_button_and_touch_events_count_and_hold(
     tracker: PhysicalInputTracker,
 ) -> None:
     # R-TAKEOVER-9

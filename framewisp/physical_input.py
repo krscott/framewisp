@@ -114,9 +114,10 @@ class InputSample:
     since the previous sample, and whether a key, button or touch is held.
 
     A held touch counts as a held button. `held` can change without `active`,
-    when observing starts with input held or a device holding input goes
-    away, so a sample is one input for `activity.record` when it is active or
-    its `held` differs from the previous sample's.
+    for example when observing starts with input held or a device holding
+    input goes away, so a sample is one input for `activity.record` when it is
+    active or its `held` differs from the previous sample's. The first sample
+    is compared with nothing held.
     """
 
     now: float

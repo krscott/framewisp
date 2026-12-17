@@ -629,7 +629,7 @@ from a detector and its tests cover each requirement.
 
 - **R-TAKEOVER-9** [test] On an Xorg desktop, physical input is input from any
   keyboard, pointer or touch device other than XTEST devices, which carry the
-  portal's actions. A key, button, touch or scroll always counts, and a held
+  portal's actions. Any key, button, touch or scroll event counts, and a held
   touch counts as a held button. A key or button held when framewisp starts
   observing physical input counts as held; a touch held then counts once it
   moves or ends. Pointer motion counts once a device moves 5 pixels within
