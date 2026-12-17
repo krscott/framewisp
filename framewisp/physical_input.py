@@ -11,6 +11,7 @@ the reports `activity.record` coalesces from them.
 import math
 from dataclasses import dataclass, field
 from enum import Enum
+from typing import Protocol
 
 # Motion counts as physical input once a device moves this many pixels within
 # MOTION_WINDOW milliseconds, so sensor jitter and a nudged desk do not take over.
@@ -130,6 +131,16 @@ class Unavailable:
     """Physical input cannot be observed, so its absence means nothing."""
 
     reason: str
+
+
+class PhysicalInputSource(Protocol):
+    """Physical input on a desktop, such as `XorgPhysicalInput`.
+
+    `read` returns a sample covering all input since the previous call, or
+    Unavailable once input cannot be observed.
+    """
+
+    def read(self) -> InputSample | Unavailable: ...
 
 
 @dataclass(slots=True)

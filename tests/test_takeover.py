@@ -6,6 +6,7 @@ from dataclasses import asdict
 
 import pytest
 
+from framewisp.physical_input import InputSample, Unavailable
 from framewisp.takeover import (
     ActionGate,
     ActionState,
@@ -283,3 +284,120 @@ def test_refusals_advise_a_fresh_observation(
     assert message.startswith(outcome)
     assert expected in message
     assert "take a new screenshot" in message
+
+
+class Source:
+    """Simulated physical input. A sample covers input since the previous
+    read, at the time of the read, as `XorgPhysicalInput.read` does."""
+
+    def __init__(self, clock: Clock, *, held: bool = False) -> None:
+        self.clock = clock
+        self.active = False
+        self.held = held
+        self.unavailable: str | None = None
+
+    def input(self, *, held: bool | None = None) -> None:
+        self.active = True
+        self.held = self.held if held is None else held
+
+    def read(self) -> InputSample | Unavailable:
+        if self.unavailable is not None:
+            return Unavailable(self.unavailable)
+        active, self.active = self.active, False
+        return InputSample(self.clock.now, active, self.held)
+
+
+def test_actions_start_once_input_held_at_the_start_is_reported() -> None:
+    # R-TAKEOVER-12
+    clock = Clock()
+    source = Source(clock, held=True)
+    gate = ActionGate(clock, source)
+    early = gate.admit()
+    assert gate.state() is None
+    assert early() == Blocked("suspended", None)
+    clock.now = 102.125
+    source.input(held=False)
+    # The release is reported on the grid that started with the hold.
+    assert gate.state() is None
+    clock.now = 102.25
+    assert gate.state() == "enabled"
+    # Nothing admitted before actions started runs.
+    assert early() == Blocked("enabled", 0.0)
+    before = gate.admit()
+    assert before() is None
+    # Input after actions start is a takeover once reported, within 250 ms.
+    clock.now = 102.375
+    source.input()
+    assert before() is None
+    clock.now = 102.5
+    assert before() == Blocked("paused", 5.0)
+
+
+def test_resume_waits_for_its_own_input_to_be_reported() -> None:
+    # R-TAKEOVER-4, R-TAKEOVER-12
+    clock = Clock()
+    source = Source(clock)
+    gate = ActionGate(clock, source)
+    assert gate.state() == "enabled"
+    gate.suspend()
+    clock.now = 110.0
+    # Enter goes down after a quiet second and is reported at once, while
+    # actions are suspended; its line resumes them while it is held.
+    source.input(held=True)
+    gate.resume()
+    clock.now = 111.0
+    assert gate.state() is None
+    assert gate.admit()() == Blocked("suspended", None)
+    source.input(held=False)
+    assert gate.state() is None
+    # Input before the release is reported continues the resume.
+    clock.now = 111.125
+    source.input()
+    clock.now = 111.25 - EPSILON
+    assert gate.state() is None
+    clock.now = 111.25
+    assert gate.state() == "enabled"
+    check = gate.admit()
+    clock.now = 111.375
+    source.input()
+    assert check() is None
+    clock.now = 111.5
+    assert check() == Blocked("paused", 5.0)
+
+
+def test_reports_apply_at_their_own_time() -> None:
+    # R-TAKEOVER-2, R-TAKEOVER-8
+    clock = Clock()
+    source = Source(clock)
+    gate = ActionGate(clock, source)
+    check = gate.admit()
+    assert check() is None
+    # A check before the next input sees a takeover after a quiet second at once.
+    source.input()
+    assert check() == Blocked("paused", 5.0)
+    clock.now = 100.5
+    source.input()
+    clock.now = 100.625
+    assert gate.admit()() == Blocked("paused", 4.375)
+    # Checked only later, the delayed report still continues the pause from
+    # its own time, not from when the input occurred or was checked.
+    clock.now = 105.625
+    assert gate.admit()() == Blocked("paused", 0.125)
+    clock.now = 105.75
+    assert gate.admit()() is None
+
+
+@pytest.mark.parametrize("started", [False, True])
+def test_unavailable_source_suspends_actions_for_good(started: bool) -> None:
+    # R-TAKEOVER-10, R-TAKEOVER-13
+    clock = Clock()
+    source = Source(clock)
+    gate = ActionGate(clock, source)
+    if started:
+        assert gate.state() == "enabled"
+    check = gate.admit()
+    source.unavailable = "lost"
+    assert check() == Blocked("suspended", None)
+    assert gate.lost() == "lost"
+    gate.resume()
+    assert gate.state() == "suspended"

@@ -501,11 +501,24 @@ from pathlib import Path
 import framewisp.attach as attach
 import framewisp.desktop_capture as desktop_capture
 from framewisp.portal import DesktopPortal
+from framewisp.physical_input import InputSample, Unavailable
 from framewisp.takeover import ActionGate
 from gi.repository import Gio, GLib
+class PhysicalInput:
+    # Simulated physical input: each 'physical' file is one input.
+    held = False
+    def read(self):
+        if (root / 'lose-activity').exists():
+            return Unavailable('The simulated source stopped.')
+        path = root / 'physical'
+        active = path.exists()
+        if active:
+            PhysicalInput.held = {'press': True, 'release': False}.get(path.read_text(), PhysicalInput.held)
+            path.unlink()
+        return InputSample(time.monotonic(), active, PhysicalInput.held)
 class Gate(ActionGate):
     def __init__(self):
-        super().__init__()
+        super().__init__(physical_input=PhysicalInput() if (root / 'physical-input').exists() else None)
         Gate.active = self
     def admit(self):
         check = super().admit()
@@ -895,8 +908,12 @@ def test_attach_refuses_desktop_directory_of_another_user(
 def runner(
     tmp_path: Path, request: pytest.FixtureRequest
 ) -> Iterator[subprocess.Popen[str]]:
-    if getattr(request, "param", None) == "teaching":
+    param = getattr(request, "param", None)
+    if param == "teaching":
         (tmp_path / "teach").touch()
+    elif param == "physical-input":
+        # Simulate physical input with the files `physical` writes.
+        (tmp_path / "physical-input").touch()
     process = subprocess.Popen(
         [sys.executable, "-c", _SERVER, str(tmp_path)],
         stdout=subprocess.PIPE,
@@ -2359,8 +2376,11 @@ def test_terminal_resumes_only_on_a_lone_enter_after_a_quiet_delay() -> None:
             wait_readable(slave)
             # Let the terminal deliver every line of a burst.
             time.sleep(0.02)
-        control.poll(gate.state())
-        return gate.state()
+        state = gate.state()
+        # Without a physical input source, actions start and resume at once.
+        assert state is not None
+        control.poll(state)
+        return str(gate.state())
 
     try:
         os.write(master, b"typed during consent\n")
@@ -3128,3 +3148,72 @@ def test_suspension_cancels_input_in_flight_and_queued_even_after_resume(
             if process is not None and process.poll() is None:
                 process.terminate()
                 process.wait(timeout=5)
+
+
+def physical(tmp_path: Path, kind: str) -> None:
+    """Simulate one physical input: a press, a release or other input."""
+    (tmp_path / "physical.tmp").write_text(kind)
+    (tmp_path / "physical.tmp").replace(tmp_path / "physical")
+
+
+# R-TAKEOVER-1, R-TAKEOVER-5, R-TAKEOVER-12
+@pytest.mark.parametrize("runner", ["physical-input"], indirect=True)
+def test_activity_reports_start_and_pause_attached_actions(
+    tmp_path: Path, runner: subprocess.Popen[str]
+) -> None:
+    physical(tmp_path, "press")
+    (tmp_path / "approve").touch()
+    assert runner.stdout is not None
+    deadline = time.monotonic() + 5
+    while (tmp_path / "physical").exists():
+        assert time.monotonic() < deadline, "Timed out waiting for the held key"
+        time.sleep(0.01)
+    # Actions do not start while a key held at the start is unreported.
+    moving = framewisp_command(tmp_path, "move", "5", "5")
+    _, stderr = moving.communicate(timeout=5)
+    assert moving.returncode == 1
+    assert "waiting for desktop permission" in stderr
+    physical(tmp_path, "release")
+    output = read_terminal(runner.stdout.fileno(), b"Actions enabled")
+    assert b"Attached:" in output and b"paused" not in output
+    # The release that started actions is not a takeover.
+    moving = framewisp_command(tmp_path, "move", "6", "6")
+    _, stderr = moving.communicate(timeout=5)
+    assert moving.returncode == 0, stderr
+    events = tmp_path / "events"
+    typing = framewisp_command(tmp_path, "type", "hunter2", "--interval", "3")
+    try:
+        while "NotifyKeyboardKeysym" not in events.read_text():
+            assert time.monotonic() < deadline, "Timed out waiting for a keysym"
+            time.sleep(0.01)
+        started = time.monotonic()
+        physical(tmp_path, "move")
+        _, stderr = typing.communicate(timeout=5)
+        # Reported within 250 ms and checked while the command waits.
+        assert time.monotonic() - started < 1
+    finally:
+        if typing.poll() is None:
+            typing.terminate()
+            typing.wait(timeout=5)
+    assert typing.returncode == 1
+    assert "This type action was cancelled" in stderr
+    assert "Actions are paused because the user used the desktop" in stderr
+    assert events.read_text().count("NotifyKeyboardKeysym") == 2
+    read_terminal(runner.stdout.fileno(), b"Actions paused")
+    runner.send_signal(signal.SIGINT)
+    assert runner.wait(timeout=5) == 0
+
+
+# R-TAKEOVER-13
+@pytest.mark.parametrize("runner", ["physical-input"], indirect=True)
+def test_losing_physical_input_ends_the_share(
+    tmp_path: Path, runner: subprocess.Popen[str]
+) -> None:
+    (tmp_path / "approve").touch()
+    assert runner.stdout is not None and runner.stderr is not None
+    read_terminal(runner.stdout.fileno(), b"Actions enabled")
+    (tmp_path / "lose-activity").touch()
+    assert runner.wait(timeout=5) == 1
+    stderr = runner.stderr.read()
+    assert "Physical input can no longer be observed" in stderr
+    assert "The simulated source stopped." in stderr

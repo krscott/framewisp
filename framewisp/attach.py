@@ -630,8 +630,6 @@ def _share_desktop(
             f"{label}: {session_dir}. Press Ctrl+C here to stop; framewisp --stop-sharing is the emergency stop for whichever session is sharing.",
             flush=True,
         )
-        if teaching is None:
-            print(ANNOUNCEMENTS["enabled"], flush=True)
 
     previous = {
         sig: signal.signal(sig, request_stop)
@@ -854,10 +852,8 @@ def _share_desktop(
                         # Neither admit actions nor flush input once the
                         # terminal belongs to another job.
                         check_terminal()
-                        if teaching is None:
-                            if terminal is not None:
-                                control = TerminalControl(terminal, gate)
-                            announce_ready()
+                        if teaching is None and terminal is not None:
+                            control = TerminalControl(terminal, gate)
                         while not stop.wait(0.02):
                             check_terminal()
                             if guard is not None and guard.poll() is not None:
@@ -869,12 +865,26 @@ def _share_desktop(
                                 break
                             if teaching is None:
                                 state = gate.state()
-                                if state != shown:
-                                    shown = state
+                                lost = gate.lost()
+                                if lost is not None:
+                                    raise RuntimeError(
+                                        "Physical input can no longer be observed, so "
+                                        f"actions cannot pause for you: {lost}"
+                                    )
+                                # Actions start, or resume, once input that came
+                                # with it is reported; until then, the share is
+                                # not ready or still shows the earlier state.
+                                if state is not None and (
+                                    state != shown or not ready.is_set()
+                                ):
+                                    if not ready.is_set():
+                                        announce_ready()
                                     print(ANNOUNCEMENTS[state], flush=True)
-                                    indicator.show(state)
+                                    if state != shown:
+                                        indicator.show(state)
+                                    shown = state
                                 if control is not None:
-                                    control.poll(state)
+                                    control.poll(shown)
                             else:
                                 source_stop = teaching.poll()
                                 if source_stop is not None:

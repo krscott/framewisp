@@ -553,8 +553,8 @@ investigate or ask; never invent a rationale.
 
 ## Takeovers (TAKEOVER)
 
-TODO: Nothing sends activity reports to an attached session yet, so tests
-simulate takeovers and pauses and check the Xorg physical input detector on
+TODO: No desktop share observes physical input yet, so tests give attached
+sessions simulated physical input and check the Xorg physical input detector on
 its own. Remove this note when an attached session receives activity reports
 from a detector and its tests cover each requirement.
 
@@ -618,14 +618,12 @@ from a detector and its tests cover each requirement.
   Rationale: The takeover rules need no more, and the timing of individual
   keystrokes can reveal what the user types; replies to blocked actions
   (R-TAKEOVER-6) then reveal no more than the reports. Reporting input after a
-  quiet second at once keeps a takeover immediate. When actions become enabled
-  at attach or resume while the user is active, the next report can cover input
-  from before that moment, after it, or both, so whether and when it is a
-  takeover depends on how actions are enabled. Reports never end a pause early,
-  but their delay can make a pause last up to 250 ms longer, and input in that
-  time continues the pause instead of counting as another takeover. Reports can
-  therefore suspend actions (R-TAKEOVER-3) earlier, later, or in different cases
-  than exact timing would; the agent still waits for 5 seconds without input.
+  quiet second at once keeps a takeover immediate. Reports never end a pause
+  early, but their delay can make a pause last up to 250 ms longer, and input
+  in that time continues the pause instead of counting as another takeover.
+  Reports can therefore suspend actions (R-TAKEOVER-3) earlier, later, or in
+  different cases than exact timing would; the agent still waits for 5 seconds
+  without input.
 
 - **R-TAKEOVER-9** [test] On an Xorg desktop, physical input is input from any
   keyboard, pointer or touch device other than XTEST devices, which carry the
@@ -653,6 +651,22 @@ from a detector and its tests cover each requirement.
 
   Rationale: Activity reports (R-TAKEOVER-8) need no more, and anything more
   would make framewisp a keylogger.
+
+- **R-TAKEOVER-12** [test] When an attached session that observes physical
+  input starts, or the user resumes its actions, actions become enabled only
+  once all physical input until then has been reported and no key or button is
+  held. That input is not a takeover; any physical input after it is.
+
+  Rationale: The resume gesture, such as Enter or a click on the sharing
+  indicator, and input still unreported when the share starts must not take
+  over at once. A report could otherwise cover input from both before and after
+  actions became enabled, and hide a takeover.
+
+- **R-TAKEOVER-13** [test] An attached session that observes physical input
+  ends the desktop share once it can no longer observe it.
+
+  Rationale: Without observation, the user's input would no longer pause
+  actions (R-TAKEOVER-10), and the user may not notice.
 
 ## Teaching and lessons (TEACH)
 

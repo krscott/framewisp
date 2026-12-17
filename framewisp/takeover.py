@@ -8,7 +8,8 @@ resulting state. A report comes no earlier than the input it covers and, during
 a pause, before that pause could end, so reports never end a pause early. They
 can lengthen one, and input in the extra time continues the pause instead of
 taking over again. `ActionGate` applies this policy for an attached session,
-with its own clock, and `Blocked` reports why it refused an action.
+with its own clock and optionally a physical input source, and `Blocked` reports why
+it refused an action.
 """
 
 import math
@@ -17,6 +18,9 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from threading import Lock
 from typing import Any, Literal, cast
+
+from framewisp.activity import ActivityReporter, Report
+from framewisp.physical_input import PhysicalInputSource, Unavailable
 
 # Seconds without physical input that end a pause.
 PAUSE_IDLE = 5.0
@@ -50,6 +54,10 @@ class Paused:
 @dataclass(frozen=True)
 class Suspended:
     """Actions wait for the user to resume them."""
+
+    # Whether actions are starting or the user resumed them, and they wait
+    # only for physical input until then to be reported (see ActionGate).
+    resuming: bool = False
 
 
 ActionState = Enabled | Paused | Suspended
@@ -172,40 +180,96 @@ class ActionGate:
 
     Once actions stop being enabled, every action admitted before then stays
     blocked, even after actions are enabled again.
+
+    With a physical input source, every decision first reads it and applies
+    the activity reports due by then at their own times, so a check before each
+    input sees all input reported by then. Actions then start suspended and
+    resuming. A resume, including that first one, enables actions once all
+    physical input read until then is reported and no key or button is held, so
+    input that comes with it, such as the resume gesture or input pending when
+    the share starts, is never a takeover, and any input after it is one. A
+    source that becomes unavailable suspends actions for good.
     """
 
-    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+    def __init__(
+        self,
+        clock: Callable[[], float] = time.monotonic,
+        physical_input: PhysicalInputSource | None = None,
+    ) -> None:
         self._clock = clock
         self._lock = Lock()
-        self._state: ActionState = Enabled()
+        self._reporter = (
+            None if physical_input is None else ActivityReporter(physical_input)
+        )
+        self._state: ActionState = (
+            Enabled() if physical_input is None else Suspended(resuming=True)
+        )
         # Whether the latest sample saw a key or button held. Checks sample
         # with it, as a held key counts as input until its release is seen.
         self._held = False
         # Counts changes from enabled to paused or suspended.
         self._blocks = 0
+        # Why the physical input source became unavailable, if it did.
+        self._lost: str | None = None
 
     def _update(self, state: ActionState) -> None:
         if isinstance(self._state, Enabled) and not isinstance(state, Enabled):
             self._blocks += 1
         self._state = state
 
-    def _current(self, now: float) -> ActionState:
-        """Apply the passage of time, as an idle sample at `now`."""
-        self._update(observe(self._state, now, active=False, held=self._held))
-        return self._state
+    def _observe(self, now: float, *, active: bool, held: bool) -> None:
+        self._held = held
+        self._update(observe(self._state, now, active=active, held=held))
+
+    def _current(self) -> tuple[ActionState, float]:
+        """Apply the reports due and the passage of time up to now."""
+        reports: tuple[Report, ...] = ()
+        reporter = self._reporter if self._lost is None else None
+        if reporter is not None:
+            read = reporter.read()
+            if isinstance(read, Unavailable):
+                self._lost, reporter = read.reason, None
+                self._update(Suspended())
+            else:
+                reports = read
+        # Read the clock after the source, so no report is due after `now`.
+        now = self._clock()
+        if reporter is not None and (late := reporter.advance(now)) is not None:
+            reports = (*reports, late)
+        for report in reports:
+            self._observe(report.at, active=True, held=report.held)
+        self._observe(now, active=False, held=self._held)
+        self._finish_resuming()
+        return self._state, now
+
+    def _finish_resuming(self) -> None:
+        state = self._state
+        if (
+            isinstance(state, Suspended)
+            and state.resuming
+            and (self._reporter is None or self._reporter.settled)
+        ):
+            self._update(resume(state))
 
     def observe(self, *, active: bool, held: bool) -> None:
         """Apply an activity report as a sample of physical input now."""
         with self._lock:
-            self._held = held
-            self._update(observe(self._state, self._clock(), active=active, held=held))
+            self._observe(self._clock(), active=active, held=held)
 
-    def state(self) -> ActionStateName:
+    def state(self) -> ActionStateName | None:
+        """The action state, or None while actions start or resume."""
         with self._lock:
-            state = self._current(self._clock())
+            state, _ = self._current()
         if isinstance(state, Enabled):
             return "enabled"
-        return "paused" if isinstance(state, Paused) else "suspended"
+        if isinstance(state, Paused):
+            return "paused"
+        return None if state.resuming else "suspended"
+
+    def lost(self) -> str | None:
+        """Why the physical input source became unavailable, or None."""
+        with self._lock:
+            return self._lost
 
     def suspend(self) -> None:
         with self._lock:
@@ -214,7 +278,10 @@ class ActionGate:
     def resume(self) -> None:
         with self._lock:
             # A hold may have become a suspension since the last sample.
-            self._update(resume(self._current(self._clock())))
+            state, _ = self._current()
+            if isinstance(state, Suspended) and self._lost is None:
+                self._update(Suspended(resuming=True))
+                self._finish_resuming()
 
     def admit(self) -> Callable[[], Blocked | None]:
         """Admit an action requested now.
@@ -223,16 +290,12 @@ class ActionGate:
         None while it may.
         """
         with self._lock:
-            admitted = (
-                self._blocks
-                if isinstance(self._current(self._clock()), Enabled)
-                else None
-            )
+            state, _ = self._current()
+            admitted = self._blocks if isinstance(state, Enabled) else None
 
         def check() -> Blocked | None:
             with self._lock:
-                now = self._clock()
-                state = self._current(now)
+                state, now = self._current()
                 if admitted == self._blocks and isinstance(state, Enabled):
                     return None
                 return Blocked.of(state, now)
