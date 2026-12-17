@@ -107,17 +107,16 @@ class ActivityReporter:
     def __init__(self, source: PhysicalInputSource) -> None:
         self._source = source
         self._state: ActivityState = Quiet()
-        # Whether the previous sample saw a key or button held.
-        self._held = False
 
     def read(self) -> tuple[Report, ...] | Unavailable:
         """Record the source's latest sample; return the reports due by its time."""
         sample = self._source.read()
         if isinstance(sample, Unavailable):
             return sample
-        if not (sample.active or sample.held != self._held):
+        # Whether the previous input left a key or button held.
+        held = isinstance(self._state, Busy) and self._state.held
+        if not (sample.active or sample.held != held):
             return ()
-        self._held = sample.held
         self._state, reports = record(self._state, sample.now, held=sample.held)
         return reports
 

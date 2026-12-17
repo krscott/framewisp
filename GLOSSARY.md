@@ -119,7 +119,7 @@ stops for a while.
 
 **Suspension**:
 The **action state** that only the user's explicit resume ends, once the
-**physical input** that came with the resume is reported.
+**physical input** that came with the resume is reported and nothing is held.
 _Avoid_: pause (for a suspension), stop
 
 **Blocked action**:

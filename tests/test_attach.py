@@ -3288,3 +3288,45 @@ def test_suspending_a_pending_resume_announces_the_suspension(
     assert "Actions are suspended until the user resumes them" in stderr
     runner.send_signal(signal.SIGINT)
     assert runner.wait(timeout=5) == 0
+
+
+# R-TAKEOVER-10, R-TAKEOVER-13
+@pytest.mark.parametrize("runner", ["physical-input"], indirect=True)
+def test_physical_input_lost_while_starting_never_announces_the_share(
+    tmp_path: Path, runner: subprocess.Popen[str]
+) -> None:
+    (tmp_path / "lose-activity").touch()
+    (tmp_path / "approve").touch()
+    assert runner.stdout is not None and runner.stderr is not None
+    assert runner.wait(timeout=5) == 1
+    assert "Attached:" not in runner.stdout.read()
+    assert "Physical input can no longer be observed" in runner.stderr.read()
+
+
+# R-ATTACH-11, R-TAKEOVER-12
+def test_terminal_enter_cancels_a_waiting_resume(
+    tmp_path: Path,
+    terminal_process: tuple[subprocess.Popen[bytes], int],
+) -> None:
+    process, master = terminal_process
+    (tmp_path / "physical-input").touch()
+    os.write(master, b"ATTACH\n")
+    wait_file(tmp_path / "waiting")
+    (tmp_path / "approve").touch()
+    read_terminal(master, b"Actions enabled")
+    transition(tmp_path, "suspend")
+    read_terminal(master, b"Actions suspended")
+    physical(tmp_path, "press")
+    deadline = time.monotonic() + 5
+    while (tmp_path / "physical").exists():
+        assert time.monotonic() < deadline, "Timed out waiting for the held key"
+        time.sleep(0.01)
+    # The indicator resumes while the key is held, then Enter cancels it.
+    transition(tmp_path, "resume")
+    os.write(master, b"\n")
+    read_terminal(master, b"Actions suspended")
+    physical(tmp_path, "release")
+    time.sleep(0.5)
+    assert blocked_state(Client(tmp_path / "session")) == "suspended"
+    process.send_signal(signal.SIGINT)
+    assert process.wait(timeout=5) == 0

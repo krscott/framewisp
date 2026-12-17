@@ -850,10 +850,6 @@ def _share_desktop(
                             teaching.start(
                                 f"pipewiresrc fd={capture_descriptor} path={portal.node}"
                             )
-                        if teaching is None:
-                            # Physical input during approval is not a takeover.
-                            gate.resume()
-                            check_observing()
                         if stop.is_set():
                             raise portal.interruption("Stopped while starting.")
                         indicator = SharingIndicator(
@@ -864,6 +860,13 @@ def _share_desktop(
                         except GLib.Error:
                             indicator.close()
                             print(UNAVAILABLE, file=sys.stderr, flush=True)
+                        if teaching is None:
+                            # Physical input during approval is not a takeover.
+                            gate.resume()
+                            # Reading the source can take a while.
+                            check_observing()
+                            if stop.is_set():
+                                raise portal.interruption("Stopped while starting.")
                         # Neither admit actions nor flush input once the
                         # terminal belongs to another job.
                         check_terminal()

@@ -535,10 +535,10 @@ investigate or ask; never invent a rationale.
 
 - **R-ATTACH-11** [test] In an attached session, Enter in the attach terminal
   suspends actions that are enabled or paused, and cancels a resume that waits
-  for physical input to be reported (R-TAKEOVER-12). A lone empty line resumes
-  suspended actions once no other line or Ctrl+D has been typed in the terminal
-  for 2 seconds since they became suspended; either restarts that delay. Input
-  typed before `Attached:` is discarded. The sharing indicator offers "Suspend
+  for physical input (R-TAKEOVER-12). A lone empty line resumes suspended
+  actions once no other line or Ctrl+D has been typed in the terminal for 2
+  seconds since they became suspended; either restarts that delay. Input typed
+  before `Attached:` is discarded. The sharing indicator offers "Suspend
   actions" while actions are not suspended and "Resume actions" while they are,
   including while a resume waits.
 
