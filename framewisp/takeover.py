@@ -21,7 +21,8 @@ TAKEOVER_LIMIT = 3
 class Enabled:
     """Actions may run."""
 
-    # Start times of recent takeovers, oldest first, at most TAKEOVER_LIMIT - 1.
+    # Start times of earlier takeovers, oldest first, at most TAKEOVER_LIMIT - 1.
+    # observe ignores those older than TAKEOVER_WINDOW.
     takeovers: tuple[float, ...] = ()
 
 
@@ -30,9 +31,8 @@ class Paused:
     """A takeover holds actions back until physical input stops."""
 
     since: float
-    last_input: float
-    # Whether a key or button was down at the last sample.
-    held: bool
+    # When physical input last stopped, or None while a key or button is held.
+    idle_since: float | None
     # Start times of the takeovers before this one, oldest first.
     earlier: tuple[float, ...]
 
@@ -52,10 +52,10 @@ def observe(state: ActionState, now: float, *, active: bool, held: bool) -> Acti
     `now`; `held` says whether a key or button is down.
     """
     if isinstance(state, Paused):
-        if state.held:
+        if state.idle_since is None:
             # A hold counts as input until the sample that sees its release.
             active = True
-        elif now - state.last_input >= PAUSE_IDLE:
+        elif now - state.idle_since >= PAUSE_IDLE:
             state = Enabled((*state.earlier, state.since))
     if not (active or held):
         return state
@@ -63,12 +63,12 @@ def observe(state: ActionState, now: float, *, active: bool, held: bool) -> Acti
         recent = tuple(t for t in state.takeovers if now - t < TAKEOVER_WINDOW)
         if len(recent) + 1 >= TAKEOVER_LIMIT:
             return Suspended()
-        return Paused(since=now, last_input=now, held=held, earlier=recent)
+        return Paused(since=now, idle_since=None if held else now, earlier=recent)
     if isinstance(state, Paused):
         if now - state.since >= SUSTAINED_INPUT:
             return Suspended()
         return Paused(
-            since=state.since, last_input=now, held=held, earlier=state.earlier
+            since=state.since, idle_since=None if held else now, earlier=state.earlier
         )
     return state
 
