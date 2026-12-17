@@ -76,7 +76,7 @@ def record(
     """Take one physical input at `now`.
 
     `held` says whether a key or button is down after it. Returns the reports
-    to send now: a late report that was due before `now`, if any, and this
+    to send now: a late report that was due by `now`, if any, and this
     input's report if it is reported at once.
     """
     state, late = advance(state, now)

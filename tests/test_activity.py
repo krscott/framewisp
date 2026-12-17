@@ -347,6 +347,19 @@ def test_reports_can_bring_a_suspension_forward_by_an_interval() -> None:
     assert reported == Suspended()
 
 
+def test_takeover_as_a_pause_ends_counts_toward_the_limit() -> None:
+    # R-TAKEOVER-3, R-TAKEOVER-5
+    inputs = [(0.0, False), (20.0, False), (22.0, False), (27.0, False)]
+    *_, step = replay(inputs, 27)
+    for before, after in [
+        (step.exact_before, step.exact),
+        (step.reported_before, step.reported),
+    ]:
+        assert before == Paused(since=20, idle_since=22, earlier=(0,))
+        assert after == Suspended()
+        assert took_over(before, after, 27)
+
+
 def test_third_takeover_boundary_is_exact() -> None:
     # R-TAKEOVER-3, R-TAKEOVER-5
     takeovers = [(0.0, False), (0.125, False), (20.0, False), (22.125, False)]
