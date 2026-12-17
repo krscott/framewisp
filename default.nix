@@ -7,6 +7,7 @@
   vncdotool,
   pygobject3,
   pywayland,
+  xlib,
   wayland-protocols,
   fetchPypi,
   pygobject-stubs,
@@ -171,6 +172,8 @@ buildPythonPackage {
   propagatedBuildInputs = [
     vncdotool
     pygobject3
+    # Observes physical input on Xorg desktops.
+    xlib
     # TODO: use pywayland directly when nixpkgs includes 0.4.19's image capture bindings.
     (pywayland.overridePythonAttrs (old: rec {
       version = "0.4.19";

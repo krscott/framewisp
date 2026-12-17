@@ -1524,28 +1524,6 @@ def test_x11_desktop_share_stops_when_release_guard_dies(
     assert wait_releases(x11_desktop, 2) == [STARTUP_RELEASE, FINAL_RELEASE]
 
 
-@pytest.fixture
-def xvfb_display(monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
-    """A private X server with Xorg's input handling and XTEST."""
-    read, write = os.pipe()
-    server = subprocess.Popen(
-        ["Xvfb", "-displayfd", str(write), "-nolisten", "tcp"],
-        pass_fds=[write],
-        stderr=subprocess.DEVNULL,
-    )
-    os.close(write)
-    try:
-        with os.fdopen(read) as numbers:
-            display = ":" + numbers.readline().strip()
-        assert display != ":", "Xvfb did not report its display"
-        monkeypatch.setenv("DISPLAY", display)
-        monkeypatch.delenv("XAUTHORITY", raising=False)
-        yield display
-    finally:
-        server.terminate()
-        server.wait(timeout=5)
-
-
 def held_xtest_input() -> list[str]:
     held: list[str] = []
     for device in ("keyboard", "pointer"):

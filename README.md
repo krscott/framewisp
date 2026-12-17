@@ -20,6 +20,7 @@ Framewisp's Python CLI manages the session and calls these tools:
 | xmodmap / xdotool | Keep X11 Unicode key mappings and send their key events. |
 | wtype | Types non-ASCII text through a Wayland virtual keyboard with a matching keymap. |
 | grim | Captures the Wayland display as a PNG. Screenshots do not use VNC. |
+| python-xlib | Observes [physical input](docs/physical-input.md) on Xorg desktops through XInput 2. |
 | PyWayland 0.4.19 or newer | Streams native display pixels from a private compositor supporting `ext-image-copy-capture-v1`. |
 | PipeWire and GStreamer with GstVideo | Stream the approved desktop monitor. Attached streaming requires a `pipewiresrc` with `on-disconnect` support. |
 | wf-recorder | Records the display as silent H.264 MP4 when requested, using its FFmpeg libraries. |
