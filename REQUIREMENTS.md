@@ -553,9 +553,9 @@ investigate or ask; never invent a rationale.
 
 ## Takeovers (TAKEOVER)
 
-TODO: Nothing reports physical input to an attached session yet, so tests
+TODO: Nothing sends activity reports to an attached session yet, so tests
 simulate takeovers and pauses. Remove this note when an attached session
-receives physical input and its tests cover each requirement.
+receives activity reports and its tests cover each requirement.
 
 - **R-TAKEOVER-1** [test] Physical input while actions are enabled is a
   takeover, which pauses the attached session's actions or, under
@@ -605,6 +605,26 @@ receives physical input and its tests cover each requirement.
 
   Rationale: Blocking actions must not hide the desktop from the agent or keep
   the user from ending the share.
+
+- **R-TAKEOVER-8** [test] An attached session learns of physical input only
+  through activity reports. Input at least 1 second after the latest report,
+  with no key or button held since then, is reported at once. Other input is
+  reported within 250 ms, at most once per 250 ms, at a time that does not
+  depend on when within that period it occurred. Reports never say which key,
+  button or device produced input, or where the pointer is, and no log of input
+  is kept.
+
+  Rationale: The takeover rules need no more, and the timing of individual
+  keystrokes can reveal what the user types; replies to blocked actions
+  (R-TAKEOVER-6) then reveal no more than the reports. Reporting input after a
+  quiet second at once keeps a takeover immediate. When actions become enabled
+  at attach or resume while the user is active, the next report can cover input
+  from before that moment, after it, or both, so whether and when it is a
+  takeover depends on how actions are enabled. Reports never end a pause early,
+  but their delay can make a pause last up to 250 ms longer, and input in that
+  time continues the pause instead of counting as another takeover. Reports can
+  therefore suspend actions (R-TAKEOVER-3) earlier, later, or in different cases
+  than exact timing would; the agent still waits for 5 seconds without input.
 
 ## Teaching and lessons (TEACH)
 
