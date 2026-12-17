@@ -183,7 +183,7 @@ class XorgPhysicalInput:
     """Physical input on one Xorg display.
 
     Call `read` right after `open`, whenever `fileno` is readable, and before
-    acting on the takeover state. Once coverage is lost, `read` keeps returning
+    sending an action. Once coverage is lost, `read` keeps returning
     `Unavailable`; open a new instance to observe again.
     """
 

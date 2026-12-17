@@ -111,7 +111,13 @@ DeviceEvent = (
 @dataclass(frozen=True)
 class InputSample:
     """Physical input as of a `time.monotonic()` time: whether any occurred
-    since the previous sample, and whether a key, button or touch is held."""
+    since the previous sample, and whether a key, button or touch is held.
+
+    A held touch counts as a held button. `held` can change without `active`,
+    when observing starts with input held or a device holding input goes
+    away, so a sample is one input for `activity.record` when it is active or
+    its `held` differs from the previous sample's.
+    """
 
     now: float
     active: bool
