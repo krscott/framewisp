@@ -1,4 +1,6 @@
-# Physical input on Xorg
+# Physical input
+
+## Xorg
 
 TODO: No desktop share observes physical input yet, and no live GNOME Xorg
 desktop has been checked. Remove this note when an attached session on GNOME
@@ -17,7 +19,7 @@ copy of each event from the device that produced it and reads which keys and
 buttons each device already holds. It ignores devices with the server's
 `XTEST Device` property, which carry the portal's actions on GNOME Xorg.
 
-## Limitations
+### Limitations
 
 - Input from XTEST devices is ignored, including xdotool, remote-control
   tools and on-screen keyboards that type through XTEST. XTEST input aimed at
@@ -34,3 +36,31 @@ buttons each device already holds. It ignores devices with the server's
   start from it but its input is never missed.
 - Xwayland and other displays without XInput 2.2 report physical input as
   unavailable.
+
+## Linux input devices
+
+TODO: Nothing opens input devices yet, and only simulated events have been
+checked. Remove this note when a service observes a seat's devices and has been
+checked with real ones.
+
+`framewisp.evdev_physical_input` reduces the events of a seat's evdev devices to
+the same samples (R-ACTIVITY-2 to R-ACTIVITY-4), for desktops where an ordinary
+client cannot see all input. It is given open devices; choosing them, opening
+them and noticing unplugged ones is up to its caller. When the kernel drops
+events because they were read too slowly, it counts that as input and reads the
+held keys again.
+
+### Limitations
+
+- A program that grabs a device, such as a key remapper, hides that device's
+  input, and the kernel does not say so. The caller must then also pass the
+  virtual device the program types through.
+- Every device passed counts as physical, so the caller must leave out devices
+  that replay software input.
+- Relative motion is measured in device counts, so a high-resolution mouse
+  counts after a shorter movement.
+- A finger or palm resting on a touchpad counts as a held button.
+- A touch device that does not report `BTN_TOUCH` makes physical input
+  unavailable, because a still finger on it would look idle.
+- A pen near its tablet counts only when it moves, touches or presses a button.
+  Other axes than position and scrolling do not count.

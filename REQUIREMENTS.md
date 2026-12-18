@@ -675,8 +675,10 @@ from a detector and its tests cover each requirement.
 
 ## Activity reports (ACTIVITY)
 
-TODO: Nothing sends activity reports yet, so tests check eligibility directly.
-Remove this note when a service sends them only to eligible processes.
+TODO: Nothing sends activity reports yet, so tests check eligibility directly
+and feed simulated Linux input device events to their detector. Remove this note
+when a service observes a seat's devices and sends activity reports only to
+eligible processes.
 
 - **R-ACTIVITY-1** [test] Only a local process may receive activity reports,
   and only while it runs as the user of a login session that is a local,
@@ -694,6 +696,33 @@ Remove this note when a service sends them only to eligible processes.
   the user's own processes, even from a remote login, are not a boundary. A seat
   counts as locked only when its desktop reports that to logind, which some
   desktops, such as COSMIC, do not.
+
+- **R-ACTIVITY-2** [test] On a seat's Linux input devices, physical input is any
+  key or button press or release, scrolling, or pointer motion of 5 units from
+  one device within 250 ms. A unit is one count of relative motion, or 1/1920 of
+  a device's width or 1/1080 of its height for absolute motion. Touching a
+  touchscreen or touchpad, or a tablet with a pen, counts as holding a button.
+  Keys and buttons already held when framewisp starts observing a device count
+  as held, until they are released or the device is removed.
+
+  Rationale: As on Xorg (R-TAKEOVER-9), a nudged desk or a jittery sensor is not
+  the user taking back the desktop, but a deliberate touch is.
+
+- **R-ACTIVITY-3** [test] When framewisp cannot observe every Linux input device
+  it was given, or has none, it reports physical input as unavailable from then
+  on, never as idle. Input the kernel dropped counts as physical input, and
+  framewisp then reads again which keys and buttons are held.
+
+  Rationale: As on Xorg (R-TAKEOVER-10), treating a blind spot as idle would let
+  actions run over the user, and a missed release would block actions forever.
+
+- **R-ACTIVITY-4** [test] Observing Linux input devices passes on only whether
+  input occurred and whether a key or button is held, or that physical input is
+  unavailable and why. It never exposes or logs which device, keys or buttons
+  are used, where the pointer is, or past input.
+
+  Rationale: Activity reports need no more, and anything more would make
+  framewisp a keylogger for the whole seat.
 
 ## Teaching and lessons (TEACH)
 
