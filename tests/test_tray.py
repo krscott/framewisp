@@ -631,6 +631,10 @@ def start_runner(
 
     with tempfile.TemporaryDirectory(prefix="fw-tray-", dir="/tmp") as xdg_runtime_dir:
         monkeypatch.setenv("XDG_RUNTIME_DIR", xdg_runtime_dir)
+        # Never watch the developer's real login session.
+        monkeypatch.setenv(
+            "DBUS_SYSTEM_BUS_ADDRESS", f"unix:path={xdg_runtime_dir}/no-bus"
+        )
         # Never send X11 releases to the developer's real display.
         monkeypatch.setenv("XDG_SESSION_TYPE", "wayland")
         monkeypatch.setenv("WAYLAND_DISPLAY", "framewisp-test-unused")

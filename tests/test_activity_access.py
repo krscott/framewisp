@@ -97,7 +97,11 @@ class FakeLogind:
     # Which session or user each PID is in.
     session_pids: dict[int, str] = field(default_factory=dict[int, str])
     user_pids: dict[int, int] = field(default_factory=dict[int, int])
+    # The login session of every other PID, if any.
+    elsewhere: str | None = None
     on_lookup: Callable[[], None] = lambda: None
+    # The connection it serves on, for emitting signals.
+    bus: Gio.DBusConnection | None = None
 
     def register(self, bus: Gio.DBusConnection) -> None:
         node = Gio.DBusNodeInfo.new_for_xml(f"""<node>
@@ -107,6 +111,9 @@ class FakeLogind:
               </method>
               <method name="GetUserByPID">
                 <arg type="u" direction="in"/><arg type="o" direction="out"/>
+              </method>
+              <method name="GetSession">
+                <arg type="s" direction="in"/><arg type="o" direction="out"/>
               </method>
             </interface>
             <interface name="{SESSION}">
@@ -125,6 +132,7 @@ class FakeLogind:
             </interface>
             </node>""")
         manager, session, user = node.interfaces
+        self.bus = bus
         bus.register_object(MANAGER_PATH, manager, self.method, None, None)
         for item in self.sessions:
             bus.register_object(
@@ -142,10 +150,19 @@ class FakeLogind:
         parameters: GLib.Variant,
         invocation: Gio.DBusMethodInvocation,
     ) -> None:
-        (pid,) = parameters.unpack()
+        (key,) = parameters.unpack()
+        if method == "GetSession":
+            if any(item.id == key for item in self.sessions):
+                invocation.return_value(GLib.Variant("(o)", (session_path(key),)))
+            else:
+                invocation.return_dbus_error(f"{LOGIND}.NoSuchSession", "Not found")
+            return
+        pid = key
         self.on_lookup()
         if method == "GetSessionByPID" and pid in self.session_pids:
             found = session_path(self.session_pids[pid])
+        elif method == "GetSessionByPID" and self.elsewhere is not None:
+            found = session_path(self.elsewhere)
         elif method == "GetUserByPID" and pid in self.user_pids:
             found = user_path(self.user_pids[pid])
         else:
@@ -193,6 +210,13 @@ FLAGS = (
 
 @pytest.fixture
 def address(tmp_path: Path) -> Iterator[str]:
+    with system_bus(tmp_path) as address:
+        yield address
+
+
+@contextmanager
+def system_bus(tmp_path: Path) -> Generator[str]:
+    """Run a private bus with the system bus's type, and give its address."""
     config = tmp_path / "bus.conf"
     config.write_text(
         "<busconfig><type>system</type><listen>unix:tmpdir=/tmp</listen>"

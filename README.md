@@ -561,6 +561,14 @@ runner crashes or is killed, its private portal connection and capture handles
 close with it. The stop command escalates to killing an unresponsive runner
 after three seconds. This allows lessons to finalize. It uses Linux
 6.5 or newer to identify the process holding the socket safely.
+Locking the screen, switching to another user or virtual terminal, logging out
+or suspending the computer also ends the desktop share, as reported by
+systemd-logind. Framewisp watches the graphical login session of the attach
+terminal, or the user's only graphical login session when the terminal runs
+outside one. When it cannot tell which login session that is, or logind is
+unavailable, the terminal says that locking will not stop the share. Desktops
+that lock without telling logind go unnoticed; on COSMIC, framewisp also
+checks the locker's lock file.
 Disconnecting cancels ongoing input and releases framewisp's held keys and buttons. Your app stays
 open in its current state. Reconnecting requires running `attach` and approving
 the dialog again. Test your binding before handing control to an agent.
