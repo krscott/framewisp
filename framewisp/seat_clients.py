@@ -8,9 +8,10 @@ Nothing uses this yet. Its caller must:
 
 - Accept the connections, and limit how many it serves at once. Each one takes a
   thread while it is checked, even if it is then refused.
-- Call `revoke` whenever a login session at the seat is locked, switched away or
-  ended, or the caller can no longer tell. `serve` checks access only when a
-  connection starts.
+- Call `revoke` whenever the seat's client might no longer pass `check_peer`, or
+  the caller can no longer tell. Its login session may be locked, switched away
+  or ended, or its user may start another graphical one. `serve` checks access
+  only when a connection starts.
 """
 
 import math
@@ -22,6 +23,7 @@ from contextlib import closing, contextmanager
 from threading import Lock
 from typing import Protocol
 
+from framewisp.activity import INTERVAL
 from framewisp.activity_access import Eligible, Ineligible, check_peer
 from framewisp.activity_transport import answer
 from framewisp.physical_input import PhysicalInputSource, Unavailable
@@ -30,8 +32,8 @@ from framewisp.seat_reports import SeatReports
 # Seconds without a request after which a client loses its seat. Runners ask many
 # times a second. A brief pause, such as a stopped process or a stalled desktop,
 # must not end the desktop share, but a stuck runner must not keep the seat from
-# the next one. Continuous input already cuts off a client after 16 seconds
-# (activity_transport.MAX_REPORTS).
+# the next one. After 16 seconds of continuous input, a client is already cut off
+# when it next asks (activity_transport.MAX_REPORTS).
 IDLE_TIMEOUT = 30.0
 
 
@@ -72,7 +74,8 @@ class SeatClients:
 
         Blocks until the connection ends and returns why. The reason is for the
         service: the client only sees the connection end. By then its devices are
-        closed and its seat is free.
+        closed and its seat is free. After `revoke`, the reason reads as if the
+        client had disconnected.
         """
         with sock:
             access = self._check(sock)
@@ -84,6 +87,8 @@ class SeatClients:
                 # `revoke` could not find this connection before it had the seat.
                 if self._check(sock) != access:
                     return "The client's access changed while it connected."
+                if _hung_up(sock):
+                    return "The connection ended before the client was served."
                 source = self._open_source(access.seat)
                 if isinstance(source, Unavailable):
                     return source.reason
@@ -117,6 +122,14 @@ class SeatClients:
                     del self._clients[seat]
 
 
+def _hung_up(sock: socket.socket) -> bool:
+    """Whether the client disconnected or `revoke` cut it off."""
+    poll = select.poll()
+    # An empty mask still reports a hangup.
+    poll.register(sock, 0)
+    return bool(poll.poll(0))
+
+
 def _report(sock: socket.socket, source: SeatSource) -> str:
     """Answer the client until the connection must end, and return why.
 
@@ -129,17 +142,17 @@ def _report(sock: socket.socket, source: SeatSource) -> str:
     sample = reports.observe()
     if isinstance(sample, Unavailable):
         return sample.reason
-    watched = source.fileno()
-    ready.register(watched, select.POLLIN)
+    ready.register(source.fileno(), select.POLLIN)
     deadline = time.monotonic() + IDLE_TIMEOUT
     while (remaining := deadline - time.monotonic()) > 0:
-        # Any event counts, so that a hangup or error ends the connection below.
-        events = {fd for fd, _ in ready.poll(math.ceil(remaining * 1000))}
-        if watched in events:
-            sample = reports.observe()
-            if isinstance(sample, Unavailable):
-                return sample.reason
-        if sock.fileno() in events:
+        # Observe at least every INTERVAL, as another program's grab can hide the
+        # release of a held key, which makes nothing readable.
+        events = ready.poll(math.ceil(min(remaining, INTERVAL) * 1000))
+        sample = reports.observe()
+        if isinstance(sample, Unavailable):
+            return sample.reason
+        # Any event counts, so that `answer` notices a hangup or error.
+        if any(fd == sock.fileno() for fd, _ in events):
             reason = answer(sock, reports)
             if reason is not None:
                 return reason

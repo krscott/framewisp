@@ -6,7 +6,7 @@ import time
 from collections.abc import Callable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import closing
-from threading import Event
+from threading import Event, Lock
 
 import pytest
 
@@ -31,9 +31,13 @@ class SimulatedDevices:
         self.lost: Unavailable | None = None
         self.reads = 0
         self.closed = Event()
+        # Keeps input from being written to a closed descriptor.
+        self._lock = Lock()
 
     def input(self) -> None:
-        os.write(self._write, b"x")
+        with self._lock:
+            if not self.closed.is_set():
+                os.write(self._write, b"x")
 
     def lose(self) -> None:
         self.lost = Unavailable("An input device could not be read.")
@@ -53,10 +57,11 @@ class SimulatedDevices:
         return self.lost or InputSample(time.monotonic(), active, held=False)
 
     def close(self) -> None:
-        assert not self.closed.is_set()
-        self.closed.set()
-        os.close(self._read)
-        os.close(self._write)
+        with self._lock:
+            assert not self.closed.is_set()
+            self.closed.set()
+            os.close(self._read)
+            os.close(self._write)
 
 
 class SimulatedService:
@@ -234,7 +239,6 @@ def test_failing_devices_are_closed_and_free_the_seat(
         raise RuntimeError("bug")
 
     devices.read = fail  # type: ignore[method-assign]
-    client.send(b"\x01")
     assert isinstance(ended.exception(WAIT), RuntimeError)
     assert client.recv(1) == b""
     assert devices.closed.is_set()
@@ -267,11 +271,26 @@ def test_access_lost_while_connecting_opens_no_devices(
     service.attach()
 
 
-def test_input_is_read_as_it_arrives(service: SimulatedService) -> None:
-    # R-ACTIVITY-7
+def test_revocation_during_the_last_check_opens_no_devices(
+    service: SimulatedService,
+) -> None:
+    # R-ACTIVITY-1
+    service.checked = lambda: service.clients.revoke(ACCESS.seat)
+    _, ended = service.connect()
+    assert ended.result(WAIT) == "The connection ended before the client was served."
+    assert not service.opened
+
+
+@pytest.mark.parametrize("active", [False, True])
+def test_devices_are_read_as_input_arrives_and_while_there_is_none(
+    service: SimulatedService, monkeypatch: pytest.MonkeyPatch, active: bool
+) -> None:
+    # R-ACTIVITY-2, R-ACTIVITY-7
+    monkeypatch.setattr(seat_clients, "INTERVAL", 2 * WAIT if active else 0.05)
     _, _, devices = service.attach()
     reads = devices.reads
-    devices.input()
+    if active:
+        devices.input()
     deadline = time.monotonic() + WAIT
     while devices.reads == reads and time.monotonic() < deadline:
         time.sleep(0.001)
@@ -288,7 +307,7 @@ def test_stalled_client_loses_the_seat_whether_or_not_there_is_input(
     client, ended = service.connect()
     while not ended.done():
         assert time.monotonic() - start < WAIT
-        if busy and service.opened and time.monotonic() - start < 0.25:
+        if busy and service.opened:
             service.opened[0][1].input()
         time.sleep(0.01)
     assert time.monotonic() - start >= 0.3
@@ -302,10 +321,9 @@ def test_requests_keep_the_seat(
     service: SimulatedService, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # R-ACTIVITY-8
-    monkeypatch.setattr(seat_clients, "IDLE_TIMEOUT", 0.5)
+    monkeypatch.setattr(seat_clients, "IDLE_TIMEOUT", 1.0)
     reports, ended, _ = service.attach()
-    for _ in range(8):
+    for _ in range(12):
         time.sleep(0.1)
         assert isinstance(reports.read(), ReportSample)
     assert not ended.done()
-
