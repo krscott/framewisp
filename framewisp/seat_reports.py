@@ -5,15 +5,11 @@ must refuse another connection while it has one, and keep the one it has.
 
 The service makes a `SeatReports` for a client once it has opened the seat's
 devices. When the connection ends, it must close the devices at once and discard
-the `SeatReports`. Nothing about past input has to be kept: a new `SeatReports`
-delays its first reports too, so a client that keeps reconnecting learns no
-exact times.
+the `SeatReports`.
 
-The service must close a connection that has made no request for a fixed time,
-so that it neither keeps the seat observed nor keeps other clients out. It must
-not close one because its client has too many unread reports until
-`activity_transport.answer` says so: closing it as soon as input arrives would
-show when that was.
+The service must not close a connection because its client has too many unread
+reports until `activity_transport.answer` says so: closing it as soon as input
+arrives would show when that was.
 
 Use these from one thread. Nothing here opens devices or connections.
 """
@@ -51,9 +47,8 @@ class SeatReports:
     def observe(self) -> ReportSample | Unavailable:
         """Read the seat's input and keep the reports that came due for `read`.
 
-        Call it as soon as a device has input, and every INTERVAL, to notice
-        hidden releases. Once it returns Unavailable, close the connection and
-        the devices.
+        Call it as soon as a device has input. Once it returns Unavailable, close
+        the connection and the devices.
         """
         sample = self._reporter.read()
         if isinstance(sample, ReportSample):

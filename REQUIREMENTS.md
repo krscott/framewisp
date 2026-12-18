@@ -787,13 +787,14 @@ seat's devices and sends activity reports only to eligible processes.
   libinput ignore the same devices. A missed device or a still finger would
   otherwise look idle (R-ACTIVITY-3).
 
-- **R-ACTIVITY-7** [test] The activity service has at most one client per seat.
-  It refuses another while the first is connected, and stops observing the seat
-  as soon as its client disconnects. A client gets every activity report that
-  comes due while it is connected, once. A client with more than 64 unread
-  reports gets no more, and learns so only when it next asks for them. Whenever
-  the service starts observing a seat, that counts as an activity report under
-  R-TAKEOVER-8, so input in the next second is not reported at once.
+- **R-ACTIVITY-7** [test] The activity service has at most one client per seat,
+  an attached session's runner. It refuses another while the first is connected,
+  and stops observing the seat as soon as its client disconnects. The client
+  gets every activity report that comes due while it is connected, once. If it
+  has more than 64 unread reports, the service ends the connection when the
+  client next asks for them, and not before. Whenever the service starts
+  observing a seat, that counts as an activity report under R-TAKEOVER-8, so
+  input in the next second is not reported at once.
 
   Rationale: A user shares their desktop with one session at a time, so one
   client is enough. Connecting again and again must not reveal the timing of

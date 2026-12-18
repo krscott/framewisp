@@ -16,8 +16,7 @@ is up to the callers:
   close the connection once the peer may not (`activity_access.check_peer`).
   Answers must not wait for that check, since a late one ends observation.
 - Each connection needs a new `seat_reports.SeatReports`, which returns every
-  report since the connection began exactly once. A seat must have at most one
-  connection at a time.
+  report since the connection began exactly once.
 - The service must read devices as input arrives, not only when asked. Otherwise
   the time an answer takes would show whether input was waiting.
 """

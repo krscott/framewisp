@@ -1,11 +1,11 @@
 """One client's reports of a seat, with simulated input and a fake clock."""
 
-import socket
+from collections.abc import Iterable
 
 import pytest
 
 from framewisp.activity import Report, ReportSample
-from framewisp.activity_transport import MAX_REPORTS, answer
+from framewisp.activity_transport import MAX_REPORTS
 from framewisp.physical_input import InputSample, Unavailable
 from framewisp.seat_reports import SeatReports
 from framewisp.takeover import ActionGate
@@ -81,7 +81,7 @@ def test_client_gets_every_report_once(
     ],
 )
 def test_unread_reports_tell_the_gate_how_input_went(
-    seat: SimulatedSeat, reports: SeatReports, inputs: list[float], state: str
+    seat: SimulatedSeat, reports: SeatReports, inputs: Iterable[float], state: str
 ) -> None:
     # R-ACTIVITY-7
     gate = ActionGate(seat.clock)
@@ -118,7 +118,7 @@ def test_hold_is_not_quiet(seat: SimulatedSeat, reports: SeatReports) -> None:
         assert reports.read() == ReportSample(now, (), quiet=False)
     # A release that no event announced shows in the next refresh.
     seat.now, seat.held = 110.125, False
-    reports.observe()
+    assert reports.read() == ReportSample(110.125, (), quiet=False)
     seat.now = 110.25
     assert reports.read() == ReportSample(110.25, (Report(110.25, False),), quiet=False)
     seat.now = 111.25
@@ -134,7 +134,7 @@ def test_key_held_when_observing_starts_is_not_quiet(seat: SimulatedSeat) -> Non
 
 
 @pytest.mark.parametrize("unread", [MAX_REPORTS, MAX_REPORTS + 1, 3 * MAX_REPORTS])
-def test_too_many_unread_reports_end_the_connection_at_the_next_request(
+def test_too_many_unread_reports_end_observation_at_the_next_request(
     seat: SimulatedSeat, reports: SeatReports, unread: int
 ) -> None:
     # R-ACTIVITY-7
@@ -144,15 +144,12 @@ def test_too_many_unread_reports_end_the_connection_at_the_next_request(
         seat.now = 102 + i / 4
         # Nothing tells the service to close the connection as input arrives.
         assert isinstance(reports.observe(), ReportSample)
-    client, service = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
-    with client, service:
-        assert answer(service, reports) is None
-        client.send(b"\x01")
-        refused = answer(service, reports)
     if unread == MAX_REPORTS:
-        assert refused is None
+        every = tuple(Report(102 + i / 4, held=False) for i in range(MAX_REPORTS))
+        assert reports.read() == ReportSample(seat.now, every, quiet=False)
     else:
-        assert refused == "The client did not ask for reports often enough."
+        lost = Unavailable("The client did not ask for reports often enough.")
+        assert [reports.read(), reports.read()] == [lost] * 2
 
 
 def test_losing_the_seat_ends_observation(
