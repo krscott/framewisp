@@ -39,6 +39,7 @@ from framewisp.activity_access import (
     place,
     served_login,
 )
+from framewisp.portal import dispatch_events
 
 AWAY: dict[Away, str] = {
     "ended": "Your login session has ended.",
@@ -142,10 +143,16 @@ class LoginSessionWatch:
         self.leave("Lost the system bus, so framewisp can no longer hear from logind.")
 
     def check(self) -> None:
-        """Check the watched login session now, not when the next timer is due."""
+        """Check the watched login session now, not when the next timer is due.
+
+        Also dispatch the events that arrived while logind answered.
+        """
         if self.session is None or self.stop.is_set():
             return
         reason = _away_now(self.bus, self.session, AWAY)
+        # An event may stop the share for a more precise reason, which `leave`
+        # then keeps.
+        dispatch_events()
         if reason is not None:
             self.leave(reason)
 

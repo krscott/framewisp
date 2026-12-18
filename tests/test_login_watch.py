@@ -254,6 +254,27 @@ def test_an_earlier_stop_keeps_its_reason(address: str, tmp_path: Path) -> None:
 
 
 # R-ATTACH-13
+@pytest.mark.parametrize("state", ["active", "online"])
+def test_a_signal_during_a_check_gives_the_reason(
+    address: str, tmp_path: Path, state: str
+) -> None:
+    logind = FakeLogind((DESKTOP,), session_pids={os.getpid(): "3"})
+    stop = Event()
+    with serving(address, logind):
+        login = watch(tmp_path, stop)
+        try:
+            # The signal precedes logind's reply on the same connection, and
+            # only the check dispatches it.
+            logind.sessions = (replace(DESKTOP, state=state),)
+            sleep(logind, tmp_path)
+            login.check()
+        finally:
+            login.close()
+    assert stop.is_set()
+    assert login.left == "The computer is preparing to sleep."
+
+
+# R-ATTACH-13
 def test_terminal_in_service_manager_watches_the_users_desktop(
     address: str, tmp_path: Path
 ) -> None:
