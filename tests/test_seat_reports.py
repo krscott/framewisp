@@ -1,16 +1,13 @@
-"""A seat's reports for several clients, with simulated input and a fake clock."""
+"""One client's reports of a seat, with simulated input and a fake clock."""
 
 import socket
-from collections.abc import Iterator
-from select import select
-from threading import Thread
 
 import pytest
 
 from framewisp.activity import Report, ReportSample
-from framewisp.activity_transport import MAX_REPORTS, RemoteReports, answer
+from framewisp.activity_transport import MAX_REPORTS, answer
 from framewisp.physical_input import InputSample, Unavailable
-from framewisp.seat_reports import ClientReports, SeatReports
+from framewisp.seat_reports import SeatReports
 from framewisp.takeover import ActionGate
 
 
@@ -30,7 +27,7 @@ class SimulatedSeat:
         active, self.active = self.active, False
         return self.lost or InputSample(self.now, active, self.held)
 
-    def observe(self) -> SeatReports:
+    def connect(self) -> SeatReports:
         return SeatReports(self, clock=self.clock)
 
     def input(self, reports: SeatReports, at: float, *, held: bool = False) -> None:
@@ -47,58 +44,56 @@ def seat() -> SimulatedSeat:
 @pytest.fixture
 def reports(seat: SimulatedSeat) -> SeatReports:
     """Reports of a seat that has been observed without input until it is quiet."""
-    reports = seat.observe()
+    reports = seat.connect()
     seat.now = 101.0
-    sample = reports.observe()
-    assert isinstance(sample, ReportSample) and sample.quiet
+    assert reports.read() == ReportSample(101, (), quiet=True)
     return reports
 
 
-def connect(reports: SeatReports) -> ClientReports:
-    client = reports.connect()
-    assert isinstance(client, ClientReports)
-    return client
-
-
-def test_each_client_gets_every_report(
+def test_client_gets_every_report_once(
     seat: SimulatedSeat, reports: SeatReports
 ) -> None:
     # R-ACTIVITY-7
-    eager, slow = connect(reports), connect(reports)
-    seat.input(reports, 102)
-    first = Report(102, held=False)
-    assert eager.read() == ReportSample(102, (first,), quiet=False)
-    seat.input(reports, 102.125)
-    assert eager.read() == ReportSample(102.125, (), quiet=False)
-    seat.now = 102.5
-    second = Report(102.25, held=False)
-    assert eager.read() == ReportSample(102.5, (second,), quiet=False)
-    assert slow.read() == ReportSample(102.5, (first, second), quiet=False)
-    # Reading samples the seat even if nothing else does.
-    seat.now = 103.25
-    assert slow.read() == ReportSample(103.25, (), quiet=True)
-
-
-def test_new_client_gets_no_earlier_reports_or_finer_timing(
-    seat: SimulatedSeat, reports: SeatReports
-) -> None:
-    # R-ACTIVITY-7
-    earlier = connect(reports)
     seat.input(reports, 102)
     seat.input(reports, 102.125)
-    # A report is due but nobody has read the seat since.
-    seat.now = 102.3
-    later = connect(reports)
-    assert later.read() == ReportSample(102.3, (), quiet=False)
-    # Input goes on the grid that began before the client connected.
-    seat.input(reports, 102.4)
+    seat.input(reports, 102.375)
     seat.now = 102.5
-    assert later.read() == ReportSample(102.5, (Report(102.5, False),), quiet=False)
-    assert earlier.read() == ReportSample(
+    assert reports.read() == ReportSample(
         102.5,
         (Report(102, False), Report(102.25, False), Report(102.5, False)),
         quiet=False,
     )
+    # Reading samples the seat even if nothing else does.
+    seat.now, seat.active = 102.625, True
+    assert reports.read() == ReportSample(102.625, (), quiet=False)
+    seat.now = 102.75
+    assert reports.read() == ReportSample(102.75, (Report(102.75, False),), quiet=False)
+    seat.now = 103.75
+    assert reports.read() == ReportSample(103.75, (), quiet=True)
+
+
+@pytest.mark.parametrize(
+    "inputs, state",
+    [
+        pytest.param([102], "enabled", id="one takeover"),
+        pytest.param([102, 108, 114], "suspended", id="repeated takeovers"),
+        pytest.param(range(102, 118), "suspended", id="sustained input"),
+    ],
+)
+def test_unread_reports_tell_the_gate_how_input_went(
+    seat: SimulatedSeat, reports: SeatReports, inputs: list[float], state: str
+) -> None:
+    # R-ACTIVITY-7
+    gate = ActionGate(seat.clock)
+    gate.start_observing(reports)
+    gate.resume()
+    seat.now = 102
+    assert gate.state() == "enabled"
+    for at in inputs:
+        seat.input(reports, at)
+    # The pause after the latest input is over.
+    seat.now = 125
+    assert gate.state() == state
 
 
 def test_reconnecting_does_not_reveal_when_input_occurred(seat: SimulatedSeat) -> None:
@@ -107,118 +102,64 @@ def test_reconnecting_does_not_reveal_when_input_occurred(seat: SimulatedSeat) -
     for offset in [0.0625, 0.1875]:
         # The seat was not observed before, so nothing is known about its input.
         seat.now = 200.0
-        reports = seat.observe()
-        client = connect(reports)
+        reports = seat.connect()
         seat.input(reports, 200 + offset)
         seat.now = 200.25
-        samples.append(client.read())
-        reports.disconnect(client)
+        samples.append(reports.read())
     assert samples == [ReportSample(200.25, (Report(200.25, False),), quiet=False)] * 2
 
 
-def test_hold_spans_connections(seat: SimulatedSeat, reports: SeatReports) -> None:
+def test_hold_is_not_quiet(seat: SimulatedSeat, reports: SeatReports) -> None:
     seat.input(reports, 102, held=True)
-    client = connect(reports)
+    assert reports.read() == ReportSample(102, (Report(102, True),), quiet=False)
     # Refreshing a hold neither reports it again nor makes the seat quiet.
     for now in [102.25, 103, 110]:
         seat.now = now
-        assert client.read() == ReportSample(now, (), quiet=False)
+        assert reports.read() == ReportSample(now, (), quiet=False)
     # A release that no event announced shows in the next refresh.
     seat.now, seat.held = 110.125, False
     reports.observe()
     seat.now = 110.25
-    assert client.read() == ReportSample(110.25, (Report(110.25, False),), quiet=False)
+    assert reports.read() == ReportSample(110.25, (Report(110.25, False),), quiet=False)
     seat.now = 111.25
-    assert client.read() == ReportSample(111.25, (), quiet=True)
+    assert reports.read() == ReportSample(111.25, (), quiet=True)
 
 
 def test_key_held_when_observing_starts_is_not_quiet(seat: SimulatedSeat) -> None:
     seat.held = True
-    client = connect(seat.observe())
-    assert client.read() == ReportSample(100, (), quiet=False)
+    reports = seat.connect()
+    assert reports.read() == ReportSample(100, (), quiet=False)
     seat.now = 102
-    assert client.read() == ReportSample(102, (Report(100.25, True),), quiet=False)
+    assert reports.read() == ReportSample(102, (Report(100.25, True),), quiet=False)
 
 
 @pytest.mark.parametrize("unread", [MAX_REPORTS, MAX_REPORTS + 1, 3 * MAX_REPORTS])
-def test_client_with_too_many_unread_reports_gets_no_more(
+def test_too_many_unread_reports_end_the_connection_at_the_next_request(
     seat: SimulatedSeat, reports: SeatReports, unread: int
 ) -> None:
     # R-ACTIVITY-7
-    slow, eager = connect(reports), connect(reports)
     seat.input(reports, 102)
     for i in range(1, unread):
-        sample = eager.read()
-        assert isinstance(sample, ReportSample) and len(sample.reports) == 1
         seat.input(reports, 102 + i / 4 - 0.125)
         seat.now = 102 + i / 4
-    last = slow.read()
+        # Nothing tells the service to close the connection as input arrives.
+        assert isinstance(reports.observe(), ReportSample)
+    client, service = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+    with client, service:
+        assert answer(service, reports) is None
+        client.send(b"\x01")
+        refused = answer(service, reports)
     if unread == MAX_REPORTS:
-        assert isinstance(last, ReportSample) and len(last.reports) == MAX_REPORTS
+        assert refused is None
     else:
-        lost = Unavailable("The client did not ask for reports often enough.")
-        assert [last, slow.read()] == [lost] * 2
-    assert eager.read() == ReportSample(seat.now, (Report(seat.now, False),), False)
+        assert refused == "The client did not ask for reports often enough."
 
 
-def test_losing_the_seat_ends_every_client(
+def test_losing_the_seat_ends_observation(
     seat: SimulatedSeat, reports: SeatReports
 ) -> None:
     # R-TAKEOVER-10
-    first, second = connect(reports), connect(reports)
     seat.input(reports, 102)
-    lost = seat.lost = Unavailable("An input device could not be read.")
-    assert first.read() == lost
-    # A source that recovers has missed input.
-    seat.lost = None
-    assert [second.read(), reports.observe(), reports.connect()] == [lost] * 3
-
-
-def test_other_clients_keep_their_reports_when_one_disconnects(
-    seat: SimulatedSeat, reports: SeatReports
-) -> None:
-    client, other = connect(reports), connect(reports)
-    seat.input(reports, 102)
-    reports.disconnect(client)
-    assert other.read() == ReportSample(102, (Report(102, False),), quiet=False)
-
-
-@pytest.fixture
-def remotes(
-    seat: SimulatedSeat, reports: SeatReports
-) -> Iterator[tuple[RemoteReports, RemoteReports]]:
-    """Two attached sessions' ends of connections that one thread answers."""
-    pairs = [socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET) for _ in "ab"]
-    clients = {service: connect(reports) for _, service in pairs}
-
-    def serve() -> None:
-        while clients:
-            for sock in select(list(clients), [], [])[0]:
-                if answer(sock, clients[sock]) is not None:
-                    sock.close()
-                    reports.disconnect(clients.pop(sock))
-
-    thread = Thread(target=serve)
-    thread.start()
-    first, second = (RemoteReports(sock, clock=seat.clock) for sock, _ in pairs)
-    yield first, second
-    first.close()
-    second.close()
-    thread.join()
-
-
-def test_input_pauses_every_attached_session(
-    seat: SimulatedSeat, remotes: tuple[RemoteReports, RemoteReports]
-) -> None:
-    # R-ACTIVITY-7
-    gates = [ActionGate(seat.clock) for _ in remotes]
-    for gate, remote in zip(gates, remotes):
-        gate.start_observing(remote)
-        gate.resume()
-    seat.now = 102.0
-    assert [gate.state() for gate in gates] == ["enabled"] * 2
-    # The first session's request reads the input.
-    seat.active = True
-    assert [gate.state() for gate in gates] == ["paused"] * 2
     seat.lost = Unavailable("An input device could not be read.")
-    assert [gate.state() for gate in gates] == ["suspended"] * 2
+    # Unread reports must not hide the loss.
+    assert [reports.observe(), reports.read()] == [seat.lost] * 2

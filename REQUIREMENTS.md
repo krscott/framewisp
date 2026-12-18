@@ -715,9 +715,10 @@ investigate or ask; never invent a rationale.
 ## Activity reports (ACTIVITY)
 
 TODO: Nothing sends activity reports yet, so tests check eligibility directly,
-find synthetic input devices and feed simulated events to their detector. Remove
-this note when a service observes a seat's devices and sends activity reports
-only to eligible processes.
+find synthetic input devices, feed simulated events to their detector and read
+one client's reports directly. Nothing yet refuses a seat's second client or
+closes its devices (R-ACTIVITY-7). Remove this note when a service observes a
+seat's devices and sends activity reports only to eligible processes.
 
 - **R-ACTIVITY-1** [test] Only a local process may receive activity reports,
   and only while it runs as the user of a login session that is a local,
@@ -786,17 +787,18 @@ only to eligible processes.
   libinput ignore the same devices. A missed device or a still finger would
   otherwise look idle (R-ACTIVITY-3).
 
-- **R-ACTIVITY-7** [test] The activity service gives every client of a seat the
-  same activity reports, with the same times, but none that came due before the
-  client connected. No client's reads take reports from another. A client with
-  more than 64 unread reports gets no more, and learns so only when it next asks
-  for them. Whenever the service starts observing a seat, that counts as an
-  activity report under R-TAKEOVER-8, so input in the next second is not
-  reported at once.
+- **R-ACTIVITY-7** [test] The activity service has at most one client per seat.
+  It refuses another while the first is connected, and stops observing the seat
+  as soon as its client disconnects. A client gets every activity report that
+  comes due while it is connected, once. A client with more than 64 unread
+  reports gets no more, and learns so only when it next asks for them. Whenever
+  the service starts observing a seat, that counts as an activity report under
+  R-TAKEOVER-8, so input in the next second is not reported at once.
 
-  Rationale: Further connections, or connecting again and again, must not reveal
-  the timing of individual keystrokes, nor may cutting off a client as input
-  arrives. A client that missed reports could take the user for idle.
+  Rationale: A user shares their desktop with one session at a time, so one
+  client is enough. Connecting again and again must not reveal the timing of
+  individual keystrokes, nor may cutting off a client as input arrives. A client
+  that missed reports could take the user for idle.
 
 ## Teaching and lessons (TEACH)
 
