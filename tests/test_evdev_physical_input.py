@@ -31,17 +31,47 @@ def packet(*events: Event, ms: int = 0) -> bytes:
 
 
 @dataclass
+class Clock:
+    """A clock that only tests advance."""
+
+    now: float = 100.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+@dataclass
 class FakeDevice:
     """Queued reads, then nothing; `None` is a failed read."""
 
     reads: list[bytes | None] = field(default_factory=list[bytes | None])
     down: frozenset[int] | None = frozenset()
+    checks: int = 0
 
     def read(self) -> bytes | None:
         return self.reads.pop(0) if self.reads else b""
 
     def held(self) -> frozenset[int] | None:
+        self.checks += 1
         return self.down
+
+
+@dataclass
+class SlowDevice(FakeDevice):
+    """Takes time to read, and sends `flood` whenever nothing else is queued."""
+
+    clock: Clock = field(default_factory=Clock)
+    seconds: float = 0.0
+    flood: bytes = b""
+
+    def read(self) -> bytes | None:
+        self.clock.now += self.seconds
+        return super().read() or self.flood
+
+
+@pytest.fixture
+def clock() -> Clock:
+    return Clock()
 
 
 @pytest.fixture
@@ -50,8 +80,8 @@ def device() -> FakeDevice:
 
 
 @pytest.fixture
-def source(device: FakeDevice) -> EvdevPhysicalInput:
-    source = EvdevPhysicalInput()
+def source(device: FakeDevice, clock: Clock) -> EvdevPhysicalInput:
+    source = EvdevPhysicalInput(clock=clock)
     source.add(1, device)
     return source
 
@@ -117,7 +147,7 @@ def test_holds_on_each_device_are_separate(
 def test_input_held_before_observing_holds_until_released() -> None:
     # R-ACTIVITY-2
     device = FakeDevice(down=frozenset({30, BTN_LEFT}))
-    source = EvdevPhysicalInput()
+    source = EvdevPhysicalInput(clock=Clock())
     source.add(1, device)
     assert observe(source) == (False, True)
     device.reads.append(packet((KEY, 30, 0)))
@@ -126,9 +156,74 @@ def test_input_held_before_observing_holds_until_released() -> None:
     assert observe(source) == (True, False)
 
 
+@pytest.mark.parametrize("code", [28, BTN_LEFT, BTN_TOUCH])
+def test_a_hidden_release_is_noticed_within_250_ms(clock: Clock, code: int) -> None:
+    # R-ACTIVITY-2: a grab hides the release of a key held at startup.
+    device, other = FakeDevice(down=frozenset({code})), FakeDevice()
+    source = EvdevPhysicalInput(clock=clock)
+    source.add(1, device)
+    source.add(2, other)
+    clock.now += 0.25
+    assert observe(source) == (False, True)
+    device.down = frozenset()
+    clock.now += 0.125
+    assert observe(source) == (False, True)
+    clock.now += 0.125
+    assert observe(source) == (True, False)
+    # Devices that hold nothing are not checked.
+    clock.now += 10
+    assert observe(source) == (False, False)
+    assert (device.checks, other.checks) == (3, 1)
+
+
+def test_a_hidden_release_leaves_other_holds(
+    source: EvdevPhysicalInput, device: FakeDevice, clock: Clock
+) -> None:
+    # R-ACTIVITY-2
+    other = FakeDevice(down=frozenset({30, 42}))
+    source.add(2, other)
+    device.down = frozenset({30})
+    device.reads.append(packet((KEY, 30, 1)))
+    assert observe(source) == (True, True)
+    for down in ([42], [42, 31], [31], []):
+        other.down = frozenset[int](down)
+        clock.now += 0.25
+        assert observe(source) == (True, True)
+        clock.now += 0.25
+        assert observe(source) == (False, True)
+    device.down = frozenset()
+    clock.now += 0.25
+    assert observe(source) == (True, False)
+
+
+def test_queued_events_are_applied_before_checking_holds(
+    source: EvdevPhysicalInput, device: FakeDevice, clock: Clock
+) -> None:
+    # R-ACTIVITY-2
+    device.reads += [packet((KEY, 30, 1)), packet((KEY, 31, 1))]
+    device.down = frozenset({31})
+    clock.now += 0.25
+    assert observe(source) == (True, True)
+    device.reads.append(packet((KEY, 31, 0)))
+    assert observe(source) == (True, False)
+
+
+def test_checking_holds_keeps_motion(
+    source: EvdevPhysicalInput, device: FakeDevice, clock: Clock
+) -> None:
+    # R-ACTIVITY-2
+    device.down = frozenset({BTN_LEFT})
+    data = packet((REL, 0, 2), ms=1100)
+    device.reads += [packet((KEY, BTN_LEFT, 1), (REL, 0, 3), ms=1000), data[:24]]
+    clock.now += 0.25
+    assert observe(source) == (True, True)
+    device.reads.append(data[24:])
+    assert observe(source) == (True, True)
+
+
 def test_tools_near_a_tablet_are_not_input() -> None:
     device = FakeDevice(down=frozenset({BTN_TOOL_PEN}))
-    source = EvdevPhysicalInput()
+    source = EvdevPhysicalInput(clock=Clock())
     source.add(1, device, x=TABLET_X, y=TABLET_Y)
     device.reads.append(packet((KEY, BTN_TOOL_FINGER, 1)))
     assert observe(source) == (False, False)
@@ -173,7 +268,7 @@ def test_jitter_does_not_count(source: EvdevPhysicalInput, device: FakeDevice) -
 def test_absolute_motion_is_scaled_to_the_device() -> None:
     # R-ACTIVITY-2
     device = FakeDevice()
-    source = EvdevPhysicalInput()
+    source = EvdevPhysicalInput(clock=Clock())
     source.add(1, device, x=TABLET_X, y=TABLET_Y)
     assert moves(
         source,
@@ -192,7 +287,7 @@ def test_absolute_motion_is_scaled_to_the_device() -> None:
 def test_a_device_can_report_both_kinds_of_motion() -> None:
     # R-ACTIVITY-2
     device = FakeDevice()
-    source = EvdevPhysicalInput()
+    source = EvdevPhysicalInput(clock=Clock())
     source.add(1, device, x=TABLET_X, y=TABLET_Y)
     assert moves(
         source, device, [packet((REL, 0, 4)), packet((ABS, 0, 9010), ms=10)]
@@ -275,14 +370,62 @@ def test_unreadable_held_keys_make_input_unavailable(
     device.down = None
     device.reads.append(packet((SYN, DROPPED, 0)))
     assert isinstance(source.read(), Unavailable)
-    unreadable = EvdevPhysicalInput()
+    unreadable = EvdevPhysicalInput(clock=Clock())
     unreadable.add(1, device)
     assert isinstance(unreadable.read(), Unavailable)
 
 
+def test_held_keys_that_become_unreadable_make_input_unavailable(
+    source: EvdevPhysicalInput, device: FakeDevice, clock: Clock
+) -> None:
+    # R-ACTIVITY-3
+    device.reads.append(packet((KEY, 30, 1)))
+    assert observe(source) == (True, True)
+    device.down = None
+    clock.now += 0.25
+    assert isinstance(source.read(), Unavailable)
+
+
+@pytest.mark.parametrize(
+    "flood",
+    [
+        packet((MSC, 4, 7)),
+        packet((KEY, 30, 1), (KEY, 30, 0)),
+        packet((SYN, DROPPED, 0)),
+    ],
+)
+def test_a_flood_of_events_makes_input_unavailable(
+    source: EvdevPhysicalInput, clock: Clock, flood: bytes
+) -> None:
+    # R-ACTIVITY-3
+    flooding = SlowDevice(clock=clock, seconds=0.125, flood=flood)
+    source.add(2, flooding)
+    start = clock.now
+    lost = source.read()
+    assert isinstance(lost, Unavailable)
+    assert clock.now - start == 1.125
+    # It stays unavailable without reading again.
+    flooding.flood = b""
+    assert source.read() is lost
+    assert clock.now - start == 1.125
+
+
+def test_reading_all_devices_takes_at_most_1_second(
+    source: EvdevPhysicalInput, clock: Clock
+) -> None:
+    # R-ACTIVITY-3: no single device takes long.
+    for device_id in range(2, 6):
+        source.add(device_id, SlowDevice(clock=clock, seconds=0.25))
+    assert observe(source) == (False, False)
+    # The limit applies to each read, not to all of them.
+    assert observe(source) == (False, False)
+    source.add(6, SlowDevice(clock=clock, seconds=0.25))
+    assert isinstance(source.read(), Unavailable)
+
+
 def test_no_devices_make_input_unavailable(source: EvdevPhysicalInput) -> None:
     # R-ACTIVITY-3
-    assert isinstance(EvdevPhysicalInput().read(), Unavailable)
+    assert isinstance(EvdevPhysicalInput(clock=Clock()).read(), Unavailable)
     source.remove(1)
     assert isinstance(source.read(), Unavailable)
 
@@ -293,7 +436,7 @@ def test_samples_and_reasons_never_show_devices_keys_or_positions(
     # R-ACTIVITY-4
     caplog.set_level(0)
     device = FakeDevice()
-    source = EvdevPhysicalInput()
+    source = EvdevPhysicalInput(clock=Clock())
     source.add(7654, device, x=TABLET_X, y=TABLET_Y)
     device.reads.append(packet((KEY, 30, 1), (ABS, 0, 4321)))
     sample = source.read()

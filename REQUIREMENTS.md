@@ -729,18 +729,25 @@ eligible processes.
   1/1920 of a device's width or 1/1080 of its height for absolute motion.
   Touching a touchscreen or touchpad, or a tablet with a pen, counts as holding
   a button. Keys and buttons already held when framewisp starts observing a
-  device count as held, until they are released or the device is removed.
+  device count as held, until they are released or the device is removed. While a
+  device holds any, framewisp checks every 250 ms which ones it still holds, and
+  any change counts as physical input.
 
   Rationale: As on Xorg (R-TAKEOVER-9), a nudged desk or a jittery sensor is not
-  the user taking back the desktop, but a deliberate touch is.
+  the user taking back the desktop, but a deliberate touch is. A program that
+  grabs a device, such as a key remapper, can hide a release, which would
+  otherwise block actions until the device is removed.
 
 - **R-ACTIVITY-3** [test] When framewisp fails to read a Linux input device it
-  observes, or has none to read, it reports physical input as unavailable from
-  then on, never as idle. Input the kernel dropped counts as physical input, and
-  framewisp then reads again which keys and buttons are held.
+  observes, has none to read, or takes over 1 second to read them all, it reports
+  physical input as unavailable from then on, never as idle. Input the kernel
+  dropped counts as physical input, and framewisp then reads again which keys and
+  buttons are held.
 
   Rationale: As on Xorg (R-TAKEOVER-10), treating a blind spot as idle would let
   actions run over the user, and a missed release would block actions forever.
+  Waiting longer, such as for a device that never stops sending events, would
+  hold up the user's controls.
 
 - **R-ACTIVITY-4** [test] Observing Linux input devices passes on only whether
   input occurred and whether a key or button is held, or that physical input is

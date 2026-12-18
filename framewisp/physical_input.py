@@ -176,6 +176,10 @@ class PhysicalInputTracker:
     def held(self) -> bool:
         return any(self._held.values())
 
+    def held_by(self, device_id: int) -> frozenset[tuple[Pressable, int]]:
+        """Return what one device holds, for its source only."""
+        return frozenset(self._held.get(device_id, ()))
+
     def apply(self, event: DeviceEvent) -> bool:
         """Apply an event; return whether it is physical input."""
         if isinstance(event, ScreenResized):
