@@ -501,6 +501,7 @@ import weakref
 from pathlib import Path
 import framewisp.attach as attach
 import framewisp.desktop_capture as desktop_capture
+import framewisp.login_watch as login_watch
 from framewisp.portal import DesktopPortal
 from framewisp.physical_input import InputSample, Unavailable
 from framewisp.takeover import ActionGate
@@ -526,6 +527,12 @@ class Gate(ActionGate):
     def __init__(self):
         super().__init__(physical_input=PhysicalInput() if (root / 'physical-input').exists() else None)
         Gate.active = self
+    def resume(self):
+        super().resume()
+        (root / 'resumed').touch()
+        if (root / 'stop-on-resume').exists():
+            # A stop queued while actions resume, as a lock can be.
+            GLib.idle_add(Portal.active().stop.set)
     def admit(self):
         check = super().admit()
         with (root / 'admitted').open('a') as out:
@@ -535,6 +542,9 @@ attach.ActionGate = Gate
 test_bus = Gio.TestDBus.new(Gio.TestDBusFlags.NONE)
 test_bus.up()
 root = Path(sys.argv[1])
+if (root / 'no-login-timers').exists():
+    # Leave only signals and direct checks to notice the user leaving.
+    login_watch.STATE_INTERVAL = login_watch.LOCK_FILE_INTERVAL = 3_600_000
 class Portal:
     def __init__(self, stop):
         Portal.active = weakref.ref(self)
@@ -555,6 +565,9 @@ class Portal:
                 raise self.interruption('Stopped while waiting for desktop permission.')
         if (root / 'no-size').exists():
             self.size = None
+        if (root / 'stop-on-approval').exists():
+            # A stop queued while the portal answers, as a lock can be.
+            GLib.idle_add(self.stop.set)
     interruption = DesktopPortal.interruption
     connection_closed = DesktopPortal.connection_closed
     def input(self, method, signature, *values):
@@ -798,6 +811,8 @@ def wait_file(path: Path) -> None:
 def private_xdg_runtime_dir(monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     with tempfile.TemporaryDirectory(prefix="fw-attach-", dir="/tmp") as directory:
         monkeypatch.setenv("XDG_RUNTIME_DIR", directory)
+        # Never watch the developer's real login session.
+        monkeypatch.setenv("DBUS_SYSTEM_BUS_ADDRESS", f"unix:path={directory}/no-bus")
         # Never send X11 releases to the developer's real display.
         monkeypatch.setenv("XDG_SESSION_TYPE", "wayland")
         monkeypatch.setenv("WAYLAND_DISPLAY", "framewisp-test-unused")

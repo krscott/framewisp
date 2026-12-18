@@ -27,7 +27,7 @@ import socket
 import struct
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 from gi.repository import Gio, GLib
 
@@ -51,6 +51,8 @@ class LoginSession:
     """What logind reports about one login session."""
 
     id: str
+    # Its object path on logind's bus.
+    path: str
     uid: int
     seat: str
     type: str
@@ -77,6 +79,13 @@ class InServiceManager:
 
 
 Placement = InLoginSession | InServiceManager
+# Why a login session's user cannot be at its desktop now.
+Away = Literal["ended", "inactive", "locked"]
+AWAY_REASONS: dict[Away, str] = {
+    "ended": "the login session has ended; start the client from the current desktop",
+    "inactive": "the login session is not the active one on its seat",
+    "locked": "the login session is locked",
+}
 
 
 @dataclass(frozen=True)
@@ -121,7 +130,7 @@ def check_peer(
             return Ineligible(
                 "the peer process has exited or is in another PID namespace"
             )
-        placement = _place(bus, pid)
+        placement = place(bus, pid)
         if _pidfd_pid(pidfd) != pid:
             return Ineligible("the peer process exited during the check")
     except OSError as error:
@@ -135,10 +144,22 @@ def check_peer(
 
 def decide(uid: int, placement: Placement) -> Eligible | Ineligible:
     """Decide for a peer running as `uid` where logind placed its process."""
-    if isinstance(placement, InLoginSession):
-        return _judge(uid, placement.login_session)
-    if placement.uid != uid:
+    if isinstance(placement, InServiceManager) and placement.uid != uid:
         return Ineligible("the peer runs as another user than its service manager")
+    login = served_login(placement)
+    if isinstance(login, Ineligible):
+        return login
+    return _judge(uid, login)
+
+
+def served_login(placement: Placement) -> LoginSession | Ineligible:
+    """Return the login session whose desktop a process at `placement` serves.
+
+    A process in the service manager serves its user's only graphical login
+    session that has not ended.
+    """
+    if isinstance(placement, InLoginSession):
+        return placement.login_session
     graphical = [
         login
         for login in placement.login_sessions
@@ -146,10 +167,19 @@ def decide(uid: int, placement: Placement) -> Eligible | Ineligible:
     ]
     if len(graphical) != 1:
         return Ineligible(
-            "cannot tell which desktop the peer serves: its user has "
+            "cannot tell which desktop the process serves: its user has "
             f"{len(graphical)} graphical login sessions"
         )
-    return _judge(uid, graphical[0])
+    return graphical[0]
+
+
+def away(state: str, locked: bool) -> Away | None:
+    """Why the user of a login session with this State and LockedHint is away."""
+    if state == "closing":
+        return "ended"
+    if state != "active":
+        return "inactive"
+    return "locked" if locked else None
 
 
 def _judge(uid: int, login: LoginSession) -> Eligible | Ineligible:
@@ -163,14 +193,9 @@ def _judge(uid: int, login: LoginSession) -> Eligible | Ineligible:
         return Ineligible("the login session has no seat")
     if login.type not in GRAPHICAL:
         return Ineligible("the login session has no graphical desktop")
-    if login.state == "closing":
-        return Ineligible(
-            "the login session has ended; start the client from the current desktop"
-        )
-    if login.state != "active":
-        return Ineligible("the login session is not the active one on its seat")
-    if login.locked:
-        return Ineligible("the login session is locked")
+    reason = away(login.state, login.locked)
+    if reason is not None:
+        return Ineligible(AWAY_REASONS[reason])
     return Eligible(uid=uid, login_session=login.id, seat=login.seat)
 
 
@@ -186,7 +211,8 @@ class _Incomplete(Exception):
     """logind left out a property or gave it an unexpected type."""
 
 
-def _place(bus: Gio.DBusConnection | None, pid: int) -> Placement | Ineligible:
+def place(bus: Gio.DBusConnection | None, pid: int) -> Placement | Ineligible:
+    """Ask logind on `bus`, by default the system bus, where process `pid` runs."""
     try:
         if bus is None:
             bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
@@ -206,9 +232,9 @@ def _place(bus: Gio.DBusConnection | None, pid: int) -> Placement | Ineligible:
             if Gio.dbus_error_get_remote_error(error) != f"{LOGIND}.NoUserForPID":
                 raise
             return Ineligible(
-                "the peer process is in no login session or user's service manager"
+                "the process is in no login session or user's service manager"
             )
-        user = _properties(bus, path, USER)
+        user = get_all(bus, path, USER)
         logins = tuple(
             _login_session(bus, login) for _, login in _value(user, "Sessions", "a(so)")
         )
@@ -239,9 +265,10 @@ def _bus_pid(bus: Gio.DBusConnection) -> int:
 
 
 def _login_session(bus: Gio.DBusConnection, path: str) -> LoginSession:
-    properties = _properties(bus, path, SESSION)
+    properties = get_all(bus, path, SESSION)
     return LoginSession(
         id=_value(properties, "Id", "s"),
+        path=path,
         uid=_value(properties, "User", "(uo)")[0],
         seat=_value(properties, "Seat", "(so)")[0],
         type=_value(properties, "Type", "s"),
@@ -268,7 +295,8 @@ def _lookup(bus: Gio.DBusConnection, method: str, pid: int) -> str:
     return str(path)
 
 
-def _properties(bus: Gio.DBusConnection, path: str, interface: str) -> GLib.Variant:
+def get_all(bus: Gio.DBusConnection, path: str, interface: str) -> GLib.Variant:
+    """Return the properties logind gives for `interface` at `path`."""
     return bus.call_sync(
         LOGIND,
         path,

@@ -48,6 +48,7 @@ from framewisp.desktop_capture import (
 )
 from framewisp.input_log import input_error
 from framewisp.keys import physical_keys
+from framewisp.login_watch import LoginSessionWatch, Unwatched, watch_login_session
 from framewisp.portal import DesktopPortal, dispatch_events
 from framewisp.recovery import refuse_unrecovered_session, session_lock
 from framewisp.release_guard import (
@@ -614,6 +615,7 @@ def _share_desktop(
     kind: DesktopKind = "attached" if teaching is None else "teaching"
     metadata_path = session_dir / "session.json"
     wrote_metadata = False
+    watch: LoginSessionWatch | None = None
     capture_descriptor: int | None = None
     shared = False
     # Why a started share ended, for the summary printed when it stops.
@@ -811,6 +813,22 @@ def _share_desktop(
         with lock_desktop() as directory:
             try:
                 session_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+                # The desktop directory is in the validated XDG_RUNTIME_DIR.
+                login = watch_login_session(stop, directory.parent)
+                if isinstance(login, Unwatched):
+                    watch = login.sleep
+                    unseen = (
+                        "Locking the screen, switching users or sleeping"
+                        if watch is None
+                        else "Locking the screen or switching users"
+                    )
+                    print(
+                        f"{unseen} will not stop this desktop share: {login.reason}.",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+                else:
+                    watch = login
                 with (
                     socket.socket(socket.AF_UNIX) as listener,
                     socket.socket(socket.AF_UNIX) as emergency,
@@ -852,12 +870,21 @@ def _share_desktop(
                         shared = True
                         if teaching is not None:
                             capture_descriptor = portal.capture_fd()
+                        # A stop that arrived while the portal answered, such
+                        # as a lock, ends the share before a lesson begins or
+                        # actions resume. COSMIC's lock file, a login session
+                        # that is closing and the loss of logind send no event,
+                        # so also check for them.
+                        dispatch_events()
+                        if watch is not None:
+                            watch.check()
+                        if stop.is_set():
+                            raise portal.interruption("Stopped while starting.")
+                        if teaching is not None:
                             teaching.start(
                                 f"pipewiresrc fd={capture_descriptor} path={portal.node}"
                             )
-                        if stop.is_set():
-                            raise portal.interruption("Stopped while starting.")
-                        if teaching is None:
+                        else:
                             # Physical input during approval is not a takeover.
                             # The indicator then starts by showing the
                             # resumption.
@@ -867,9 +894,11 @@ def _share_desktop(
                         )
                         if teaching is None:
                             # Resuming and building the indicator read the
-                            # source, which can take a while. Check before
+                            # source, which can take a while. Check for its
+                            # loss and for a stop, such as a lock, before
                             # registering the indicator.
                             check_observing()
+                            dispatch_events()
                             if stop.is_set():
                                 raise portal.interruption("Stopped while starting.")
                         try:
@@ -988,6 +1017,10 @@ def _share_desktop(
             portal.close()
         if control is not None:
             control.close()
+        if watch is not None:
+            watch.close()
+            if watch.left is not None:
+                reasons.insert(0, watch.left)
         if capture_descriptor is not None:
             os.close(capture_descriptor)
         for sig, handler in previous.items():

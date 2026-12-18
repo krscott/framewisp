@@ -33,9 +33,19 @@ from framewisp.activity_access import (
     decide,
 )
 
+
+def session_path(id: str) -> str:
+    return f"{MANAGER_PATH}/session/_3{id}"
+
+
+def user_path(uid: int) -> str:
+    return f"{MANAGER_PATH}/user/_{uid}"
+
+
 UID = os.getuid()
 DESKTOP = LoginSession(
     id="3",
+    path=session_path("3"),
     uid=UID,
     seat="seat0",
     type="wayland",
@@ -45,10 +55,15 @@ DESKTOP = LoginSession(
     locked=False,
 )
 SERVICE_MANAGER = replace(
-    DESKTOP, id="1", seat="", type="unspecified", session_class="manager"
+    DESKTOP,
+    id="1",
+    path=session_path("1"),
+    seat="",
+    type="unspecified",
+    session_class="manager",
 )
-SSH = replace(DESKTOP, id="4", seat="", type="tty", remote=True)
-OTHER_SEAT = replace(DESKTOP, id="5", seat="seat1")
+SSH = replace(DESKTOP, id="4", path=session_path("4"), seat="", type="tty", remote=True)
+OTHER_SEAT = replace(DESKTOP, id="5", path=session_path("5"), seat="seat1")
 
 
 # R-ACTIVITY-1
@@ -60,7 +75,9 @@ OTHER_SEAT = replace(DESKTOP, id="5", seat="seat1")
         InServiceManager(UID, (DESKTOP, replace(OTHER_SEAT, state="closing"))),
         # A text console on the same or another seat serves no desktop.
         InServiceManager(UID, (DESKTOP, replace(OTHER_SEAT, type="tty"))),
-        InServiceManager(UID, (DESKTOP, replace(DESKTOP, id="6", type="tty"))),
+        InServiceManager(
+            UID, (DESKTOP, replace(DESKTOP, id="6", path=session_path("6"), type="tty"))
+        ),
     ],
 )
 def test_eligible(placement: Placement) -> None:
@@ -97,7 +114,11 @@ class FakeLogind:
     # Which session or user each PID is in.
     session_pids: dict[int, str] = field(default_factory=dict[int, str])
     user_pids: dict[int, int] = field(default_factory=dict[int, int])
+    # The login session of every other PID, if any.
+    elsewhere: str | None = None
     on_lookup: Callable[[], None] = lambda: None
+    # The connection it serves on, for emitting signals.
+    bus: Gio.DBusConnection | None = None
 
     def register(self, bus: Gio.DBusConnection) -> None:
         node = Gio.DBusNodeInfo.new_for_xml(f"""<node>
@@ -125,11 +146,10 @@ class FakeLogind:
             </interface>
             </node>""")
         manager, session, user = node.interfaces
+        self.bus = bus
         bus.register_object(MANAGER_PATH, manager, self.method, None, None)
         for item in self.sessions:
-            bus.register_object(
-                session_path(item.id), session, None, self.property, None
-            )
+            bus.register_object(item.path, session, None, self.property, None)
         bus.register_object(user_path(UID), user, None, self.property, None)
 
     def method(
@@ -146,6 +166,8 @@ class FakeLogind:
         self.on_lookup()
         if method == "GetSessionByPID" and pid in self.session_pids:
             found = session_path(self.session_pids[pid])
+        elif method == "GetSessionByPID" and self.elsewhere is not None:
+            found = session_path(self.elsewhere)
         elif method == "GetUserByPID" and pid in self.user_pids:
             found = user_path(self.user_pids[pid])
         else:
@@ -158,12 +180,12 @@ class FakeLogind:
         self, bus: Gio.DBusConnection, sender: str, path: str, interface: str, name: str
     ) -> GLib.Variant:
         if interface == USER:
-            sessions = [(item.id, session_path(item.id)) for item in self.sessions]
+            sessions = [(item.id, item.path) for item in self.sessions]
             return {
                 "UID": GLib.Variant("u", UID),
                 "Sessions": GLib.Variant("a(so)", sessions),
             }[name]
-        item = next(item for item in self.sessions if session_path(item.id) == path)
+        item = next(item for item in self.sessions if item.path == path)
         seat_path = f"{MANAGER_PATH}/seat/{item.seat}" if item.seat else "/"
         return {
             "Id": GLib.Variant("s", item.id),
@@ -177,14 +199,6 @@ class FakeLogind:
         }[name]
 
 
-def session_path(id: str) -> str:
-    return f"{MANAGER_PATH}/session/_3{id}"
-
-
-def user_path(uid: int) -> str:
-    return f"{MANAGER_PATH}/user/_{uid}"
-
-
 FLAGS = (
     Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT
     | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION
@@ -193,6 +207,13 @@ FLAGS = (
 
 @pytest.fixture
 def address(tmp_path: Path) -> Iterator[str]:
+    with system_bus(tmp_path) as address:
+        yield address
+
+
+@contextmanager
+def system_bus(tmp_path: Path) -> Generator[str]:
+    """Run a private bus with the system bus's type, and give its address."""
     config = tmp_path / "bus.conf"
     config.write_text(
         "<busconfig><type>system</type><listen>unix:tmpdir=/tmp</listen>"
