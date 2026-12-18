@@ -523,9 +523,17 @@ class PhysicalInput:
             PhysicalInput.held = {'press': True, 'release': False}.get(path.read_text(), PhysicalInput.held)
             path.unlink()
         return InputSample(time.monotonic(), active, PhysicalInput.held)
+    def close(self):
+        (root / 'source-closed').touch()
+original_observe_desktop = attach.observe_desktop
+def observe_desktop(watch):
+    assert (root / 'approve').exists()
+    (root / 'observing').touch()
+    return PhysicalInput() if (root / 'physical-input').exists() else original_observe_desktop(watch)
+attach.observe_desktop = observe_desktop
 class Gate(ActionGate):
     def __init__(self):
-        super().__init__(physical_input=PhysicalInput() if (root / 'physical-input').exists() else None)
+        super().__init__()
         Gate.active = self
     def resume(self):
         super().resume()
@@ -542,9 +550,33 @@ attach.ActionGate = Gate
 test_bus = Gio.TestDBus.new(Gio.TestDBusFlags.NONE)
 test_bus.up()
 root = Path(sys.argv[1])
+if (root / 'xvfb').exists():
+    # $DISPLAY is a private Xvfb. GTestDBus hid it from child processes.
+    os.putenv('DISPLAY', os.environ['DISPLAY'])
 if (root / 'no-login-timers').exists():
     # Leave only signals and direct checks to notice the user leaving.
     login_watch.STATE_INTERVAL = login_watch.LOCK_FILE_INTERVAL = 3_600_000
+def inject(method, values):
+    # Send input to $DISPLAY through XTEST, as GNOME's portal does on Xorg.
+    from Xlib import X, display
+    from Xlib.ext import xtest
+    global xdisplay
+    if xdisplay is None:
+        xdisplay = display.Display()
+    if method == 'NotifyPointerMotionAbsolute':
+        _, x, y = values
+        xtest.fake_input(xdisplay, X.MotionNotify, x=round(x), y=round(y))
+    elif method == 'NotifyPointerButton':
+        kind = X.ButtonPress if values[1] else X.ButtonRelease
+        xtest.fake_input(xdisplay, kind, {272: 1, 274: 2, 273: 3}[values[0]])
+    elif method == 'NotifyPointerAxisDiscrete':
+        for kind in (X.ButtonPress, X.ButtonRelease):
+            xtest.fake_input(xdisplay, kind, 5 if values[1] > 0 else 4)
+    else:
+        code = values[0] + 8 if method == 'NotifyKeyboardKeycode' else xdisplay.keysym_to_keycode(values[0])
+        xtest.fake_input(xdisplay, X.KeyPress if values[1] else X.KeyRelease, code)
+    xdisplay.sync()
+xdisplay = None
 class Portal:
     def __init__(self, stop):
         Portal.active = weakref.ref(self)
@@ -574,6 +606,8 @@ class Portal:
         global pending_signal
         with (root / 'events').open('a') as out:
             out.write(repr((method, values)) + '\\n')
+        if (root / 'xvfb').exists():
+            inject(method, values)
         if (root / 'block-input').exists():
             (root / 'block-input').unlink()
             (root / 'blocking').touch()
@@ -1006,6 +1040,8 @@ def test_teaching_runner_records_notes_rejects_input_and_finalizes(
     assert runner.stdout is not None
     read_terminal(runner.stdout.fileno(), b"Teaching session ready:")
     assert (tmp_path / "lesson/frames/000000.png").exists()
+    # R-TAKEOVER-14
+    assert not (tmp_path / "observing").exists()
     session_dir = tmp_path / "session"
     note = subprocess.run(
         [
@@ -2238,6 +2274,8 @@ def test_terminal_names_stop_methods_before_confirmation(
     assert b"framewisp --stop-sharing" in printed
     assert b"Ctrl+C" in printed
     assert b"continuously view" in printed and b"keep frames" in printed
+    # Only GNOME on Xorg observes physical input.
+    assert b"watches this desktop" not in printed
     assert not (tmp_path / "waiting").exists()
 
 
@@ -2353,7 +2391,7 @@ def test_terminal_enter_suspends_and_resumes_actions(
     # Enter typed while the user approves the share is not a request.
     os.write(master, b"\n")
     (tmp_path / "approve").touch()
-    read_terminal(master, b'choose "Suspend actions"')
+    read_terminal(master, b"Actions enabled")
     client = Client(tmp_path / "session")
     assert blocked_state(client) is None
     os.write(master, b"\n")
@@ -2444,7 +2482,8 @@ def test_terminal_enter_cancels_a_resumption() -> None:
             active = False
             return sample
 
-    gate = ActionGate(lambda: now, Source())
+    gate = ActionGate(lambda: now)
+    gate.start_observing(Source())
     gate.resume()
     gate.suspend()
     master, slave = pty.openpty()
@@ -2483,7 +2522,7 @@ def test_terminal_enter_during_a_pause_suspends_actions(
     # share starts.
     os.write(master, b"\x13")
     (tmp_path / "approve").touch()
-    read_terminal(master, b'choose "Suspend actions"')
+    read_terminal(master, b"Actions enabled")
     transition(tmp_path, "hold")
     read_terminal(master, b"Actions paused")
     os.write(master, b"\n")
@@ -3285,6 +3324,7 @@ def test_losing_physical_input_ends_the_share(
     stderr = runner.stderr.read()
     assert "Physical input can no longer be observed" in stderr
     assert "The simulated source stopped." in stderr
+    assert (tmp_path / "source-closed").exists()
 
 
 # R-ATTACH-12, R-TAKEOVER-4
@@ -3329,6 +3369,7 @@ def test_physical_input_lost_while_starting_never_announces_the_share(
     assert runner.wait(timeout=5) == 1
     assert "Attached:" not in runner.stdout.read()
     assert "Physical input can no longer be observed" in runner.stderr.read()
+    assert (tmp_path / "source-closed").exists()
 
 
 # R-ATTACH-11, R-TAKEOVER-12
@@ -3358,3 +3399,4 @@ def test_terminal_enter_cancels_a_resumption_in_the_runner(
     assert blocked_state(Client(tmp_path / "session")) == "suspended"
     process.send_signal(signal.SIGINT)
     assert process.wait(timeout=5) == 0
+    assert (tmp_path / "source-closed").exists()

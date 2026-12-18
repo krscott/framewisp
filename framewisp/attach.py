@@ -46,9 +46,11 @@ from framewisp.desktop_capture import (
     CaptureError,
     save_screenshot,
 )
+from framewisp.desktop_input import gnome_xorg, observe_desktop
 from framewisp.input_log import input_error
 from framewisp.keys import physical_keys
 from framewisp.login_watch import LoginSessionWatch, Unwatched, watch_login_session
+from framewisp.physical_input import Unavailable
 from framewisp.portal import DesktopPortal, dispatch_events
 from framewisp.recovery import refuse_unrecovered_session, session_lock
 from framewisp.release_guard import (
@@ -61,6 +63,7 @@ from framewisp.stream_server import StreamServer
 from framewisp.takeover import PAUSE_IDLE, ActionGate, ActionStateName, Blocked
 from framewisp.teaching import Teaching
 from framewisp.tray import UNAVAILABLE, SharingIndicator
+from framewisp.xorg_physical_input import XorgPhysicalInput
 
 
 class InputParameters(TypedDict, total=False):
@@ -411,11 +414,19 @@ ANNOUNCEMENTS: dict[ActionStateName, str] = {
         'on an empty line, or choose "Resume actions" in the sharing indicator.'
     ),
     "resuming": (
-        "Actions resuming: they are enabled once you stop using the desktop for "
-        f'{QUIET:g} second. Press Enter here or choose "Suspend actions" in the '
-        "sharing indicator to suspend them."
+        "Actions resuming: they are enabled once you release every key and button "
+        f"and stop using the desktop for {QUIET:g} second. Press Enter here or choose "
+        '"Suspend actions" in the sharing indicator to suspend them.'
     ),
 }
+
+
+# Printed before `Attached:` when physical input cannot pause actions.
+UNOBSERVED = (
+    "Your own keyboard, mouse and touch input will not pause agent actions. Once "
+    'attached, press Enter here or choose "Suspend actions" in the sharing indicator '
+    "before you use the desktop yourself. Reason: {}"
+)
 
 
 class TerminalControl:
@@ -543,6 +554,15 @@ def attach_session(
             "Ctrl+C here also stops sharing. Stop sharing before detaching from tmux or screen.",
             flush=True,
         )
+        if gnome_xorg():
+            print(
+                "While sharing, framewisp watches this desktop for your own keyboard, mouse and touch input\n"
+                "and pauses agent actions while you use it. It does not log which keys or buttons you use,\n"
+                "or where you point. It ignores slow pointer motion and input sent by programs, such as\n"
+                "on-screen keyboards. This does not replace the stop shortcuts above. If it cannot watch,\n"
+                "this terminal says so before it says Attached.",
+                flush=True,
+            )
     if x11_desktop():
         print(
             "This is an X11 desktop: programs running as you can already read the desktop display\n"
@@ -616,6 +636,9 @@ def _share_desktop(
     metadata_path = session_dir / "session.json"
     wrote_metadata = False
     watch: LoginSessionWatch | None = None
+    physical_input: XorgPhysicalInput | None = None
+    # Why an attached session does not observe physical input.
+    unobserved: str | None = None
     capture_descriptor: int | None = None
     shared = False
     # Why a started share ended, for the summary printed when it stops.
@@ -885,6 +908,14 @@ def _share_desktop(
                                 f"pipewiresrc fd={capture_descriptor} path={portal.node}"
                             )
                         else:
+                            # Open it only now: during approval nothing would
+                            # read it, and the input would pile up.
+                            opened = observe_desktop(watch)
+                            if isinstance(opened, Unavailable):
+                                unobserved = opened.reason
+                            else:
+                                physical_input = opened
+                                gate.start_observing(physical_input)
                             # Physical input during approval is not a takeover.
                             # The indicator then starts by showing the
                             # resumption.
@@ -893,8 +924,8 @@ def _share_desktop(
                             portal.bus, stop, gate if teaching is None else None
                         )
                         if teaching is None:
-                            # Resuming and building the indicator read the
-                            # source, which can take a while. Check for its
+                            # Opening the source, resuming and building the
+                            # indicator can take a while. Check for its
                             # loss and for a stop, such as a lock, before
                             # registering the indicator.
                             check_observing()
@@ -912,6 +943,13 @@ def _share_desktop(
                         if teaching is None:
                             if terminal is not None:
                                 control = TerminalControl(terminal, gate)
+                            # Only now can Ctrl+S not block this output.
+                            if unobserved is not None:
+                                print(
+                                    UNOBSERVED.format(unobserved),
+                                    file=sys.stderr,
+                                    flush=True,
+                                )
                             announce_ready()
                         while not stop.wait(0.02):
                             check_terminal()
@@ -1017,6 +1055,10 @@ def _share_desktop(
             portal.close()
         if control is not None:
             control.close()
+        if physical_input is not None:
+            # A command's thread may still be reading it.
+            gate.stop_observing()
+            physical_input.close()
         if watch is not None:
             watch.close()
             if watch.left is not None:

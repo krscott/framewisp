@@ -112,6 +112,20 @@ def check_peer(
     `bus` defaults to the system bus. Eligibility holds at the time of the
     check; the caller must check again when login sessions change.
     """
+    placement = place_peer(sock, bus)
+    if isinstance(placement, Ineligible):
+        return placement
+    _, uid, _ = struct.unpack(
+        "iII", sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12)
+    )
+    return decide(uid, placement)
+
+
+def place_peer(
+    sock: socket.socket, bus: Gio.DBusConnection | None = None
+) -> Placement | Ineligible:
+    """Ask logind on `bus`, by default the system bus, where the process at the
+    other end of `sock` runs."""
     if sock.family != socket.AF_UNIX:
         return Ineligible("the peer is not connected through a local Unix socket")
     if SO_PEERPIDFD is None:
@@ -122,9 +136,6 @@ def check_peer(
         hint = " (needs Linux 6.5 or later)" if error.errno == errno.ENOPROTOOPT else ""
         return Ineligible(f"cannot identify the peer process: {error.strerror}{hint}")
     try:
-        _, uid, _ = struct.unpack(
-            "iII", sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12)
-        )
         pid = _pidfd_pid(pidfd)
         if pid <= 0:
             return Ineligible(
@@ -137,9 +148,7 @@ def check_peer(
         return Ineligible(f"cannot identify the peer process: {error.strerror}")
     finally:
         os.close(pidfd)
-    if isinstance(placement, Ineligible):
-        return placement
-    return decide(uid, placement)
+    return placement
 
 
 def decide(uid: int, placement: Placement) -> Eligible | Ineligible:

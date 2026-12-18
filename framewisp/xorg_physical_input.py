@@ -8,9 +8,10 @@ counts. Xwayland sees only input sent to its own clients, so it is refused.
 """
 
 import select
+import socket
 import struct
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from typing import Any
 
 from Xlib import X
@@ -39,9 +40,10 @@ from framewisp.physical_input import (
 
 # Raw touch events need XInput 2.2; raw events carry their source since 2.1.
 XI_VERSION = (2, 2)
-# Seconds that `open`, once connected, or one `read` may take in total. Callers
-# hold up the user's controls meanwhile, but a server that is only slow, such as
-# while it probes a new monitor, must not end observation.
+# Seconds that one `read` may take in total, or that `open`, once connected, may
+# wait for the server before and again after its `refusal` check. Callers hold up
+# the user's controls meanwhile, but a server that is only slow, such as while it
+# probes a new monitor, must not end observation.
 READ_TIMEOUT = 1.0
 
 _DEVICE_CHANGED = 1
@@ -252,9 +254,16 @@ class XorgPhysicalInput:
         connection.set_error_handler(self._failed)
 
     @classmethod
-    def open(cls, name: str | None = None) -> "XorgPhysicalInput | Unavailable":
+    def open(
+        cls,
+        name: str | None = None,
+        *,
+        refusal: Callable[[socket.socket], str | None] = lambda _server: None,
+    ) -> "XorgPhysicalInput | Unavailable":
         """Start observing the display `name`, or $DISPLAY.
 
+        `refusal` gets the connection to the X server before any input is
+        requested on it, and returns why not to observe that server, or None.
         Input held before this call counts as held; a touch that began
         before it counts once it moves or ends.
         """
@@ -263,6 +272,11 @@ class XorgPhysicalInput:
         except (xerror.DisplayError, xerror.ConnectionClosedError, OSError) as error:
             return Unavailable(f"Could not connect to the X display: {error}")
         try:
+            refused = refusal(connection.socket)
+            if refused is not None:
+                _close(connection)
+                return Unavailable(refused)
+            connection.restart_deadline()
             opcode = _xinput_opcode(connection)
             if isinstance(opcode, Unavailable):
                 _close(connection)

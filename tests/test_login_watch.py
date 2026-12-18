@@ -557,6 +557,8 @@ def test_leaving_without_a_signal_before_approval_never_starts_the_session(
     assert runner.returncode == 0, stderr
     assert f"Stopped sharing: {reason.format(runtime=runtime_dir)}" in stderr
     assert "Attached:" not in stdout
+    # Nor does it observe physical input.
+    assert not (tmp_path / "observing").exists()
     assert not (tmp_path / "resumed").exists()
     assert not (tmp_path / "lesson").exists()
 
@@ -592,6 +594,7 @@ def test_stop_queued_while_starting_never_starts_the_session(
 ) -> None:
     monkeypatch.setenv("DBUS_SYSTEM_BUS_ADDRESS", f"unix:path={tmp_path}/no-bus")
     (tmp_path / queued).touch()
+    (tmp_path / "physical-input").touch()
     runner = start_runner(tmp_path, teaching)
     try:
         wait_file(tmp_path / "waiting")
@@ -605,5 +608,9 @@ def test_stop_queued_while_starting_never_starts_the_session(
     assert stdout.endswith(
         "Stopped sharing. Your apps and desktop are still running.\n"
     )
+    # Physical input is observed only to resume actions, and never after.
+    observed = queued == "stop-on-resume"
+    assert (tmp_path / "observing").exists() == observed
+    assert (tmp_path / "source-closed").exists() == observed
     assert "Attached:" not in stdout
     assert not (tmp_path / "lesson").exists()

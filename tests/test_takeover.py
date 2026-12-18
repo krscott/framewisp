@@ -3,6 +3,7 @@
 import json
 import math
 from dataclasses import asdict
+from threading import Event, Thread
 
 import pytest
 
@@ -314,7 +315,8 @@ class Source:
 def enabled(clock: Clock, source: Source) -> ActionGate:
     """A gate whose share started a quiet second ago, as the attached runner
     starts it."""
-    gate = ActionGate(clock, source)
+    gate = ActionGate(clock)
+    gate.start_observing(source)
     gate.resume()
     clock.now += QUIET
     assert gate.state() == "enabled"
@@ -325,7 +327,8 @@ def test_actions_start_a_quiet_second_after_the_share_starts() -> None:
     # R-TAKEOVER-6, R-TAKEOVER-12
     clock = Clock()
     source = Source(clock)
-    gate = ActionGate(clock, source)
+    gate = ActionGate(clock)
+    gate.start_observing(source)
     early = gate.admit()
     assert gate.state() == "suspended"
     gate.resume()
@@ -347,7 +350,8 @@ def test_a_key_held_at_the_start_waits_for_its_release_and_a_quiet_second(
     # R-TAKEOVER-12
     clock = Clock()
     source = Source(clock, held=True)
-    gate = ActionGate(clock, source)
+    gate = ActionGate(clock)
+    gate.start_observing(source)
     gate.resume()
     assert gate.state() == "resuming"
     clock.now = 102.125
@@ -501,7 +505,8 @@ def test_unavailable_source_suspends_actions_for_good(start: str) -> None:
     if start == "enabled":
         gate = enabled(clock, source)
     else:
-        gate = ActionGate(clock, source)
+        gate = ActionGate(clock)
+        gate.start_observing(source)
         if start == "resuming":
             gate.resume()
     assert gate.state() == start
@@ -512,3 +517,48 @@ def test_unavailable_source_suspends_actions_for_good(start: str) -> None:
     gate.resume()
     clock.now += 10
     assert gate.state() == "suspended"
+
+
+def test_observing_blocks_actions_admitted_before_it() -> None:
+    # R-TAKEOVER-12: a client can connect while the user approves the share.
+    clock = Clock()
+    gate = ActionGate(clock)
+    early = gate.admit()
+    gate.start_observing(Source(clock))
+    gate.resume()
+    clock.now += QUIET
+    assert gate.state() == "enabled"
+    assert early() == Blocked("enabled", 0.0)
+
+
+def test_stopping_observation_waits_for_a_read_and_ends_reading() -> None:
+    clock = Clock()
+    reading, finish = Event(), Event()
+
+    class Slow(Source):
+        reads = 0
+
+        def read(self) -> InputSample | Unavailable:
+            self.reads += 1
+            if self.reads > 1:
+                reading.set()
+                assert finish.wait(5)
+            return super().read()
+
+    source = Slow(clock)
+    gate = ActionGate(clock)
+    gate.start_observing(source)
+    gate.resume()
+    checking = Thread(target=gate.state, daemon=True)
+    stopping = Thread(target=gate.stop_observing, daemon=True)
+    checking.start()
+    assert reading.wait(5)
+    stopping.start()
+    stopping.join(timeout=0.1)
+    assert stopping.is_alive()
+    finish.set()
+    stopping.join(timeout=5)
+    assert not stopping.is_alive()
+    gate.resume()
+    assert gate.state() == "suspended"
+    assert source.reads == 2

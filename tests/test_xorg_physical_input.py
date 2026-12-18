@@ -412,7 +412,8 @@ def test_stalled_server_blocks_actions_without_hanging_controls(
     stall: Callable[[float], None],
 ) -> None:
     with opened() as source:
-        gate = ActionGate(physical_input=source)
+        gate = ActionGate()
+        gate.start_observing(source)
         gate.resume()
         deadline = time.monotonic() + 10
         while gate.state() != "enabled":

@@ -489,10 +489,13 @@ investigate or ask; never invent a rationale.
   the desktop.
 
 - **R-ATTACH-5** [test] Before the user confirms, `attach` explains continuous
-  viewing and names `framewisp --stop-sharing` and Ctrl+C as ways to stop.
+  viewing and names `framewisp --stop-sharing` and Ctrl+C as ways to stop. On
+  GNOME on Xorg, it also explains that framewisp watches for physical input
+  (R-TAKEOVER-14) and that this does not replace the ways to stop.
 
   Rationale: The user needs to know how to end the desktop share before
-  granting it, whether or not a sharing indicator appears.
+  granting it, whether or not a sharing indicator appears, and must consent to
+  being watched.
 
 - **R-ATTACH-6** [manual: On each supported desktop, allow the sharing
   indicator if the desktop requires it, then run `attach`. Check that the
@@ -577,11 +580,6 @@ investigate or ask; never invent a rationale.
   absence does not show that the desktop is unlocked.
 
 ## Takeovers (TAKEOVER)
-
-TODO: No desktop share observes physical input yet, so tests give attached
-sessions simulated physical input and check the Xorg physical input detector on
-its own. Remove this note when an attached session receives activity reports
-from a detector and its tests cover each requirement.
 
 - **R-TAKEOVER-1** [test] Physical input while actions are enabled is a
   takeover, which pauses the attached session's actions or, under
@@ -698,6 +696,18 @@ from a detector and its tests cover each requirement.
 
   Rationale: Without observation, the user's input would no longer pause
   actions (R-TAKEOVER-10), and the user may not notice.
+
+- **R-TAKEOVER-14** [test] An attached session observes physical input only on
+  GNOME on Xorg, only from the X server that runs in the login session whose
+  desktop it shares (R-ATTACH-13), and only from when the user approves the
+  share until it ends. When it cannot, the share still starts: before
+  `Attached:`, the terminal says that physical input will not pause actions,
+  why, and how to suspend them. Teaching sessions never observe physical input.
+
+  Rationale: `DISPLAY` can name another X server, such as a nested or forwarded
+  one. Watching it would reveal input the user did not agree to share, and
+  would miss input on the desktop that actions reach. A user who cannot rely on
+  pauses must learn it before an agent can act.
 
 ## Activity reports (ACTIVITY)
 

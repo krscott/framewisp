@@ -2,14 +2,15 @@
 
 ## Xorg
 
-TODO: No desktop share observes physical input yet, and no live GNOME Xorg
-desktop has been checked. Remove this note when an attached session on GNOME
-Xorg applies takeovers from it and has been checked there.
+TODO: No live GNOME Xorg desktop has been checked, including whether its portal
+sends actions through XTEST devices. Remove this note when the
+[live checks](#live-checks) have passed there. Until then, do not rely on
+pauses instead of the emergency shortcuts.
 
 `framewisp.xorg_physical_input` reduces an Xorg display's input to samples
 that say only whether physical input occurred and whether a key, button or
 touch is held (R-TAKEOVER-9 to R-TAKEOVER-11). They are not activity reports:
-an attached session is to receive only the reports that `framewisp.activity`
+an attached session receives only the reports that `framewisp.activity`
 coalesces from them (R-TAKEOVER-8). The detector runs as an ordinary X client,
 without root access or extra permissions.
 
@@ -22,6 +23,13 @@ buttons each device already holds. It ignores devices with the server's
 Each read waits for the X server to answer, so it covers all input handled
 before it. If a read takes longer than 1 second, physical input becomes
 unavailable (R-TAKEOVER-10).
+
+`framewisp.desktop_input` opens the detector once the user has approved an
+attached session (R-TAKEOVER-14). Before asking the X server for input, it
+checks that logind places the server's process in the login session being
+shared. An X server started by a display manager outside that login session, or
+from a terminal in the user's service manager, is refused. The check needs
+Linux 6.5 or later.
 
 ### Limitations
 
@@ -44,6 +52,48 @@ unavailable (R-TAKEOVER-10).
   of fast pointer motion without a read.
 - Xwayland and other displays without XInput 2.2 report physical input as
   unavailable.
+
+### Live checks
+
+Run these yourself on a GNOME Xorg desktop, with a physical keyboard and mouse
+and a scratch text editor on the shared monitor. Never automate user consent.
+Record the GNOME, portal and framewisp versions with the results.
+
+1. Configure and test both emergency stop shortcuts described in the README.
+   In a terminal on the desktop, check that `XDG_SESSION_TYPE` is `x11` and
+   `XDG_CURRENT_DESKTOP` includes `GNOME`.
+2. Run `framewisp SESSION attach`. Confirm the instructions explain that
+   framewisp watches for your input. Type ATTACH and approve one monitor while
+   holding Shift. Confirm the terminal does not say that your input "will not
+   pause agent actions", that it prints `Attached:`, and that actions stay
+   resuming until a second after you release Shift.
+3. Find the XTEST devices with `xinput list`. In another terminal, run
+   `xinput test-xi2 --root > events.txt`, which records everything typed until
+   you stop it, so type nothing private. Without touching any device, run from
+   a third terminal, each after `sleep 5`: `framewisp SESSION move`, `click`,
+   `scroll`, `drag`, `type` and `key`. Stop the recording, confirm that every
+   raw event's source device is an XTEST device, then delete `events.txt`.
+4. Confirm that none of the commands in step 3 paused actions. If one did, stop:
+   the portal does not send that input through an XTEST device.
+5. Start `sleep 5; framewisp SESSION drag 100 100 600 400 --duration 20` and let
+   go of all devices. During the drag, move the mouse. Confirm the drag is
+   cancelled, its button is released and the terminal announces a pause that
+   ends 5 seconds after you stop. Repeat with a key press, a click, a scroll,
+   and a touchpad or touchscreen if there is one. Wait a minute between tries,
+   since the third takeover within a minute suspends actions.
+6. Hold a key for 15 seconds. Confirm actions become suspended. Resume them with
+   Enter in the attach terminal, then with the sharing indicator. Confirm that
+   neither gesture starts a pause.
+7. During a drag, press each emergency stop shortcut. Confirm the share ends.
+   On a new share, lock the screen. Confirm that also ends the share, and that
+   the attach command exits each time.
+8. Run `DISPLAY=:99 framewisp SESSION attach` against a nested server, such as
+   `Xephyr :99`. If attach starts, confirm it says before `Attached:` that your
+   input will not pause actions, and that Enter suspends them.
+
+When all pass, update the GNOME (Xorg) row in
+[sharing indicator verification](sharing-indicator.md) and remove the TODO
+above.
 
 ## Linux input devices
 

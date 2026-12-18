@@ -249,7 +249,8 @@ def test_indicator_offers_to_suspend_a_resumption(
     buses: tuple[Gio.DBusConnection, Gio.DBusConnection],
 ) -> None:
     item_bus, _client = buses
-    gate = ActionGate(physical_input=HeldKey())
+    gate = ActionGate()
+    gate.start_observing(HeldKey())
     gate.resume()
     assert gate.state() == "resuming"
     indicator = SharingIndicator(item_bus, Event(), gate)
