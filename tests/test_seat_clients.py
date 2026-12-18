@@ -175,13 +175,15 @@ def test_slow_check_does_not_delay_other_clients(service: SimulatedService) -> N
 
 
 def test_disconnecting_closes_devices_and_frees_the_seat(
-    service: SimulatedService,
+    service: SimulatedService, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # R-ACTIVITY-7
+    monkeypatch.setattr(seat_clients, "INTERVAL", 2 * WAIT)
     reports, ended, devices = service.attach()
+    reads = devices.reads
     reports.close()
     assert ended.result(WAIT) == "The client ended the connection."
-    assert devices.closed.is_set()
+    assert devices.closed.is_set() and devices.reads == reads
     service.attach()
     assert len(service.opened) == 2
 
@@ -266,7 +268,11 @@ def test_access_lost_while_connecting_opens_no_devices(
 ) -> None:
     # R-ACTIVITY-1
     _, ended = service.connect(ACCESS, Ineligible("the login session is locked"))
-    assert ended.result(WAIT) == "The client's access changed while it connected."
+    assert ended.result(WAIT) == "the login session is locked"
+    _, ended = service.connect(ACCESS, OTHER_SEAT)
+    assert (
+        ended.result(WAIT) == "The client's login session changed while it connected."
+    )
     assert not service.opened
     service.attach()
 

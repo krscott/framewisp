@@ -8,10 +8,12 @@ Nothing uses this yet. Its caller must:
 
 - Accept the connections, and limit how many it serves at once. Each one takes a
   thread while it is checked, even if it is then refused.
-- Call `revoke` whenever the seat's client might no longer pass `check_peer`, or
-  the caller can no longer tell. Its login session may be locked, switched away
-  or ended, or its user may start another graphical one. `serve` checks access
-  only when a connection starts.
+- Call `revoke` whenever the seat's client might no longer pass `check_peer`. Its
+  login session may be locked, switched away or ended, or its user may start
+  another graphical one. `serve` checks access only when a connection starts.
+- Make `check` refuse every client while it could not tell when to call `revoke`,
+  and then revoke the seats' clients. `revoke` alone does not affect a connection
+  that is still being checked.
 """
 
 import math
@@ -85,8 +87,11 @@ class SeatClients:
                 if not claimed:
                     return "The seat already has a client."
                 # `revoke` could not find this connection before it had the seat.
-                if self._check(sock) != access:
-                    return "The client's access changed while it connected."
+                current = self._check(sock)
+                if isinstance(current, Ineligible):
+                    return current.reason
+                if current != access:
+                    return "The client's login session changed while it connected."
                 if _hung_up(sock):
                     return "The connection ended before the client was served."
                 source = self._open_source(access.seat)
@@ -148,13 +153,15 @@ def _report(sock: socket.socket, source: SeatSource) -> str:
         # Observe at least every INTERVAL, as another program's grab can hide the
         # release of a held key, which makes nothing readable.
         events = ready.poll(math.ceil(min(remaining, INTERVAL) * 1000))
-        sample = reports.observe()
-        if isinstance(sample, Unavailable):
-            return sample.reason
-        # Any event counts, so that `answer` notices a hangup or error.
+        # Any event counts, so that `answer` notices a hangup or error. It observes
+        # only for a request, so a client that is gone ends observation at once.
         if any(fd == sock.fileno() for fd, _ in events):
             reason = answer(sock, reports)
             if reason is not None:
                 return reason
             deadline = time.monotonic() + IDLE_TIMEOUT
+        elif time.monotonic() < deadline:
+            sample = reports.observe()
+            if isinstance(sample, Unavailable):
+                return sample.reason
     return f"The client did not ask for reports for {IDLE_TIMEOUT:g} s."

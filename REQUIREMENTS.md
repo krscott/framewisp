@@ -804,7 +804,7 @@ only to eligible processes.
 
 - **R-ACTIVITY-8** [test] The activity service ends the connection of a client
   that has not asked for activity reports for 30 seconds, whether or not there
-  was input.
+  was input and however many reports are unread (R-ACTIVITY-7).
 
   Rationale: A stuck runner must not keep a seat from the next one, but a runner
   that pauses briefly must not lose its desktop share. Ending the connection
