@@ -410,3 +410,25 @@ def test_locked_login_session_never_asks_for_permission(
     assert runner.returncode == 1
     assert "Could not share the desktop: Your login session is locked." in stderr
     assert not (tmp_path / "waiting").exists()
+
+
+# R-ATTACH-13
+def test_stop_queued_during_approval_starts_no_lesson(
+    runtime_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("DBUS_SYSTEM_BUS_ADDRESS", f"unix:path={tmp_path}/no-bus")
+    (tmp_path / "stop-on-capture").touch()
+    runner = start_runner(tmp_path, True)
+    try:
+        wait_file(tmp_path / "waiting")
+        (tmp_path / "approve").touch()
+        stdout, stderr = runner.communicate(timeout=5)
+    finally:
+        if runner.poll() is None:
+            runner.kill()
+        runner.wait(timeout=5)
+    assert runner.returncode == 0, stderr
+    assert stdout.endswith(
+        "Stopped sharing. Your apps and desktop are still running.\n"
+    )
+    assert not (tmp_path / "lesson").exists()

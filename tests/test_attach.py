@@ -561,6 +561,9 @@ class Portal:
             # Include the values, as a real portal error might.
             raise RuntimeError(f'injected portal failure: {values!r}')
     def capture_fd(self):
+        if (root / 'stop-on-capture').exists():
+            # A stop queued while the portal answers, as a lock can be.
+            GLib.idle_add(self.stop.set)
         return os.open('/dev/null', os.O_RDONLY)
     def close(self):
         if not self.closed:

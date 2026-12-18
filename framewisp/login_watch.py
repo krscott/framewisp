@@ -211,14 +211,14 @@ def watch_login_session(
     watch = LoginSessionWatch(stop, bus, login.path, lock_file)
     # The bus registers the watch's subscriptions before it routes this later
     # call to logind, so no change after the read goes unnoticed.
+    # The login session may be the terminal's or the desktop's.
+    refusals: dict[Away, str] = {
+        "ended": f"Login session {login.id} has ended; {ELSEWHERE}",
+        "inactive": f"Login session {login.id} is not the active one on its "
+        f"seat; {ELSEWHERE}",
+        "locked": AWAY["locked"],
+    }
     try:
-        # The login session may be the terminal's or the desktop's.
-        refusals: dict[Away, str] = {
-            "ended": f"Login session {login.id} has ended; {ELSEWHERE}",
-            "inactive": f"Login session {login.id} is not the active one on its "
-            f"seat; {ELSEWHERE}",
-            "locked": AWAY["locked"],
-        }
         reason = _check(get_all(bus, login.path, SESSION), refusals)
     except GLib.Error as error:
         reason = f"Cannot check your login session for locks: {error.message}"
