@@ -74,6 +74,8 @@ class SimulatedService:
         self.access: dict[socket.socket, list[Eligible | Ineligible]] = {}
         # Called during each check, after it has decided.
         self.checked: Callable[[], None] = lambda: None
+        # Called while opening a seat's devices.
+        self.opening: Callable[[], None] = lambda: None
         self.unavailable: Unavailable | None = None
         # The devices opened so far and their seats, oldest first.
         self.opened: list[tuple[str, SimulatedDevices]] = []
@@ -88,6 +90,7 @@ class SimulatedService:
     def _open(self, seat: str) -> SimulatedDevices | Unavailable:
         if self.unavailable is not None:
             return self.unavailable
+        self.opening()
         self.opened.append((seat, SimulatedDevices()))
         return self.opened[-1][1]
 
@@ -285,6 +288,24 @@ def test_revocation_during_the_last_check_opens_no_devices(
     _, ended = service.connect()
     assert ended.result(WAIT) == "The connection ended before the client was served."
     assert not service.opened
+
+
+def test_request_queued_before_revocation_is_not_served(
+    service: SimulatedService,
+) -> None:
+    # R-ACTIVITY-1, R-ACTIVITY-7
+    requested = Event()
+
+    def revoke() -> None:
+        assert requested.wait(WAIT)
+        service.clients.revoke(ACCESS.seat)
+
+    service.opening = revoke
+    client, ended = service.connect()
+    client.send(b"\x01")
+    requested.set()
+    assert ended.result(WAIT) == "The client ended the connection."
+    assert service.opened[0][1].closed.is_set()
 
 
 @pytest.mark.parametrize("active", [False, True])

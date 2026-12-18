@@ -11,9 +11,9 @@ Nothing uses this yet. Its caller must:
 - Call `revoke` whenever the seat's client might no longer pass `check_peer`. Its
   login session may be locked, switched away or ended, or its user may start
   another graphical one. `serve` checks access only when a connection starts.
-- Make `check` refuse every client while it could not tell when to call `revoke`,
-  and then revoke the seats' clients. `revoke` alone does not affect a connection
-  that is still being checked.
+- While it cannot tell when to call `revoke`, make `check` refuse every client,
+  then revoke every seat's client. `revoke` alone misses a connection that does
+  not have its seat yet.
 """
 
 import math
@@ -153,8 +153,10 @@ def _report(sock: socket.socket, source: SeatSource) -> str:
         # Observe at least every INTERVAL, as another program's grab can hide the
         # release of a held key, which makes nothing readable.
         events = ready.poll(math.ceil(min(remaining, INTERVAL) * 1000))
-        # Any event counts, so that `answer` notices a hangup or error. It observes
-        # only for a request, so a client that is gone ends observation at once.
+        # Do not observe for a request that a client left behind.
+        if _hung_up(sock):
+            return "The client ended the connection."
+        # Any event counts, so that `answer` notices an error.
         if any(fd == sock.fileno() for fd, _ in events):
             reason = answer(sock, reports)
             if reason is not None:
