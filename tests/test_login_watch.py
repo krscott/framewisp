@@ -9,6 +9,7 @@ import sys
 import tempfile
 import time
 from collections.abc import Callable, Iterator
+from contextlib import ExitStack
 from dataclasses import replace
 from pathlib import Path
 from threading import Event
@@ -245,6 +246,8 @@ def test_an_earlier_stop_keeps_its_reason(address: str, tmp_path: Path) -> None:
             stop.set()
             emit(logind, session_path("3"), SESSION, "Lock")
             until(Event(), 0.2)
+            cosmic_lock(logind, tmp_path)
+            login.check()
         finally:
             login.close()
     assert login.left is None
@@ -346,6 +349,8 @@ def test_unknown_desktop_still_stops_for_sleep(
                 GLib.Variant("b", False),
             )
             assert not until(stop, 0.5)
+            result.sleep.check()
+            assert not stop.is_set()
             sleep(logind, tmp_path)
             assert until(stop)
         finally:
@@ -486,6 +491,53 @@ def test_leaving_stops_a_desktop_share(
     if teaching:
         lesson = json.loads((tmp_path / "lesson/lesson.json").read_text())
         assert lesson["status"] == "complete"
+
+
+# R-ATTACH-13
+@pytest.mark.parametrize("teaching", [False, True], ids=["attached", "teaching"])
+@pytest.mark.parametrize(
+    ("leave", "reason"),
+    [
+        (
+            cosmic_lock,
+            "Your login session is locked: {runtime}/cosmic-greeter-3.lock exists.",
+        ),
+        (close, "Your login session has ended."),
+        # logind exits.
+        (None, "Cannot check your login session for locks: "),
+    ],
+    ids=["cosmic", "closing", "lost-logind"],
+)
+def test_leaving_without_a_signal_before_approval_never_starts_the_session(
+    address: str,
+    runtime_dir: Path,
+    tmp_path: Path,
+    teaching: bool,
+    leave: Callable[[FakeLogind, Path], object] | None,
+    reason: str,
+) -> None:
+    (tmp_path / "no-login-timers").touch()
+    logind = FakeLogind((DESKTOP,), elsewhere="3")
+    with ExitStack() as services:
+        services.enter_context(serving(address, logind))
+        runner = start_runner(tmp_path, teaching)
+        try:
+            wait_file(tmp_path / "waiting")
+            if leave is None:
+                services.close()
+            else:
+                leave(logind, runtime_dir)
+            (tmp_path / "approve").touch()
+            stdout, stderr = runner.communicate(timeout=5)
+        finally:
+            if runner.poll() is None:
+                runner.kill()
+            runner.wait(timeout=5)
+    assert runner.returncode == 0, stderr
+    assert f"Stopped sharing: {reason.format(runtime=runtime_dir)}" in stderr
+    assert "Attached:" not in stdout
+    assert not (tmp_path / "resumed").exists()
+    assert not (tmp_path / "lesson").exists()
 
 
 # R-ATTACH-13

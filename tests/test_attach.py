@@ -501,6 +501,7 @@ import weakref
 from pathlib import Path
 import framewisp.attach as attach
 import framewisp.desktop_capture as desktop_capture
+import framewisp.login_watch as login_watch
 from framewisp.portal import DesktopPortal
 from framewisp.physical_input import InputSample, Unavailable
 from framewisp.takeover import ActionGate
@@ -528,6 +529,7 @@ class Gate(ActionGate):
         Gate.active = self
     def resume(self):
         super().resume()
+        (root / 'resumed').touch()
         if (root / 'stop-on-resume').exists():
             # A stop queued while actions resume, as a lock can be.
             GLib.idle_add(Portal.active().stop.set)
@@ -540,6 +542,9 @@ attach.ActionGate = Gate
 test_bus = Gio.TestDBus.new(Gio.TestDBusFlags.NONE)
 test_bus.up()
 root = Path(sys.argv[1])
+if (root / 'no-login-timers').exists():
+    # Leave only signals and direct checks to notice the user leaving.
+    login_watch.STATE_INTERVAL = login_watch.LOCK_FILE_INTERVAL = 3_600_000
 class Portal:
     def __init__(self, stop):
         Portal.active = weakref.ref(self)

@@ -71,6 +71,7 @@ class LoginSessionWatch:
     ) -> None:
         self.stop = stop
         self.bus = bus
+        self.session = session
         # Why the watch set `stop`.
         self.left: str | None = None
         self.closed = False
@@ -139,6 +140,14 @@ class LoginSessionWatch:
 
     def disconnected(self, *_args: object) -> None:
         self.leave("Lost the system bus, so framewisp can no longer hear from logind.")
+
+    def check(self) -> None:
+        """Check the watched login session now, not when the next timer is due."""
+        if self.session is None or self.stop.is_set():
+            return
+        reason = _away_now(self.bus, self.session, AWAY)
+        if reason is not None:
+            self.leave(reason)
 
     def check_lock_file(self, lock_file: Path) -> bool:
         if lock_file.exists():
@@ -231,8 +240,10 @@ def watch_login_session(
             bus,
             "the terminal's login session, such as an ssh login, has no desktop",
         )
-    lock_file = runtime_dir / f"cosmic-greeter-{login.id}.lock"
-    watch = LoginSessionWatch(stop, bus, WatchedSession(login.path, lock_file))
+    session = WatchedSession(
+        login.path, runtime_dir / f"cosmic-greeter-{login.id}.lock"
+    )
+    watch = LoginSessionWatch(stop, bus, session)
     # The bus registers the watch's subscriptions before it routes this later
     # call to logind, so no change after the read goes unnoticed.
     # The login session may be the terminal's or the desktop's.
@@ -242,12 +253,7 @@ def watch_login_session(
         f"seat; {ELSEWHERE}",
         "locked": AWAY["locked"],
     }
-    try:
-        reason = _check(get_all(bus, login.path, SESSION), refusals)
-    except GLib.Error as error:
-        reason = f"Cannot check your login session for locks: {error.message}"
-    if reason is None and lock_file.exists():
-        reason = LOCK_FILE.format(lock_file)
+    reason = _away_now(bus, session, refusals)
     if reason is not None:
         watch.close()
         raise RuntimeError(reason)
@@ -301,6 +307,20 @@ def _on(handle: Callable[[GLib.Variant], None]) -> Callable[..., None]:
         handle(parameters)
 
     return handler
+
+
+def _away_now(
+    bus: Gio.DBusConnection, session: WatchedSession, messages: dict[Away, str]
+) -> str | None:
+    """Return why the user is away from `session` or it cannot be checked, or
+    None while present. Block until logind answers or TIMEOUT passes."""
+    try:
+        reason = _check(get_all(bus, session.path, SESSION), messages)
+    except GLib.Error as error:
+        return f"Cannot check your login session for locks: {error.message}"
+    if reason is None and session.lock_file.exists():
+        return LOCK_FILE.format(session.lock_file)
+    return reason
 
 
 def _check(properties: GLib.Variant, messages: dict[Away, str]) -> str | None:

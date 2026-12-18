@@ -872,8 +872,13 @@ def _share_desktop(
                             capture_descriptor = portal.capture_fd()
                         # A stop that arrived while the portal answered, such
                         # as a lock, ends the share before a lesson begins or
-                        # actions resume.
+                        # actions resume. COSMIC's lock file and the loss of
+                        # logind send no event, so also check for them, then
+                        # dispatch what arrived while logind answered.
                         dispatch_events()
+                        if watch is not None:
+                            watch.check()
+                            dispatch_events()
                         if stop.is_set():
                             raise portal.interruption("Stopped while starting.")
                         if teaching is not None:
