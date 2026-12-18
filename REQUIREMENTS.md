@@ -552,6 +552,30 @@ investigate or ask; never invent a rationale.
   Rationale: The user must know whether the agent can act without inferring it
   from the agent's behaviour.
 
+- **R-ATTACH-13** [test] A desktop share stops, as a user stop does, when the
+  login session whose desktop it shares is asked to lock, is reported locked,
+  stops being the active one on its seat or ends, or when the computer prepares
+  to sleep. It does not start while that login session is reported locked,
+  inactive or ended, and stops once framewisp can no longer check it.
+  Framewisp places the share's runner as it places processes for activity
+  reports (R-ACTIVITY-1), except that the runner's own login session counts
+  unless it has neither a seat nor a graphical desktop, as for an ssh login.
+  When logind runs but cannot place the runner, the share still starts, the
+  terminal says that locking will not stop it, and preparing to sleep still
+  stops it, as does losing the system bus. When the system bus or logind is
+  unavailable, the share still starts and the terminal says that neither
+  locking nor sleeping will stop it. A login session also counts as locked while COSMIC's locker has
+  its lock file in the runtime directory.
+
+  Rationale: The user expects locking, switching users, logging out or sleeping
+  to hand nothing to an agent; returning needs fresh consent. Only the user's
+  own login session counts, so another user's lock does not end the share.
+  Sleep affects every login session, so it needs no placement.
+  Desktops started from a text login run in a login session that is not
+  graphical. Some desktops, such as COSMIC, do not report every lock to logind,
+  and framewisp cannot see those locks except through COSMIC's lock file, whose
+  absence does not show that the desktop is unlocked.
+
 ## Takeovers (TAKEOVER)
 
 TODO: No desktop share observes physical input yet, so tests give attached
