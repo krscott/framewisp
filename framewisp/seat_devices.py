@@ -1,7 +1,7 @@
 """Find the Linux input devices that carry the user's input at one seat (R-ACTIVITY-5).
 
 udev assigns each device to a seat and records what kind of device it is. This
-module follows both without opening a device; `seat_physical_input` does. The caller must already know that
+module follows both without opening a device. The caller must already know that
 it may observe the seat.
 
 Failures never say which device caused them, so that reasons reveal nothing

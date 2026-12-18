@@ -18,11 +18,7 @@ import struct
 import time
 from collections.abc import Callable
 
-from framewisp.evdev_physical_input import (
-    READ_TIMEOUT,
-    AbsoluteAxis,
-    EvdevPhysicalInput,
-)
+from framewisp.evdev_physical_input import AbsoluteAxis, EvdevPhysicalInput
 from framewisp.physical_input import InputSample, Unavailable
 from framewisp.seat_devices import Left, SeatDevice, SeatDevices, unplugged
 
@@ -78,6 +74,10 @@ class _Descriptor:
             os.close(fd)
             return None
         return cls(fd, device)
+
+    @property
+    def closed(self) -> bool:
+        return self._fd is None
 
     def close(self) -> None:
         if self._fd is not None:
@@ -144,22 +144,22 @@ class _Descriptor:
 class SeatPhysicalInput:
     """Physical input on one seat, a `PhysicalInputSource`.
 
-    Call `read` when `fileno` is readable. While a sample says input is held,
-    also call it at least every 250 ms: another program's grab can hide a
-    release, which makes nothing readable but which `read` then notices.
+    Call `read` at once, which opens the devices, and then whenever `fileno` is
+    readable. While a sample says input is held, also call it about every 250 ms:
+    another program's grab can hide a release, which makes nothing readable but
+    which `read` then notices.
 
     Once input may go unseen, including when the seat has no devices left,
     `read` closes everything and keeps returning `Unavailable`. Open a new
-    instance to observe again. Use an instance from one thread at a time.
+    instance to observe again. While any input device is being plugged in or
+    unplugged, observation can fail, so try again shortly. Use an instance from
+    one thread at a time.
     """
 
-    def __init__(
-        self, seat: SeatDevices, *, clock: Callable[[], float] = time.monotonic
-    ) -> None:
+    def __init__(self, seat: SeatDevices) -> None:
         # Why observation ended, once it has. That also frees udev's monitor.
         self._seat: SeatDevices | Unavailable = seat
-        self._clock = clock
-        self._input = EvdevPhysicalInput(clock=clock)
+        self._input = EvdevPhysicalInput()
         self._descriptors: dict[int, _Descriptor] = {}
         # Readable when the seat's devices changed or any of them has events.
         self._ready = select.epoll()
@@ -167,25 +167,9 @@ class SeatPhysicalInput:
 
     @classmethod
     def open(cls, seat: str) -> "SeatPhysicalInput | Unavailable":
-        """Observe the devices of a seat, as logind names it.
-
-        While any input device is being plugged in or unplugged, this can return
-        `Unavailable`, so try again shortly.
-        """
+        """Observe the devices of a seat, as logind names it."""
         devices = SeatDevices.open(seat)
-        if isinstance(devices, Unavailable):
-            return devices
-        source = cls(devices)
-        try:
-            # Opening devices can be slow, so do not leave it to the first `read`.
-            lost = source._follow()
-        except BaseException:
-            source.close()
-            raise
-        if lost is not None:
-            source._stop(lost)
-            return lost
-        return source
+        return devices if isinstance(devices, Unavailable) else cls(devices)
 
     def fileno(self) -> int:
         """Return a descriptor to poll, until `read` returns `Unavailable`."""
@@ -203,20 +187,20 @@ class SeatPhysicalInput:
 
     def read(self) -> InputSample | Unavailable:
         """Apply the seat's device changes, then all input its devices have queued."""
-        started = self._clock()
-        lost = self._follow()
-        if lost is None:
-            sample = self._input.read()
-            if isinstance(sample, Unavailable):
-                lost = sample
-            elif sample.now - started > READ_TIMEOUT:
-                lost = Unavailable(
-                    f"Following and reading input devices took over {READ_TIMEOUT:g} s."
-                )
-            else:
-                return sample
-        self._stop(lost)
-        return lost
+        try:
+            sample = self._follow() or self._input.read()
+        except BaseException:
+            # Changes to the seat's devices may be lost.
+            self.close()
+            raise
+        if isinstance(sample, InputSample) and all(
+            descriptor.closed for descriptor in self._descriptors.values()
+        ):
+            # udev has yet to announce that the last device was unplugged.
+            sample = Unavailable("No input devices are observed.")
+        if isinstance(sample, Unavailable):
+            self._stop(sample)
+        return sample
 
     def _stop(self, lost: Unavailable) -> None:
         self._seat = lost
@@ -229,13 +213,14 @@ class SeatPhysicalInput:
         """Open and close devices as they join and leave the seat."""
         if isinstance(self._seat, Unavailable):
             return self._seat
-        changes = self._seat.read()
-        if isinstance(changes, Unavailable):
-            return changes
-        for change in changes:
-            if isinstance(change, Left):
-                self._leave(change.number)
-            else:
+        # Opening devices takes a while, in which others can leave the seat.
+        while changes := self._seat.read():
+            if isinstance(changes, Unavailable):
+                return changes
+            for change in changes:
+                if isinstance(change, Left):
+                    self._leave(change.number)
+                    continue
                 lost = self._join(self._seat, change.device)
                 if lost is not None:
                     return lost

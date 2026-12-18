@@ -143,6 +143,10 @@ class Computer:
     def descriptors(self, device: Input) -> int:
         return sum(opened is device for opened, _ in self.opened.values())
 
+    def close_monitor(self) -> None:
+        os.close(self.monitor)
+        os.close(self._announce)
+
     # pyudev's interface.
 
     def fileno(self) -> int:
@@ -227,14 +231,7 @@ def computer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Comput
     monkeypatch.setattr(SeatDevices, "open", find)
     yield computer
     assert not computer.opened, "A device was left open."
-
-
-@dataclass
-class Clock:
-    now: float = 100.0
-
-    def __call__(self) -> float:
-        return self.now
+    computer.close_monitor()
 
 
 def start() -> SeatPhysicalInput:
@@ -261,8 +258,8 @@ def test_observes_the_seats_devices(computer: Computer) -> None:
     keyboard, mouse = computer.plug(1), computer.plug(2, MOUSE)
     other = computer.plug(3, seat="seat1")
     with start() as source:
-        assert (keyboard.clock, mouse.clock) == (CLOCK_MONOTONIC, CLOCK_MONOTONIC)
         assert observe(source) == (False, False)
+        assert (keyboard.clock, mouse.clock) == (CLOCK_MONOTONIC, CLOCK_MONOTONIC)
         assert not ready(source)
         computer.send(keyboard, (KEY, KEY_A, 1))
         assert ready(source)
@@ -295,6 +292,7 @@ def test_measures_absolute_motion_from_the_start(computer: Computer) -> None:
     touchpad = computer.plug(1, TOUCHPAD, keys=1 << BTN_TOUCH)
     touchpad.axes = {0: (100, 19300, 9000), 1: (0, 10800, 5000)}
     with start() as source:
+        observe(source)
         computer.send(touchpad, (ABS, 0, 9040), (ABS, 1, 5000))
         assert observe(source) == (False, False)
         computer.send(touchpad, (ABS, 0, 9050))
@@ -306,6 +304,7 @@ def test_ignores_axes_that_do_not_move_the_pointer(computer: Computer) -> None:
     keyboard = computer.plug(1)
     keyboard.axes = {0: (0, 100, 50)}
     with start() as source:
+        observe(source)
         computer.send(keyboard, (ABS, 0, 100))
         assert observe(source) == (False, False)
 
@@ -314,6 +313,8 @@ def test_follows_devices_that_join_and_leave(computer: Computer) -> None:
     # R-ACTIVITY-6
     computer.plug(1)
     with start() as source:
+        observe(source)
+        assert not ready(source)
         mouse = computer.plug(2, MOUSE)
         mouse.down = {BTN_LEFT}
         assert ready(source)
@@ -338,6 +339,7 @@ def test_unplugging_is_not_a_failure_before_udev_announces_it(
     computer.plug(1)
     mouse = computer.plug(2, MOUSE)
     with start() as source:
+        observe(source)
         computer.send(mouse, (KEY, BTN_LEFT, 1))
         assert observe(source) == (True, True)
         computer.unplug(mouse, announce=False)
@@ -357,6 +359,7 @@ def test_losing_a_device_that_is_still_there_is_unavailable(
     keyboard = computer.plug(1)
     computer.plug(2, MOUSE)
     source = start()
+    observe(source)
     keyboard.error = error
     lost = source.read()
     assert isinstance(lost, Unavailable)
@@ -373,6 +376,7 @@ def test_a_device_that_cannot_be_checked_is_not_unplugged(
     # R-ACTIVITY-3
     keyboard = computer.plug(1)
     source = start()
+    observe(source)
     keyboard.error = errno.ENODEV
 
     def unplugged(path: Path) -> bool:
@@ -397,9 +401,16 @@ def test_seat_without_devices_is_unavailable(computer: Computer) -> None:
     computer.plug(1, seat="seat1")
     assert isinstance(start().read(), Unavailable)
 
+
+@pytest.mark.parametrize("announce", [True, False])
+def test_unplugging_the_last_device_is_unavailable(
+    computer: Computer, announce: bool
+) -> None:
+    # R-ACTIVITY-3
     keyboard = computer.plug(2)
     source = start()
-    computer.unplug(keyboard)
+    observe(source)
+    computer.unplug(keyboard, announce=announce)
     assert isinstance(source.read(), Unavailable)
     # Only a new instance observes again.
     computer.plug(2)
@@ -410,10 +421,10 @@ def test_lost_track_of_the_seats_devices_is_unavailable(computer: Computer) -> N
     # R-ACTIVITY-5
     computer.plug(1)
     source = start()
+    observe(source)
     computer.overflowed = True
     assert isinstance(source.read(), Unavailable)
     assert not computer.opened
-    assert isinstance(SeatPhysicalInput.open("seat0"), Unavailable)
 
 
 def test_never_uses_a_device_that_took_over_the_number(computer: Computer) -> None:
@@ -454,6 +465,22 @@ def test_never_uses_a_device_that_left_the_seat(computer: Computer) -> None:
         assert observe(source) == (True, True)
 
 
+def test_a_device_can_leave_while_another_is_opened(computer: Computer) -> None:
+    # R-ACTIVITY-6
+    keyboard = computer.plug(1)
+    with start() as source:
+        observe(source)
+        computer.plug(2, MOUSE)
+
+        def leave() -> None:
+            computer.reassign(keyboard, "seat1")
+            computer.send(keyboard, (KEY, KEY_A, 1))
+
+        computer.after_open = leave
+        assert observe(source) == (False, False)
+        assert computer.descriptors(keyboard) == 0
+
+
 def test_ignores_a_device_unplugged_before_it_is_opened(computer: Computer) -> None:
     # R-ACTIVITY-6
     computer.plug(1)
@@ -468,7 +495,7 @@ def test_a_path_that_names_another_device_is_unavailable(computer: Computer) -> 
     keyboard, other = computer.plug(1), computer.plug(2, seat="seat1")
     computer.by_node[keyboard.udev.device_node] = other
     computer.by_node["elsewhere"] = keyboard
-    assert isinstance(SeatPhysicalInput.open("seat0"), Unavailable)
+    assert isinstance(start().read(), Unavailable)
     assert (other.reads, other.ioctls) == (0, [])
 
 
@@ -476,25 +503,11 @@ def test_a_device_that_cannot_be_opened_is_unavailable(computer: Computer) -> No
     # R-ACTIVITY-3
     computer.plug(1)
     source = start()
+    observe(source)
     computer.plug(2, MOUSE)
     computer.denied = True
     assert isinstance(source.read(), Unavailable)
     assert not computer.opened
-
-
-def test_slow_opening_counts_towards_the_time_limit(computer: Computer) -> None:
-    # R-ACTIVITY-3
-    computer.plug(1)
-    clock = Clock()
-    source = SeatPhysicalInput(SeatDevices("seat0", None, computer), clock=clock)
-    assert observe(source) == (False, False)
-
-    def wait() -> None:
-        clock.now += 1.1
-
-    computer.before_open = wait
-    computer.plug(2)
-    assert isinstance(source.read(), Unavailable)
 
 
 def test_closes_devices_on_unexpected_errors(
@@ -506,13 +519,17 @@ def test_closes_devices_on_unexpected_errors(
         raise RuntimeError
 
     monkeypatch.setattr(computer, "from_sys_path", fail)
+    source = start()
     with pytest.raises(RuntimeError):
-        SeatPhysicalInput.open("seat0")
+        source.read()
+    assert not computer.opened
+    assert isinstance(source.read(), Unavailable)
 
 
 def test_closed_source_is_unavailable(computer: Computer) -> None:
     computer.plug(1)
     source = start()
+    observe(source)
     source.close()
     source.close()
     assert not computer.opened

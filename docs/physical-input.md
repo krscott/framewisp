@@ -136,13 +136,13 @@ reading, then checks with udev that it is still the same device at the same seat
 before using it (R-ACTIVITY-6). Its caller must be allowed to open the seat's
 devices and must first check that it may observe the seat.
 
-The caller reads whenever the source's descriptor is readable. While input is
-held, it also reads at least every 250 ms, because a grab can hide the release.
+The caller reads once at the start, then whenever the source's descriptor is
+readable. While input is held, it also reads about every 250 ms, because a grab
+can hide the release.
 
-When the kernel drops events because they were
-read too slowly, the detector counts that as input and reads the held keys
-again. If reading all devices takes longer than 1 second, physical input becomes
-unavailable (R-ACTIVITY-3).
+When the kernel drops events because they were read too slowly, the detector
+counts that as input and reads the held keys again. If reading all devices takes
+longer than 1 second, physical input becomes unavailable (R-ACTIVITY-3).
 
 ### Limitations
 
@@ -161,8 +161,8 @@ unavailable (R-ACTIVITY-3).
 - A still finger on a touchscreen or touchpad that does not report `BTN_TOUCH`
   looks idle, so physical input is unavailable on a seat that has one. The same
   goes for a pen tablet.
-- Observation can fail to start while an input device is being plugged in or
-  unplugged, at any seat. The caller should try again shortly.
+- Observation can fail to start, or end, while an input device is being plugged in
+  or unplugged, at any seat. The caller should try again shortly.
 - A pen near its tablet counts only when it moves, touches or presses a button.
   Other axes than pointer position and wheels, such as joysticks, hats and touch
   rings, do not count.
