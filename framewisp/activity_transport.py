@@ -16,8 +16,9 @@ is up to the callers:
   close the connection once the peer may not (`activity_access.check_peer`).
   Answers must not wait for that check, since a late one ends observation.
 - Each connection needs its own `ReportSource`, which returns every report since
-  the connection began exactly once. `seat_reports.SeatReports` makes them, so
-  that further connections do not reveal when each input occurred.
+  the connection began exactly once. Make them all with one
+  `seat_reports.SeatReports` per seat, so that further connections do not reveal
+  when each input occurred.
 - The service must read devices as input arrives, not only when asked. Otherwise
   the time an answer takes would show whether input was waiting.
 """

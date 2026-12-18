@@ -787,15 +787,16 @@ only to eligible processes.
   otherwise look idle (R-ACTIVITY-3).
 
 - **R-ACTIVITY-7** [test] The activity service gives every client of a seat the
-  same activity reports, each at the same time, but none that came due before
-  the client connected. How often one client reads changes nothing for the
-  others, and a client with more than 64 unread reports gets no more. Whenever
-  the service starts observing a seat, that counts as an activity report under
-  R-TAKEOVER-8, so input in the next second is not reported at once.
+  same activity reports, with the same times, but none that came due before the
+  client connected. No client's reads take reports from another. A client with
+  more than 64 unread reports gets no more, and learns so only when it next asks
+  for them. Whenever the service starts observing a seat, that counts as an
+  activity report under R-TAKEOVER-8, so input in the next second is not
+  reported at once.
 
   Rationale: Further connections, or connecting again and again, must not reveal
-  the timing of individual keystrokes. A client that missed reports could take
-  the user for idle.
+  the timing of individual keystrokes, nor may cutting off a client as input
+  arrives. A client that missed reports could take the user for idle.
 
 ## Teaching and lessons (TEACH)
 

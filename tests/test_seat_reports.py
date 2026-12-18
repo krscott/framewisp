@@ -22,13 +22,11 @@ class SimulatedSeat:
         self.active = False
         self.held = False
         self.lost: Unavailable | None = None
-        self.reads = 0
 
     def clock(self) -> float:
         return self.now
 
     def read(self) -> InputSample | Unavailable:
-        self.reads += 1
         active, self.active = self.active, False
         return self.lost or InputSample(self.now, active, self.held)
 
@@ -114,7 +112,7 @@ def test_reconnecting_does_not_reveal_when_input_occurred(seat: SimulatedSeat) -
         seat.input(reports, 200 + offset)
         seat.now = 200.25
         samples.append(client.read())
-        client.end("The client ended the connection.")
+        reports.disconnect(client)
     assert samples == [ReportSample(200.25, (Report(200.25, False),), quiet=False)] * 2
 
 
@@ -142,21 +140,24 @@ def test_key_held_when_observing_starts_is_not_quiet(seat: SimulatedSeat) -> Non
     assert client.read() == ReportSample(102, (Report(100.25, True),), quiet=False)
 
 
-def test_client_with_too_many_unread_reports_is_lost(
-    seat: SimulatedSeat, reports: SeatReports
+@pytest.mark.parametrize("unread", [MAX_REPORTS, MAX_REPORTS + 1, 3 * MAX_REPORTS])
+def test_client_with_too_many_unread_reports_gets_no_more(
+    seat: SimulatedSeat, reports: SeatReports, unread: int
 ) -> None:
     # R-ACTIVITY-7
     slow, eager = connect(reports), connect(reports)
     seat.input(reports, 102)
-    for i in range(1, MAX_REPORTS + 1):
+    for i in range(1, unread):
         sample = eager.read()
         assert isinstance(sample, ReportSample) and len(sample.reports) == 1
-        assert slow.lost is None
         seat.input(reports, 102 + i / 4 - 0.125)
         seat.now = 102 + i / 4
-    reports.observe()
-    assert slow.lost == Unavailable("The client did not ask for reports often enough.")
-    assert slow.read() == slow.lost
+    last = slow.read()
+    if unread == MAX_REPORTS:
+        assert isinstance(last, ReportSample) and len(last.reports) == MAX_REPORTS
+    else:
+        lost = Unavailable("The client did not ask for reports often enough.")
+        assert [last, slow.read()] == [lost] * 2
     assert eager.read() == ReportSample(seat.now, (Report(seat.now, False),), False)
 
 
@@ -168,21 +169,17 @@ def test_losing_the_seat_ends_every_client(
     seat.input(reports, 102)
     lost = seat.lost = Unavailable("An input device could not be read.")
     assert first.read() == lost
-    assert second.lost == lost
     # A source that recovers has missed input.
     seat.lost = None
     assert [second.read(), reports.observe(), reports.connect()] == [lost] * 3
 
 
-def test_ended_client_no_longer_reads_the_seat(
+def test_other_clients_keep_their_reports_when_one_disconnects(
     seat: SimulatedSeat, reports: SeatReports
 ) -> None:
     client, other = connect(reports), connect(reports)
-    client.end("The client ended the connection.")
-    reads = seat.reads
-    assert client.read() == Unavailable("The client ended the connection.")
-    assert seat.reads == reads
     seat.input(reports, 102)
+    reports.disconnect(client)
     assert other.read() == ReportSample(102, (Report(102, False),), quiet=False)
 
 
@@ -199,7 +196,7 @@ def remotes(
             for sock in select(list(clients), [], [])[0]:
                 if answer(sock, clients[sock]) is not None:
                     sock.close()
-                    del clients[sock]
+                    reports.disconnect(clients.pop(sock))
 
     thread = Thread(target=serve)
     thread.start()
