@@ -39,8 +39,6 @@ _SYN_DROPPED = 3
 _X, _Y = 0, 1  # The same for relative and absolute axes.
 # REL_HWHEEL, REL_DIAL, REL_WHEEL and the high-resolution wheels.
 _SCROLL = frozenset({0x06, 0x07, 0x08, 0x0B, 0x0C})
-_ABS_MT_POSITION_X = 0x35
-_BTN_TOUCH = 0x14A
 # The BTN_TOOL codes say which tool is near or how many fingers touch. A pen
 # left lying on its tablet would hold one forever.
 _TOOLS = frozenset({*range(0x140, 0x149), 0x14D, 0x14E, 0x14F})
@@ -48,20 +46,28 @@ _TOOLS = frozenset({*range(0x140, 0x149), 0x14D, 0x14E, 0x14F})
 # Absolute axes are scaled as if each device covered a screen of this size,
 # since the desktop's real layout is unknown here.
 _SCREEN = (1920, 1080)
+# Absolute motion reaches the tracker as relative motion, so every device looks
+# the same to it.
+_DEVICE = Device(injected=False, x=Axis(), y=Axis(), scroll=_SCROLL)
 
 
 @dataclass(frozen=True)
-class Capabilities:
-    """The events a device can report."""
+class AbsoluteAxis:
+    """A pointer axis that reports positions, as EVIOCGABS describes it."""
 
-    # The codes of its keys and buttons.
-    keys: frozenset[int] = frozenset()
-    # Each absolute axis's maximum less its minimum, by axis code.
-    spans: dict[int, float] = field(default_factory=dict[int, float])
+    # Its maximum less its minimum.
+    span: float
+    position: float = field(repr=False)
 
 
 class EvdevDevice(Protocol):
-    """An open evdev device. Either method returns None if it fails."""
+    """An open evdev device.
+
+    Either method returns None if it fails, which ends observation. Reading an
+    unplugged device fails just as reading one the caller may no longer use.
+    Once an implementation has confirmed that its device was unplugged, it
+    returns b"" and no held keys until the device is removed.
+    """
 
     def read(self) -> bytes | None:
         """Return queued `struct input_event` records, or b"" if none are left,
@@ -79,8 +85,9 @@ class EvdevDevice(Protocol):
 @dataclass(slots=True)
 class _Observed:
     device: EvdevDevice = field(repr=False)
-    description: Device
-    # Pointer and scroll values since the last SYN_REPORT, by axis code.
+    # The absolute pointer axes at their latest positions, by axis code.
+    axes: dict[int, AbsoluteAxis]
+    # Motion and scrolling since the last SYN_REPORT, by relative axis code.
     moved: defaultdict[int, float] = field(
         default_factory=lambda: defaultdict[int, float](float), repr=False
     )
@@ -100,31 +107,26 @@ class EvdevPhysicalInput:
         self._lost: Unavailable | None = None
 
     def add(
-        self, device_id: int, device: EvdevDevice, capabilities: Capabilities
+        self,
+        device_id: int,
+        device: EvdevDevice,
+        *,
+        x: AbsoluteAxis | None = None,
+        y: AbsoluteAxis | None = None,
     ) -> None:
         """Observe a device under an id of the caller's choice.
 
-        Keys and buttons it already holds count as held.
+        Keys and buttons it already holds count as held. `x` and `y` are ABS_X
+        and ABS_Y if they move the pointer, unlike a joystick's or an
+        accelerometer's. A touchscreen or touchpad must report BTN_TOUCH, or a
+        still finger on it would look idle.
         """
-        spans = capabilities.spans
-        if _ABS_MT_POSITION_X in spans and _BTN_TOUCH not in capabilities.keys:
-            self._lose("A touch device does not report when it is touched.")
-            return
-        description = Device(
-            injected=False,
-            x=Axis(spans.get(_X)),
-            y=Axis(spans.get(_Y)),
-            scroll=_SCROLL,
-        )
-        self._devices[device_id] = _Observed(device, description)
+        axes = {code: axis for code, axis in ((_X, x), (_Y, y)) if axis is not None}
+        self._devices[device_id] = _Observed(device, axes)
         self._sync(device_id)
 
     def remove(self, device_id: int) -> None:
-        """Forget an unplugged device and what it holds.
-
-        A device that fails before it is removed ends observation, because
-        losing access to a device looks the same as unplugging it.
-        """
+        """Forget an unplugged device and what it holds."""
         self._devices.pop(device_id, None)
         self._tracker.apply(DeviceRemoved(device_id))
 
@@ -162,12 +164,11 @@ class EvdevPhysicalInput:
             return
         # Linux numbers keys, buttons and touch contact in one range of codes.
         keys = frozenset((Pressable.KEY, code) for code in held - _TOOLS)
-        self._tracker.apply(DeviceAdded(device_id, observed.description, keys))
+        self._tracker.apply(DeviceAdded(device_id, _DEVICE, keys))
 
     def _apply(self, device_id: int, data: bytes) -> bool:
         """Apply a device's events; return whether any is physical input."""
         observed = self._devices[device_id]
-        axes = (observed.description.x, observed.description.y)
         active = False
         for seconds, microseconds, kind, code, value in _EVENT.iter_unpack(data):
             if kind == _EV_SYN and code == _SYN_DROPPED:
@@ -181,26 +182,22 @@ class EvdevPhysicalInput:
                 observed.moved.clear()
                 active |= self._tracker.apply(moved)
             elif kind == _EV_KEY and code not in _TOOLS:
-                # Value 2 repeats a key that is already held.
-                if value == 1:
-                    active |= self._tracker.apply(
-                        Pressed(device_id, Pressable.KEY, code)
-                    )
-                elif value == 0:
+                # Value 2 repeats a key that is already held. Some devices
+                # report presses with other values than 1.
+                if value == 0:
                     active |= self._tracker.apply(
                         Released(device_id, Pressable.KEY, code)
                     )
-            elif kind == _EV_REL and code in _SCROLL:
+                elif value != 2:
+                    active |= self._tracker.apply(
+                        Pressed(device_id, Pressable.KEY, code)
+                    )
+            elif kind == _EV_REL and (code in _SCROLL or code in (_X, _Y)):
                 observed.moved[code] += value
-            elif kind in (_EV_REL, _EV_ABS) and code in (_X, _Y):
-                axis = axes[code]
-                relative = axis is not None and axis.span is None
-                if relative != (kind == _EV_REL):
-                    # The tracker follows one kind of motion per axis, so the
-                    # other kind counts at once.
-                    active = True
-                elif relative:
-                    observed.moved[code] += value
-                else:
-                    observed.moved[code] = value
+            elif kind == _EV_ABS and code in observed.axes:
+                axis = observed.axes[code]
+                # Without a range, count device units as they are.
+                scale = _SCREEN[code] / axis.span if axis.span > 0 else 1.0
+                observed.moved[code] += (value - axis.position) * scale
+                observed.axes[code] = AbsoluteAxis(axis.span, value)
         return active

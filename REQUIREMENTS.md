@@ -698,19 +698,19 @@ eligible processes.
   desktops, such as COSMIC, do not.
 
 - **R-ACTIVITY-2** [test] On a seat's Linux input devices, physical input is any
-  key or button press or release, scrolling, or pointer motion of 5 units from
-  one device within 250 ms. A unit is one count of relative motion, or 1/1920 of
-  a device's width or 1/1080 of its height for absolute motion. Touching a
-  touchscreen or touchpad, or a tablet with a pen, counts as holding a button.
-  Keys and buttons already held when framewisp starts observing a device count
-  as held, until they are released or the device is removed.
+  key or button press or release, turning a wheel, or pointer motion of 5 units
+  from one device within 250 ms. A unit is one count of relative motion, or
+  1/1920 of a device's width or 1/1080 of its height for absolute motion.
+  Touching a touchscreen or touchpad, or a tablet with a pen, counts as holding
+  a button. Keys and buttons already held when framewisp starts observing a
+  device count as held, until they are released or the device is removed.
 
   Rationale: As on Xorg (R-TAKEOVER-9), a nudged desk or a jittery sensor is not
   the user taking back the desktop, but a deliberate touch is.
 
-- **R-ACTIVITY-3** [test] When framewisp cannot observe every Linux input device
-  it was given, or has none, it reports physical input as unavailable from then
-  on, never as idle. Input the kernel dropped counts as physical input, and
+- **R-ACTIVITY-3** [test] When framewisp fails to read a Linux input device it
+  observes, or has none to read, it reports physical input as unavailable from
+  then on, never as idle. Input the kernel dropped counts as physical input, and
   framewisp then reads again which keys and buttons are held.
 
   Rationale: As on Xorg (R-TAKEOVER-10), treating a blind spot as idle would let

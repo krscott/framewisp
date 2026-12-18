@@ -53,14 +53,18 @@ held keys again.
 ### Limitations
 
 - A program that grabs a device, such as a key remapper, hides that device's
-  input, and the kernel does not say so. The caller must then also pass the
-  virtual device the program types through.
+  input, and the kernel does not say so. A key held at that moment counts as
+  held until the device is removed. The caller must handle grabbed devices and
+  also pass the virtual device the program types through.
 - Every device passed counts as physical, so the caller must leave out devices
   that replay software input.
+- Unplugging a device and losing access to it look the same when reading it. The
+  caller must confirm an unplug, or physical input becomes unavailable.
 - Relative motion is measured in device counts, so a high-resolution mouse
   counts after a shorter movement.
 - A finger or palm resting on a touchpad counts as a held button.
-- A touch device that does not report `BTN_TOUCH` makes physical input
-  unavailable, because a still finger on it would look idle.
+- A still finger on a touchscreen or touchpad that does not report `BTN_TOUCH`
+  looks idle, so the caller must not observe a seat that has one.
 - A pen near its tablet counts only when it moves, touches or presses a button.
-  Other axes than position and scrolling do not count.
+  Other axes than pointer position and wheels, such as joysticks, hats and touch
+  rings, do not count.
