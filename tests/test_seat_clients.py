@@ -321,7 +321,7 @@ def test_client_cut_off_while_starting_causes_no_further_reads(
         if reads:
             patch.setattr(SimulatedDevices, "read", read_then_cut_off)
         else:
-            service.opening = cut_off
+            patch.setattr(service, "opening", cut_off)
         client, ended = service.connect()
         client.send(b"\x01")
         requested.set()
@@ -329,7 +329,6 @@ def test_client_cut_off_while_starting_causes_no_further_reads(
     devices = service.opened[0][1]
     assert devices.reads == reads
     assert devices.closed.is_set()
-    service.opening = lambda: None
     service.attach()
 
 

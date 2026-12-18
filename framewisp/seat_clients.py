@@ -142,11 +142,11 @@ def _report(sock: socket.socket, source: SeatSource) -> str:
 
     Input alone never ends it, as that would show the client when input occurred.
     """
-    # Do not start reading the devices for a client that left, or was cut off,
-    # while they were opened or first read.
+    # Opening the devices and each read can take time. Do not read them, or read
+    # them again, for a client that left or was cut off meanwhile.
     if _hung_up(sock):
         return _ENDED
-    reports = SeatReports(source)
+    reports = SeatReports(source)  # Reads the devices.
     if _hung_up(sock):
         return _ENDED
     ready = select.poll()
