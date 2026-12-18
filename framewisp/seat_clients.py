@@ -38,6 +38,8 @@ from framewisp.seat_reports import SeatReports
 # when it next asks (activity_transport.MAX_REPORTS).
 IDLE_TIMEOUT = 30.0
 
+_ENDED = "The client ended the connection."
+
 
 class SeatSource(PhysicalInputSource, Protocol):
     """Physical input on one seat's devices, which stay open until `close`."""
@@ -140,7 +142,13 @@ def _report(sock: socket.socket, source: SeatSource) -> str:
 
     Input alone never ends it, as that would show the client when input occurred.
     """
+    # Do not start reading the devices for a client that left, or was cut off,
+    # while they were opened or first read.
+    if _hung_up(sock):
+        return _ENDED
     reports = SeatReports(source)
+    if _hung_up(sock):
+        return _ENDED
     ready = select.poll()
     ready.register(sock, select.POLLIN)
     # The source's descriptor is valid only if making the reports did not lose it.
@@ -155,7 +163,7 @@ def _report(sock: socket.socket, source: SeatSource) -> str:
         events = ready.poll(math.ceil(min(remaining, INTERVAL) * 1000))
         # Do not observe for a request that a client left behind.
         if _hung_up(sock):
-            return "The client ended the connection."
+            return _ENDED
         # Any event counts, so that `answer` notices an error.
         if any(fd == sock.fileno() for fd, _ in events):
             reason = answer(sock, reports)

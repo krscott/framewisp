@@ -290,22 +290,47 @@ def test_revocation_during_the_last_check_opens_no_devices(
     assert not service.opened
 
 
-def test_request_queued_before_revocation_is_not_served(
+@pytest.mark.parametrize("disconnect", [False, True])
+@pytest.mark.parametrize("reads", [0, 1, 2])
+def test_client_cut_off_while_starting_causes_no_further_reads(
     service: SimulatedService,
+    monkeypatch: pytest.MonkeyPatch,
+    reads: int,
+    disconnect: bool,
 ) -> None:
+    """Cut off a client with a queued request after `reads` reads of its devices."""
     # R-ACTIVITY-1, R-ACTIVITY-7
     requested = Event()
 
-    def revoke() -> None:
+    def cut_off() -> None:
         assert requested.wait(WAIT)
-        service.clients.revoke(ACCESS.seat)
+        if disconnect:
+            client.close()
+        else:
+            service.clients.revoke(ACCESS.seat)
 
-    service.opening = revoke
-    client, ended = service.connect()
-    client.send(b"\x01")
-    requested.set()
-    assert ended.result(WAIT) == "The client ended the connection."
-    assert service.opened[0][1].closed.is_set()
+    read = SimulatedDevices.read
+
+    def read_then_cut_off(devices: SimulatedDevices) -> InputSample | Unavailable:
+        sample = read(devices)
+        if devices.reads == reads:
+            cut_off()
+        return sample
+
+    with monkeypatch.context() as patch:
+        if reads:
+            patch.setattr(SimulatedDevices, "read", read_then_cut_off)
+        else:
+            service.opening = cut_off
+        client, ended = service.connect()
+        client.send(b"\x01")
+        requested.set()
+        assert ended.result(WAIT) == "The client ended the connection."
+    devices = service.opened[0][1]
+    assert devices.reads == reads
+    assert devices.closed.is_set()
+    service.opening = lambda: None
+    service.attach()
 
 
 @pytest.mark.parametrize("active", [False, True])
