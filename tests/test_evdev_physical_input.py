@@ -42,17 +42,29 @@ class Clock:
 
 @dataclass
 class FakeDevice:
-    """Queued reads, then nothing; `None` is a failed read."""
+    """Queued reads, then nothing; `None` is a failed read.
+
+    Reading a key event updates `down`. Tests change `down` themselves for
+    events that are hidden or dropped.
+    """
 
     reads: list[bytes | None] = field(default_factory=list[bytes | None])
     down: frozenset[int] | None = frozenset()
-    checks: int = 0
+    # How many reads were queued at each call of `held`.
+    checks: list[int] = field(default_factory=list[int])
 
     def read(self) -> bytes | None:
-        return self.reads.pop(0) if self.reads else b""
+        data = self.reads.pop(0) if self.reads else b""
+        if data is not None and len(data) % 24 == 0 and self.down is not None:
+            for _, _, kind, code, value in struct.iter_unpack("@llHHi", data):
+                if (kind, code) == (SYN, DROPPED):
+                    break
+                if kind == KEY:
+                    self.down = self.down - {code} if value == 0 else self.down | {code}
+        return data
 
     def held(self) -> frozenset[int] | None:
-        self.checks += 1
+        self.checks.append(len(self.reads))
         return self.down
 
 
@@ -61,12 +73,19 @@ class SlowDevice(FakeDevice):
     """Takes time to read, and sends `flood` whenever nothing else is queued."""
 
     clock: Clock = field(default_factory=Clock)
+    # How long each `read` and `held` takes.
     seconds: float = 0.0
+    held_seconds: float = 0.0
     flood: bytes = b""
 
     def read(self) -> bytes | None:
         self.clock.now += self.seconds
-        return super().read() or self.flood
+        data = super().read()
+        return self.flood if data == b"" else data
+
+    def held(self) -> frozenset[int] | None:
+        self.clock.now += self.held_seconds
+        return super().held()
 
 
 @pytest.fixture
@@ -157,68 +176,60 @@ def test_input_held_before_observing_holds_until_released() -> None:
 
 
 @pytest.mark.parametrize("code", [28, BTN_LEFT, BTN_TOUCH])
-def test_a_hidden_release_is_noticed_within_250_ms(clock: Clock, code: int) -> None:
+def test_the_next_read_notices_a_hidden_release(code: int) -> None:
     # R-ACTIVITY-2: a grab hides the release of a key held at startup.
     device, other = FakeDevice(down=frozenset({code})), FakeDevice()
-    source = EvdevPhysicalInput(clock=clock)
+    source = EvdevPhysicalInput(clock=Clock())
     source.add(1, device)
     source.add(2, other)
-    clock.now += 0.25
     assert observe(source) == (False, True)
     device.down = frozenset()
-    clock.now += 0.125
-    assert observe(source) == (False, True)
-    clock.now += 0.125
     assert observe(source) == (True, False)
     # Devices that hold nothing are not checked.
-    clock.now += 10
     assert observe(source) == (False, False)
-    assert (device.checks, other.checks) == (3, 1)
+    assert (len(device.checks), len(other.checks)) == (3, 1)
 
 
 def test_a_hidden_release_leaves_other_holds(
-    source: EvdevPhysicalInput, device: FakeDevice, clock: Clock
+    source: EvdevPhysicalInput, device: FakeDevice
 ) -> None:
     # R-ACTIVITY-2
     other = FakeDevice(down=frozenset({30, 42}))
     source.add(2, other)
-    device.down = frozenset({30})
     device.reads.append(packet((KEY, 30, 1)))
     assert observe(source) == (True, True)
     for down in ([42], [42, 31], [31], []):
         other.down = frozenset[int](down)
-        clock.now += 0.25
         assert observe(source) == (True, True)
-        clock.now += 0.25
         assert observe(source) == (False, True)
     device.down = frozenset()
-    clock.now += 0.25
     assert observe(source) == (True, False)
 
 
-def test_queued_events_are_applied_before_checking_holds(
-    source: EvdevPhysicalInput, device: FakeDevice, clock: Clock
-) -> None:
-    # R-ACTIVITY-2
-    device.reads += [packet((KEY, 30, 1)), packet((KEY, 31, 1))]
-    device.down = frozenset({31})
-    clock.now += 0.25
+def test_queued_events_are_read_before_checking_holds(device: FakeDevice) -> None:
+    # R-ACTIVITY-2: checking them would discard a queued press and release.
+    device.down = frozenset({42})
+    source = EvdevPhysicalInput(clock=Clock())
+    source.add(1, device)
+    device.reads += [packet((KEY, 30, 1)), packet((KEY, 30, 0))]
     assert observe(source) == (True, True)
-    device.reads.append(packet((KEY, 31, 0)))
-    assert observe(source) == (True, False)
+    assert device.checks == [0, 0]
 
 
+@pytest.mark.parametrize("released", [False, True])
 def test_checking_holds_keeps_motion(
-    source: EvdevPhysicalInput, device: FakeDevice, clock: Clock
+    source: EvdevPhysicalInput, device: FakeDevice, released: bool
 ) -> None:
     # R-ACTIVITY-2
-    device.down = frozenset({BTN_LEFT})
+    device.reads.append(packet((KEY, BTN_LEFT, 1)))
+    assert observe(source) == (True, True)
     data = packet((REL, 0, 2), ms=1100)
-    device.reads += [packet((KEY, BTN_LEFT, 1), (REL, 0, 3), ms=1000), data[:24]]
-    clock.now += 0.25
-    assert observe(source) == (True, True)
+    device.reads += [packet((REL, 0, 3), ms=1000), data[:24]]
+    if released:
+        device.down = frozenset()
+    assert observe(source) == (released, not released)
     device.reads.append(data[24:])
-    assert observe(source) == (True, True)
+    assert observe(source) == (True, not released)
 
 
 def test_tools_near_a_tablet_are_not_input() -> None:
@@ -376,13 +387,12 @@ def test_unreadable_held_keys_make_input_unavailable(
 
 
 def test_held_keys_that_become_unreadable_make_input_unavailable(
-    source: EvdevPhysicalInput, device: FakeDevice, clock: Clock
+    source: EvdevPhysicalInput, device: FakeDevice
 ) -> None:
     # R-ACTIVITY-3
     device.reads.append(packet((KEY, 30, 1)))
     assert observe(source) == (True, True)
     device.down = None
-    clock.now += 0.25
     assert isinstance(source.read(), Unavailable)
 
 
@@ -423,6 +433,20 @@ def test_reading_all_devices_takes_at_most_1_second(
     assert isinstance(source.read(), Unavailable)
 
 
+def test_checking_holds_counts_towards_the_read_time(
+    source: EvdevPhysicalInput, clock: Clock
+) -> None:
+    # R-ACTIVITY-3
+    device = SlowDevice(down=frozenset({30}), clock=clock, seconds=1.0)
+    source.add(2, device)
+    assert observe(source) == (False, True)
+    device.held_seconds = 0.125
+    lost = source.read()
+    assert isinstance(lost, Unavailable)
+    device.seconds = device.held_seconds = 0.0
+    assert source.read() is lost
+
+
 def test_no_devices_make_input_unavailable(source: EvdevPhysicalInput) -> None:
     # R-ACTIVITY-3
     assert isinstance(EvdevPhysicalInput(clock=Clock()).read(), Unavailable)
@@ -448,13 +472,12 @@ def test_samples_and_reasons_never_show_devices_keys_or_positions(
 
 
 def test_samples_become_activity_reports(
-    source: EvdevPhysicalInput, device: FakeDevice
+    source: EvdevPhysicalInput, device: FakeDevice, clock: Clock
 ) -> None:
     reporter = ActivityReporter(source)
     assert reporter.read() == ()
     device.reads.append(packet((KEY, 30, 1)))
     reports = reporter.read()
-    assert isinstance(reports, tuple)
-    assert reports == (Report(reports[0].at, held=True),)
+    assert reports == (Report(clock.now, held=True),)
     device.reads.append(None)
     assert isinstance(reporter.read(), Unavailable)

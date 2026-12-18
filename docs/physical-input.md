@@ -62,10 +62,10 @@ input becomes unavailable (R-ACTIVITY-3).
 ### Limitations
 
 - A program that grabs a device, such as a key remapper, hides that device's
-  input, and the kernel does not say so. Changes are noticed only while the
-  device still holds a key, such as that key's release, within about 250 ms if
-  the caller keeps reading (R-ACTIVITY-2). The caller must handle grabbed
-  devices and also pass the virtual device the program types through.
+  input, and the kernel does not say so. While the device holds a key or button,
+  the next read still notices changes to what it holds, such as that key's
+  release (R-ACTIVITY-2). The caller must handle grabbed devices and also pass
+  the virtual device the program types through.
 - Every device passed counts as physical, so the caller must leave out devices
   that replay software input.
 - Unplugging a device and losing access to it look the same when reading it. The

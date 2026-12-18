@@ -730,7 +730,7 @@ eligible processes.
   Touching a touchscreen or touchpad, or a tablet with a pen, counts as holding
   a button. Keys and buttons already held when framewisp starts observing a
   device count as held, until they are released or the device is removed. While a
-  device holds any, framewisp checks every 250 ms which ones it still holds, and
+  device holds any, framewisp checks at each read which ones it still holds, and
   any change counts as physical input.
 
   Rationale: As on Xorg (R-TAKEOVER-9), a nudged desk or a jittery sensor is not

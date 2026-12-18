@@ -33,8 +33,6 @@ from framewisp.physical_input import (
 # Seconds that one `read` may take in total. Callers hold up the user's controls
 # meanwhile, but a brief stall must not end observation.
 READ_TIMEOUT = 1.0
-# Seconds between checks of what devices that hold something still hold.
-HELD_INTERVAL = 0.25
 
 # struct input_event: seconds, microseconds, type, code and value.
 _EVENT = struct.Struct("@llHHi")
@@ -108,13 +106,13 @@ class EvdevPhysicalInput:
     when it is plugged in or unplugged. Once input may go unseen, `read` keeps
     returning `Unavailable`; make a new instance to observe again.
 
-    While a sample says input is held, call `read` at least every HELD_INTERVAL
-    even if no device has events: another program's grab can hide a release.
+    While a sample says input is held, call `read` about every 250 ms even if no
+    device has events: another program's grab can hide a release, which `read`
+    then notices.
     """
 
     def __init__(self, *, clock: Callable[[], float] = time.monotonic) -> None:
         self._clock = clock
-        self._check_held_at = clock() + HELD_INTERVAL
         self._tracker = PhysicalInputTracker(*_SCREEN)
         self._devices: dict[int, _Observed] = {}
         self._lost: Unavailable | None = None
@@ -136,6 +134,7 @@ class EvdevPhysicalInput:
         """
         axes = {code: axis for code, axis in ((_X, x), (_Y, y)) if axis is not None}
         self._devices[device_id] = _Observed(device, axes)
+        self._tracker.apply(DeviceAdded(device_id, _DEVICE))
         self._sync(device_id)
 
     def remove(self, device_id: int) -> None:
@@ -148,61 +147,42 @@ class EvdevPhysicalInput:
         if not self._devices:
             self._lose("No input devices are observed.")
         start = self._clock()
-        check_held = start >= self._check_held_at
-        if check_held:
-            self._check_held_at = start + HELD_INTERVAL
         active = False
         for device_id, observed in self._devices.items():
-            while self._lost is None:
+            while self._lost is None and self._clock() - start <= READ_TIMEOUT:
                 data = observed.device.read()
-                if self._clock() - start > READ_TIMEOUT:
-                    self._lose(f"Reading input devices took over {READ_TIMEOUT:g} s.")
-                elif data is None:
+                if data is None:
                     self._lose("An input device could not be read.")
                 elif len(data) % _EVENT.size:
                     self._lose("An input device returned a partial event.")
                 elif data:
                     active |= self._apply(device_id, data)
                 else:
-                    # Only once no events are left, as they are older than the
-                    # state read here.
-                    if check_held and self._tracker.held_by(device_id):
-                        active |= self._check_held(device_id)
+                    # Only once no events are left, as reading the held keys
+                    # discards them.
+                    if self._tracker.holds(device_id):
+                        active |= self._sync(device_id)
                     break
+        now = self._clock()
+        if now - start > READ_TIMEOUT:
+            self._lose(f"Reading input devices took over {READ_TIMEOUT:g} s.")
         if self._lost is not None:
             return self._lost
-        return InputSample(self._clock(), active, self._tracker.held)
+        return InputSample(now, active, self._tracker.held)
 
     def _lose(self, reason: str) -> None:
         if self._lost is None:
             self._lost = Unavailable(reason)
 
-    def _sync(self, device_id: int) -> None:
-        """Replace what a device is known to hold with what it holds now.
-
-        Positions are kept: after dropped events they may be out of date until
-        the next event, which misjudges at most that one motion.
-        """
-        self._devices[device_id].moved.clear()
-        held = self._read_held(device_id)
-        if held is not None:
-            self._tracker.apply(DeviceAdded(device_id, _DEVICE, held))
-
-    def _check_held(self, device_id: int) -> bool:
+    def _sync(self, device_id: int) -> bool:
         """Correct what a device is known to hold; return whether it changed."""
-        held = self._read_held(device_id)
-        if held is None or held == self._tracker.held_by(device_id):
-            return False
-        self._tracker.apply(DeviceAdded(device_id, _DEVICE, held))
-        return True
-
-    def _read_held(self, device_id: int) -> frozenset[tuple[Pressable, int]] | None:
-        held = self._devices[device_id].device.held()
-        if held is None:
+        codes = self._devices[device_id].device.held()
+        if codes is None:
             self._lose("An input device's held keys could not be read.")
-            return None
+            return False
         # Linux numbers keys, buttons and touch contact in one range of codes.
-        return frozenset((Pressable.KEY, code) for code in held - _TOOLS)
+        held = frozenset((Pressable.KEY, code) for code in codes - _TOOLS)
+        return self._tracker.set_held(device_id, held)
 
     def _apply(self, device_id: int, data: bytes) -> bool:
         """Apply a device's events; return whether any is physical input."""
@@ -211,7 +191,10 @@ class EvdevPhysicalInput:
         for seconds, microseconds, kind, code, value in _EVENT.iter_unpack(data):
             if kind == _EV_SYN and code == _SYN_DROPPED:
                 # The kernel dropped events because too many were queued. The
-                # rest of `data` is older than the state read here.
+                # rest of `data` is older than the held keys read here.
+                # Positions may be out of date until the next event, which
+                # misjudges at most that one motion.
+                observed.moved.clear()
                 self._sync(device_id)
                 return True
             if kind == _EV_SYN and code == _SYN_REPORT and observed.moved:
