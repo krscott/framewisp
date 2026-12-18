@@ -462,19 +462,22 @@ def start_runner(tmp_path: Path, teaching: bool) -> subprocess.Popen[str]:
 # R-ATTACH-13
 @pytest.mark.parametrize("teaching", [False, True], ids=["attached", "teaching"])
 @pytest.mark.parametrize(
-    ("elsewhere", "leave", "warning", "reason"),
+    ("elsewhere", "vt_type", "leave", "warning", "reason"),
     [
-        ("3", lock, None, "Your login session is locked."),
+        ("3", "u", lock, None, "Your login session is locked."),
+        # Watching a login session does not need its virtual terminal.
+        ("3", None, lock, None, "Your login session is locked."),
         # The runner is in no login session, and so its desktop is unknown.
         (
             None,
+            "u",
             sleep,
             "Locking the screen or switching users will not stop this desktop "
             "share: the process is in no login session",
             "The computer is preparing to sleep.",
         ),
     ],
-    ids=["lock", "sleep-unknown-desktop"],
+    ids=["lock", "lock-no-vt", "sleep-unknown-desktop"],
 )
 def test_leaving_stops_a_desktop_share(
     address: str,
@@ -482,11 +485,12 @@ def test_leaving_stops_a_desktop_share(
     tmp_path: Path,
     teaching: bool,
     elsewhere: str | None,
+    vt_type: str | None,
     leave: Callable[[FakeLogind, Path], object],
     warning: str | None,
     reason: str,
 ) -> None:
-    logind = FakeLogind((DESKTOP,), elsewhere=elsewhere)
+    logind = FakeLogind((DESKTOP,), elsewhere=elsewhere, vt_type=vt_type)
     with serving(address, logind):
         runner = start_runner(tmp_path, teaching)
         try:

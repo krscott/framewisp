@@ -118,10 +118,17 @@ class FakeLogind:
     # The login session of every other PID, if any.
     elsewhere: str | None = None
     on_lookup: Callable[[], None] = lambda: None
+    # The D-Bus type it gives VTNr, which is "u" in logind, or None to omit it.
+    vt_type: str | None = "u"
     # The connection it serves on, for emitting signals.
     bus: Gio.DBusConnection | None = None
 
     def register(self, bus: Gio.DBusConnection) -> None:
+        vt = (
+            f'<property name="VTNr" type="{self.vt_type}" access="read"/>'
+            if self.vt_type is not None
+            else ""
+        )
         node = Gio.DBusNodeInfo.new_for_xml(f"""<node>
             <interface name="{MANAGER}">
               <method name="GetSessionByPID">
@@ -138,7 +145,7 @@ class FakeLogind:
               <property name="Type" type="s" access="read"/>
               <property name="Class" type="s" access="read"/>
               <property name="Remote" type="b" access="read"/>
-              <property name="VTNr" type="u" access="read"/>
+              {vt}
               <property name="State" type="s" access="read"/>
               <property name="LockedHint" type="b" access="read"/>
             </interface>
@@ -196,7 +203,7 @@ class FakeLogind:
             "Type": GLib.Variant("s", item.type),
             "Class": GLib.Variant("s", item.session_class),
             "Remote": GLib.Variant("b", item.remote),
-            "VTNr": GLib.Variant("u", item.vt),
+            "VTNr": GLib.Variant(self.vt_type or "u", item.vt or 0),
             "State": GLib.Variant("s", item.state),
             "LockedHint": GLib.Variant("b", item.locked),
         }[name]
@@ -333,9 +340,12 @@ def peer() -> Generator[tuple[socket.socket, subprocess.Popen[bytes]]]:
 
 # R-ACTIVITY-1
 @needs_pidfd
-def test_peer_in_login_session(address: str, bus: Gio.DBusConnection) -> None:
+@pytest.mark.parametrize("vt_type", ["u", None, "i"], ids=["vt", "no-vt", "bad-vt"])
+def test_peer_in_login_session(
+    address: str, bus: Gio.DBusConnection, vt_type: str | None
+) -> None:
     with peer() as (connection, child):
-        logind = FakeLogind((DESKTOP,), session_pids={child.pid: "3"})
+        logind = FakeLogind((DESKTOP,), session_pids={child.pid: "3"}, vt_type=vt_type)
         with serving(address, logind):
             result = check_peer(connection, bus)
     assert result == Eligible(uid=UID, login_session="3", seat="seat0")

@@ -21,6 +21,7 @@ from threading import Event
 
 import pytest
 import test_attach
+from gi.repository import GLib
 from test_activity_access import (
     DESKTOP,
     UID,
@@ -29,6 +30,7 @@ from test_activity_access import (
     system_bus,
 )
 from test_attach import blocked_state, framewisp_command, read_terminal, wait_file
+from test_login_watch import changed
 from test_xorg_physical_input import A_KEY, XTEST_POINTER, XvfbDevices
 from Xlib import Xatom
 from Xlib import display as xdisplay
@@ -266,6 +268,24 @@ def test_unverified_desktop_falls_back_before_attaching(
         assert finish(pid) == 0
 
 
+# R-ATTACH-13, R-TAKEOVER-14
+def test_unnamed_virtual_terminal_falls_back_and_locking_still_stops(
+    gnome: str, start: Callable[[], tuple[int, int]], tmp_path: Path
+) -> None:
+    logind = FakeLogind((GNOME,), elsewhere="3", vt_type=None)
+    with serving(gnome, logind):
+        pid, terminal = start()
+        (tmp_path / "approve").touch()
+        output = read_terminal(terminal, b"Actions enabled").decode()
+        assert "names no virtual terminal" in output
+        assert "will not stop this desktop share" not in output
+        assert output.index("will not pause agent actions") < output.index("Attached:")
+        logind.sessions = (replace(GNOME, locked=True),)
+        changed(logind, "3", LockedHint=GLib.Variant("b", True))
+        read_terminal(terminal, b"Stopped sharing: Your login session is locked.")
+        assert finish(pid) == 0
+
+
 def observed(
     tmp_path: Path, address: str, logind: FakeLogind
 ) -> XorgPhysicalInput | Unavailable:
@@ -288,25 +308,29 @@ def test_own_login_sessions_server_is_observed(gnome: str, tmp_path: Path) -> No
 
 # R-TAKEOVER-14
 @pytest.mark.parametrize(
-    ("login", "reason"),
+    ("login", "vt_type", "reason"),
     [
-        (replace(GNOME, uid=UID + 1), "another user"),
-        (replace(GNOME, remote=True), "is remote"),
-        # A second seat has no virtual terminal.
-        (replace(GNOME, seat="seat1", vt=0), "has no virtual terminal"),
-        (replace(GNOME, vt=3), "not the desktop on virtual terminal 3"),
+        (replace(GNOME, uid=UID + 1), "u", "another user"),
+        (replace(GNOME, remote=True), "u", "is remote"),
+        # A second seat has no virtual terminal, so logind gives 0.
+        (replace(GNOME, seat="seat1", vt=None), "u", "names no virtual terminal"),
+        (GNOME, None, "names no virtual terminal"),
+        (GNOME, "i", "names no virtual terminal"),
+        (replace(GNOME, vt=3), "u", "not the desktop on virtual terminal 3"),
     ],
-    ids=["other-user", "remote", "no-vt", "other-vt"],
+    ids=["other-user", "remote", "zero-vt", "missing-vt", "bad-vt", "other-vt"],
 )
 def test_other_desktops_are_not_observed(
     gnome: str,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     login: LoginSession,
+    vt_type: str | None,
     reason: str,
 ) -> None:
     refuse_selection(monkeypatch)
-    result = observed(tmp_path, gnome, FakeLogind((login,), elsewhere="3"))
+    logind = FakeLogind((login,), elsewhere="3", vt_type=vt_type)
+    result = observed(tmp_path, gnome, logind)
     assert isinstance(result, Unavailable)
     assert reason in result.reason
 

@@ -37,7 +37,9 @@ def observe_desktop(watch: LoginSessionWatch | None) -> XorgPhysicalInput | Unav
     eligible = decide(os.getuid(), InLoginSession(login))
     if isinstance(eligible, Ineligible):
         return Unavailable(f"Framewisp cannot observe it here: {eligible.reason}.")
-    if not login.vt:
-        return Unavailable("The login session being shared has no virtual terminal.")
+    if login.vt is None:
+        return Unavailable(
+            "logind names no virtual terminal for the login session being shared."
+        )
     # Without "unix", python-xlib falls back to TCP.
     return XorgPhysicalInput.open(f"unix:{display[1]}", vt=login.vt)
