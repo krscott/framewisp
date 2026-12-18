@@ -21,7 +21,7 @@ Framewisp's Python CLI manages the session and calls these tools:
 | wtype | Types non-ASCII text through a Wayland virtual keyboard with a matching keymap. |
 | grim | Captures the Wayland display as a PNG. Screenshots do not use VNC. |
 | python-xlib | Observes [physical input](docs/physical-input.md) on Xorg desktops through XInput 2, so that attached sessions on GNOME can pause actions. |
-| pyudev 0.24 or newer, with libudev | Finds the [input devices of the user's seat](docs/physical-input.md#linux-input-devices). No command uses it yet. |
+| pyudev 0.24 or newer, with libudev | Finds the [input devices of the user's seat](docs/physical-input.md#linux-input-devices). |
 | PyWayland 0.4.19 or newer | Streams native display pixels from a private compositor supporting `ext-image-copy-capture-v1`. |
 | PipeWire and GStreamer with GstVideo | Stream the approved desktop monitor. Attached streaming requires a `pipewiresrc` with `on-disconnect` support. |
 | wf-recorder | Records the display as silent H.264 MP4 when requested, using its FFmpeg libraries. |

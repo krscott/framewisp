@@ -714,9 +714,9 @@ investigate or ask; never invent a rationale.
 ## Activity reports (ACTIVITY)
 
 TODO: Nothing sends activity reports yet, so tests check eligibility directly,
-find synthetic input devices and feed simulated events to their detector. Remove this note
-when a service observes a seat's devices and sends activity reports only to
-eligible processes.
+find synthetic input devices and feed simulated events to their detector. Remove
+this note when a service observes a seat's devices and sends activity reports
+only to eligible processes.
 
 - **R-ACTIVITY-1** [test] Only a local process may receive activity reports,
   and only while it runs as the user of a login session that is a local,
@@ -773,15 +773,15 @@ eligible processes.
   the keyboards, mice, touchpads, touchscreens, tablets and other devices with
   keys that udev assigns to it, as they are plugged in, unplugged or assigned to
   another seat. They include virtual devices, such as a key remapper's. Game
-  controllers count only if they can also type, click or move the pointer;
+  controllers count only if they also have keyboard keys or mouse buttons;
   sensors do not count. When framewisp cannot follow or inspect a seat's
   devices, or the seat has a touch device or pen tablet that does not report
   when it is touched, physical input is unavailable from then on, never idle.
 
   Rationale: Devices at another seat belong to someone else. A key remapper hides
-  the real keyboard's input, so only its virtual device shows typing. A drifting
-  game controller must not block actions. A missed device or a still finger
-  would otherwise look idle (R-ACTIVITY-3).
+  the real keyboard's input, so only its virtual device shows typing. Playing
+  with a game controller is not taking back the desktop. A missed device or a
+  still finger would otherwise look idle (R-ACTIVITY-3).
 
 ## Teaching and lessons (TEACH)
 

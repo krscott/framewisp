@@ -11,8 +11,9 @@ import pytest
 from framewisp.physical_input import Unavailable
 from framewisp.seat_devices import Kind, SeatDevices, classify, parse_keys
 
-KEY_Q, KEY_F12, KEY_HOMEPAGE = 16, 88, 172
-BTN_0, BTN_LEFT, BTN_SOUTH, BTN_TOUCH = 0x100, 0x110, 0x130, 0x14A
+KEY_Q, KEY_LEFT, KEY_HOMEPAGE = 16, 105, 172
+BTN_0, BTN_LEFT, BTN_RIGHT, BTN_SOUTH = 0x100, 0x110, 0x111, 0x130
+BTN_TOOL_PEN, BTN_TOUCH, BTN_STYLUS = 0x140, 0x14A, 0x14B
 
 
 @pytest.mark.parametrize(
@@ -25,19 +26,21 @@ BTN_0, BTN_LEFT, BTN_SOUTH, BTN_TOUCH = 0x100, 0x110, 0x130, 0x14A
         ("MOUSE POINTINGSTICK", [BTN_LEFT], "pointer"),
         ("TOUCHPAD", [BTN_LEFT, BTN_TOUCH], "pointer"),
         ("TOUCHSCREEN", [BTN_TOUCH], "pointer"),
-        ("TABLET", [BTN_TOUCH], "pointer"),
+        ("TABLET", [BTN_TOOL_PEN, BTN_TOUCH], "pointer"),
         ("TOUCHPAD", [BTN_LEFT], "unsupported touch"),
         ("TOUCHSCREEN", [], "unsupported touch"),
-        ("TABLET", [], "unsupported touch"),
+        ("TABLET", [BTN_TOOL_PEN, BTN_STYLUS], "unsupported touch"),
         ("KEY KEYBOARD TOUCHPAD", [KEY_Q], "unsupported touch"),
+        # Buttons or a ring beside a tablet's surface, which udev may not tag as a pad.
         ("TABLET TABLET_PAD", [BTN_0], "keys"),
+        ("TABLET", [BTN_0, BTN_STYLUS], "keys"),
         # Game controllers, the second with media keys.
         ("JOYSTICK", [BTN_SOUTH], None),
         ("JOYSTICK KEY", [BTN_SOUTH, KEY_HOMEPAGE], None),
         # Key remappers' virtual devices.
         ("JOYSTICK KEY KEYBOARD", [BTN_SOUTH, KEY_Q], "keys"),
-        ("JOYSTICK KEY", [BTN_SOUTH, KEY_F12], "keys"),
-        ("JOYSTICK", [BTN_SOUTH, BTN_LEFT], "keys"),
+        ("JOYSTICK KEY", [BTN_SOUTH, KEY_LEFT], "keys"),
+        ("JOYSTICK", [BTN_SOUTH, BTN_RIGHT], "keys"),
         ("JOYSTICK MOUSE", [BTN_SOUTH, BTN_LEFT], "pointer"),
         # A motion sensor, a laptop lid and the PC speaker.
         ("ACCELEROMETER", [], None),

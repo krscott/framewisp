@@ -24,9 +24,10 @@ udev: Any = pyudev
 # udev leaves ID_SEAT unset on the devices of the default seat.
 _DEFAULT_SEAT = "seat0"
 
-# Key and button codes from linux/input-event-codes.h: the main block of a
-# keyboard, KEY_ESC to KEY_F12, and the left mouse button.
-_TYPES_OR_CLICKS = sum(1 << code for code in (*range(1, 89), 0x110))
+# Key and button codes from linux/input-event-codes.h: a keyboard's keys, from
+# KEY_ESC to KEY_DELETE, and the mouse buttons, from BTN_LEFT to BTN_TASK.
+_TYPES_OR_CLICKS = sum(1 << code for code in (*range(1, 112), *range(0x110, 0x118)))
+_BTN_TOOL_PEN = 1 << 0x140
 _BTN_TOUCH = 1 << 0x14A
 
 # sysfs prints capabilities as hexadecimal C longs, highest first.
@@ -85,10 +86,10 @@ def classify(properties: Mapping[str, str], keys: int) -> Kind | None:
         for name, value in properties.items()
         if name.startswith("ID_INPUT_") and value == "1"
     }
-    if "TABLET_PAD" in tags:
-        # The buttons beside a tablet's surface, which udev also tags as a tablet.
-        tags.discard("TABLET")
-    if tags & {"TOUCHPAD", "TOUCHSCREEN", "TABLET"}:
+    # udev also tags the buttons, rings and dials beside a tablet's surface as a
+    # tablet. They declare neither a pen nor touch.
+    pen = "TABLET" in tags and keys & (_BTN_TOOL_PEN | _BTN_TOUCH)
+    if pen or tags & {"TOUCHPAD", "TOUCHSCREEN"}:
         # Without BTN_TOUCH, a still finger or pen would look idle.
         return "pointer" if keys & _BTN_TOUCH else "unsupported touch"
     if tags & {"MOUSE", "POINTINGSTICK"}:
@@ -97,7 +98,15 @@ def classify(properties: Mapping[str, str], keys: int) -> Kind | None:
         # A key remapper's virtual device often declares every button, which
         # makes udev tag it as a joystick. Game controllers can have media keys.
         return "keys" if keys & _TYPES_OR_CLICKS else None
-    return "keys" if tags & {"KEY", "KEYBOARD", "TABLET_PAD"} else None
+    return "keys" if tags & {"KEY", "KEYBOARD", "TABLET"} else None
+
+
+def _uninspected(path: Path) -> Unavailable | None:
+    """Return why a device is unknown, or None if it was unplugged.
+
+    An unplugged device is gone before udev announces its removal.
+    """
+    return _INSPECT_FAILED if path.exists() else None
 
 
 class SeatDevices:
@@ -107,6 +116,9 @@ class SeatDevices:
     readable. Once a device could be missed, `read` keeps returning
     `Unavailable`; open a new instance to observe again. A seat without devices
     is not a failure here, but the caller must not treat it as idle.
+
+    udev's announcements only reach the host's network namespace. Elsewhere,
+    changes go unseen without an error.
     """
 
     def __init__(self, seat: str, monitor: Any) -> None:
@@ -128,7 +140,8 @@ class SeatDevices:
             monitor.filter_by("input")
             monitor.start()
             devices = cls(seat, monitor)
-            # udev announces the others once it has set them up.
+            # udev announces the others once it has set them up. pyudev hides
+            # errors while listing, such as having no file descriptors left.
             for device in context.list_devices(
                 subsystem="input"
             ).match_is_initialized():
@@ -176,21 +189,27 @@ class SeatDevices:
         if new == old:
             return
         if old is not None:
-            self._changes.append(Left(number))
+            if Joined(old) in self._changes:
+                # The caller does not know it yet and must not open it now.
+                self._changes.remove(Joined(old))
+            else:
+                self._changes.append(Left(number))
         if new is not None:
             self._changes.append(Joined(new))
 
     def _inspect(self, device: Any) -> SeatDevice | Unavailable | None:
         """Return a device to observe, or None if it is not one of the seat's."""
         properties: Mapping[str, str] = device.properties
+        path = Path(device.sys_path)
+        if "UDEV_WORKER_FAILED" in properties:
+            # udev may not have recorded the device's seat or kind.
+            return _uninspected(path)
         if (properties.get("ID_SEAT") or _DEFAULT_SEAT) != self._seat:
             return None
-        path = Path(device.sys_path)
         try:
             keys = parse_keys((path.parent / "capabilities/key").read_text())
         except (OSError, ValueError):
-            # An unplugged device is gone before udev announces its removal.
-            return _INSPECT_FAILED if path.exists() else None
+            return _uninspected(path)
         kind = classify(properties, keys)
         if kind == "unsupported touch":
             return _TOUCH_UNSEEN

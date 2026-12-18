@@ -138,6 +138,20 @@ def test_follows_plugging_and_unplugging(seats: Seats) -> None:
     assert changes(devices) == [Left(number(1))]
 
 
+def test_reports_which_devices_move_the_pointer(seats: Seats) -> None:
+    # R-ACTIVITY-5
+    seats.plug(1, TOUCHPAD, keys="400 10000 0 0 0 0")
+    assert changes(follow()) == [joined(1, pointer=True)]
+
+
+def test_never_reports_a_device_that_already_left(seats: Seats) -> None:
+    # R-ACTIVITY-5
+    path = seats.plug(1, KEYBOARD)
+    devices = follow()
+    seats.reassign(path, "seat1")
+    assert changes(devices) == []
+
+
 def test_reports_a_replugged_device_that_reuses_the_number(seats: Seats) -> None:
     # R-ACTIVITY-5
     path = seats.plug(1, KEYBOARD)
@@ -179,6 +193,19 @@ def test_unsupported_touch_device_is_unavailable(seats: Seats) -> None:
     seats.unplug(path)
     assert devices.read() == lost
     assert changes(follow()) == []
+
+
+def test_failed_udev_event_is_unavailable(seats: Seats) -> None:
+    # R-ACTIVITY-5
+    path = seats.plug(1, KEYBOARD)
+    devices = follow()
+    assert changes(devices) == [joined(1)]
+    # udev then announces only what the kernel said about the device.
+    for tag in KEYBOARD:
+        seats.testbed.set_property(path, tag, "")
+    seats.testbed.set_property(path, "UDEV_WORKER_FAILED", "1")
+    seats.testbed.uevent(path, "change")
+    assert isinstance(devices.read(), Unavailable)
 
 
 def test_device_that_cannot_be_inspected_is_unavailable(seats: Seats) -> None:
