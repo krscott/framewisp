@@ -786,6 +786,16 @@ only to eligible processes.
   libinput ignore the same devices. A missed device or a still finger would
   otherwise look idle (R-ACTIVITY-3).
 
+- **R-ACTIVITY-6** [test] framewisp reads input from a Linux input device only
+  after opening it and then checking that it is still the device found and still
+  at the seat. It stops reading a device once udev announces that it left the
+  seat. Unplugging a device, or a device leaving the seat, does not make physical
+  input unavailable while the seat has others.
+
+  Rationale: Another device, perhaps at someone else's seat, can take over an
+  unplugged device's name before framewisp opens it. Keyboards and mice come and
+  go in normal use, which must not end observation.
+
 ## Teaching and lessons (TEACH)
 
 - **R-TEACH-1** [test] Teaching requests screen sharing without requesting

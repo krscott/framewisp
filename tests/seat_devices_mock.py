@@ -36,8 +36,10 @@ def number(event: int) -> int:
     return 13 << 8 | 64 + event
 
 
-def joined(event: int, *, pointer: bool = False) -> Joined:
-    return Joined(SeatDevice(number(event), f"/dev/input/event{event}", pointer))
+def joined(event: int, *, pointer: bool = False, instance: int | None = None) -> Joined:
+    parent = f"input{event if instance is None else instance}"
+    path = Path("/sys/devices", parent, f"event{event}")
+    return Joined(SeatDevice(number(event), f"/dev/input/event{event}", path, pointer))
 
 
 @dataclass
@@ -185,7 +187,7 @@ def test_reports_a_replugged_device_that_reuses_the_number(seats: Seats) -> None
     assert changes(devices) == [joined(1)]
     seats.unplug(path)
     seats.plug(1, KEYBOARD, instance=7)
-    assert changes(devices) == [Left(number(1)), joined(1)]
+    assert changes(devices) == [Left(number(1)), joined(1, instance=7)]
 
 
 def test_ignores_a_device_unplugged_before_it_was_inspected(seats: Seats) -> None:
@@ -204,6 +206,24 @@ def test_follows_reassignment_between_seats(seats: Seats) -> None:
     assert (changes(first), changes(second)) == ([Left(number(1))], [joined(1)])
     seats.reassign(path, "seat0")
     assert (changes(first), changes(second)) == ([joined(1)], [Left(number(1))])
+
+
+def test_rechecks_a_device_before_its_changes_are_read(seats: Seats) -> None:
+    # R-ACTIVITY-6
+    path = seats.plug(1, KEYBOARD)
+    devices = follow()
+    device = joined(1).device
+    assert changes(devices) == [joined(1)]
+    assert devices.recheck(device) == device
+    seats.reassign(path, "seat1")
+    assert devices.recheck(device) is None
+    seats.reassign(path, "seat0")
+    assert devices.recheck(device) == device
+    seats.unplug(path)
+    assert devices.recheck(device) is None
+    # Another device with the same number and path in /dev.
+    seats.plug(1, KEYBOARD, instance=7)
+    assert devices.recheck(device) is None
 
 
 def test_unsupported_touch_device_is_unavailable(seats: Seats) -> None:

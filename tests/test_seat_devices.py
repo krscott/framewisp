@@ -82,7 +82,7 @@ class OverflowedMonitor:
 
 def test_lost_changes_stay_unavailable() -> None:
     # R-ACTIVITY-5
-    devices = SeatDevices("seat0", OverflowedMonitor())
+    devices = SeatDevices("seat0", None, OverflowedMonitor())
     lost = devices.read()
     assert isinstance(lost, Unavailable)
     assert devices.read() == lost

@@ -1,7 +1,7 @@
 """Find the Linux input devices that carry the user's input at one seat (R-ACTIVITY-5).
 
 udev assigns each device to a seat and records what kind of device it is. This
-module follows both without opening a device. The caller must already know that
+module follows both without opening a device; `seat_physical_input` does. The caller must already know that
 it may observe the seat.
 
 Failures never say which device caused them, so that reasons reveal nothing
@@ -57,6 +57,8 @@ class SeatDevice:
     number: int
     # Its path in /dev.
     node: str
+    # Its directory in /sys, which no later device reuses.
+    path: Path
     # Whether its ABS_X and ABS_Y, if any, move the pointer.
     pointer: bool
 
@@ -115,17 +117,22 @@ def classify(properties: Mapping[str, str], keys: int) -> Kind | None:
     return "keys" if tags & {"KEY", "KEYBOARD", "TABLET", "JOYSTICK"} else None
 
 
-def _uninspected(path: Path) -> Unavailable | None:
-    """Return why a device is unknown, or None if it was unplugged.
+def unplugged(path: Path) -> bool:
+    """Return whether the device with this directory in /sys was unplugged.
 
-    An unplugged device is gone before udev announces its removal. Raises
-    OSError if its path cannot be checked.
+    Its directory is gone before its number is reused, reading it fails or udev
+    announces its removal. Raises OSError if the directory cannot be checked.
     """
     try:
         path.stat()
     except FileNotFoundError:
-        return None
-    return _INSPECT_FAILED
+        return True
+    return False
+
+
+def _uninspected(path: Path) -> Unavailable | None:
+    """Return why a device is unknown, or None if it was unplugged."""
+    return None if unplugged(path) else _INSPECT_FAILED
 
 
 class SeatDevices:
@@ -140,8 +147,9 @@ class SeatDevices:
     changes go unseen without an error.
     """
 
-    def __init__(self, seat: str, monitor: Any) -> None:
+    def __init__(self, seat: str, context: Any, monitor: Any) -> None:
         self._seat = seat
+        self._context = context
         self._monitor = monitor
         self._devices: dict[int, SeatDevice] = {}
         self._changes: list[Change] = []
@@ -162,7 +170,7 @@ class SeatDevices:
             monitor = udev.Monitor.from_netlink(context)
             monitor.filter_by("input")
             monitor.start()
-            devices = cls(seat, monitor)
+            devices = cls(seat, context, monitor)
             # pyudev's own listing hides errors.
             for path in Path("/sys/class/input").iterdir():
                 devices._apply(udev.Devices.from_name(context, "input", path.name))
@@ -192,6 +200,23 @@ class SeatDevices:
             return self._lost
         changes, self._changes = self._changes, []
         return changes
+
+    def recheck(self, device: SeatDevice) -> SeatDevice | Unavailable | None:
+        """Return what udev records about a reported device now, or None if it was
+        unplugged or left the seat.
+
+        Check each device after opening it. Until then, another device can take
+        over its number and path in /dev, or it can move to another seat, before
+        `read` reports that.
+        """
+        try:
+            try:
+                found = udev.Devices.from_sys_path(self._context, str(device.path))
+            except udev.DeviceNotFoundError:
+                return _uninspected(device.path)
+            return self._inspect(found)
+        except (OSError, ValueError):
+            return _INSPECT_FAILED
 
     def _apply(self, device: Any) -> None:
         """Note a device that udev listed, or announced a change to."""
@@ -237,5 +262,8 @@ class SeatDevices:
         if kind is None:
             return None
         return SeatDevice(
-            int(device.device_number), str(device.device_node), kind == "pointer"
+            int(device.device_number),
+            str(device.device_node),
+            path,
+            pointer=kind == "pointer",
         )
