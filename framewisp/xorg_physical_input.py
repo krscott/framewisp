@@ -39,10 +39,10 @@ from framewisp.physical_input import (
 
 # Raw touch events need XInput 2.2; raw events carry their source since 2.1.
 XI_VERSION = (2, 2)
-# Seconds that `open`, once connected, or one `read` may wait for the X server in
-# total. Callers hold up the user's controls meanwhile, but a server that is only
-# slow, such as while it probes a new monitor, must not end observation.
-ANSWER_TIMEOUT = 1.0
+# Seconds that `open`, once connected, or one `read` may take in total. Callers
+# hold up the user's controls meanwhile, but a server that is only slow, such as
+# while it probes a new monitor, must not end observation.
+READ_TIMEOUT = 1.0
 
 _DEVICE_CHANGED = 1
 _HIERARCHY_CHANGED = 11
@@ -166,20 +166,19 @@ class _QueryDeviceState(rq.ReplyRequest):  # type: ignore[misc]
 class _Connection(
     xdisplay._BaseDisplay  # type: ignore[misc]  # pyright: ignore[reportPrivateUsage]
 ):
-    """An X connection that never waits for the server past a deadline.
+    """An X connection that stops reading from the server at a deadline.
 
     It is for one thread at a time, and every request that has a reply must be
     awaited before the next one.
     """
 
     def __init__(self, name: str | None) -> None:
-        self.allow_wait()
+        self.restart_deadline()
         super().__init__(name)
         self.add_extension_event(ge.GenericEventCode, ge.GenericEvent)
 
-    def allow_wait(self) -> None:
-        """Let the requests from now on wait ANSWER_TIMEOUT seconds in total."""
-        self._deadline = time.monotonic() + ANSWER_TIMEOUT
+    def restart_deadline(self) -> None:
+        self._deadline = time.monotonic() + READ_TIMEOUT
 
     def send_and_recv(
         self,
@@ -190,16 +189,20 @@ class _Connection(
     ) -> None:
         # python-xlib does all its I/O here. It would wait for a reply without a
         # limit, but `recv` makes it only send and receive what it can at once.
-        # It wants send_recv_lock held, and releases it.
+        # It wants send_recv_lock held, and releases it. Reading queued events
+        # also comes here, so a flood of them cannot outlast the deadline. Only
+        # closing the connection flushes, which the deadline must not prevent.
         super().send_and_recv(flush=flush, event=event, request=request, recv=True)
-        while request is not None and self.sent_requests:
-            unsent = [self.socket] if self.data_send else []
-            remaining = max(0.0, self._deadline - time.monotonic())
-            readable, writable, _ = select.select([self.socket], unsent, [], remaining)
-            if not (readable or writable):
+        while not flush:
+            remaining = self._deadline - time.monotonic()
+            if remaining <= 0:
                 raise TimeoutError(
-                    f"The X server did not answer within {ANSWER_TIMEOUT:g} s."
+                    f"Reading from the X server took over {READ_TIMEOUT:g} s."
                 )
+            if request is None or not self.sent_requests:
+                return
+            unsent = [self.socket] if self.data_send else []
+            select.select([self.socket], unsent, [], remaining)
             self.send_recv_lock.acquire()
             super().send_and_recv(request=request, recv=True)
 
@@ -289,15 +292,14 @@ class XorgPhysicalInput:
     def read(self) -> InputSample | Unavailable:
         """Apply all input the X server handled before this call.
 
-        Waits for the X server to answer, at most ANSWER_TIMEOUT seconds in
-        total. A server that takes longer cannot vouch that the user is idle,
-        so coverage is then lost.
+        Takes at most about READ_TIMEOUT seconds, then gives up: until all that
+        input is read, the user may not be idle, so coverage is lost.
         """
         if self._lost is not None:
             return self._lost
         active = False
         try:
-            self._connection.allow_wait()
+            self._connection.restart_deadline()
             # Any reply follows the events of all input handled before it.
             xrequest.GetInputFocus(display=self._connection)
             while self._connection.pending_events():
@@ -306,6 +308,8 @@ class XorgPhysicalInput:
         except (xerror.ConnectionClosedError, OSError) as error:
             self._lost = Unavailable(f"Lost the X display connection: {error}")
         if self._lost is not None:
+            # The server would otherwise keep queueing events for this client.
+            self.close()
             return self._lost
         return InputSample(time.monotonic(), active, self._tracker.held)
 

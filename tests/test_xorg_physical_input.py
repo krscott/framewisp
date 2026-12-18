@@ -28,7 +28,7 @@ from framewisp.physical_input import (
     Unavailable,
 )
 from framewisp.takeover import ActionGate, Blocked
-from framewisp.xorg_physical_input import ANSWER_TIMEOUT, XorgPhysicalInput
+from framewisp.xorg_physical_input import READ_TIMEOUT, XorgPhysicalInput
 
 # Xvfb's XTEST devices, after the core pointer and keyboard (2 and 3), and
 # its own mouse and keyboard.
@@ -37,6 +37,8 @@ XTEST_KEYBOARD = 5
 MOUSE = 6
 KEYBOARD = 7
 A_KEY = 38
+# Seconds of a stall that fails the timing checks if a read waits for its end.
+LONG_STALL = READ_TIMEOUT + 3
 # XInput 1 event types, after the extension's first event.
 DEVICE_VALUATOR = 0
 DEVICE_KEY_PRESS = 1
@@ -168,16 +170,23 @@ def holder(xvfb_display: str) -> Iterator[None]:
 
 
 @pytest.fixture
-def stall(xvfb_server: subprocess.Popen[bytes]) -> Iterator[Callable[[], None]]:
-    """Stop the X server, as a server that hangs with its connections open."""
+def stall(xvfb_server: subprocess.Popen[bytes]) -> Iterator[Callable[[float], None]]:
+    """Stop the X server for some seconds, as one that hangs with its
+    connections open."""
+    timers: list[threading.Timer] = []
 
-    def stop() -> None:
+    def stop(seconds: float) -> None:
+        timer = threading.Timer(seconds, xvfb_server.send_signal, [signal.SIGCONT])
+        timers.append(timer)
         xvfb_server.send_signal(signal.SIGSTOP)
         os.waitid(os.P_PID, xvfb_server.pid, os.WSTOPPED | os.WNOWAIT)
+        timer.start()
 
     try:
         yield stop
     finally:
+        for timer in timers:
+            timer.cancel()
         xvfb_server.send_signal(signal.SIGCONT)
 
 
@@ -320,29 +329,44 @@ def test_lost_server_makes_physical_input_unavailable(
 
 # R-TAKEOVER-10
 def test_stalled_server_makes_physical_input_unavailable(
-    stall: Callable[[], None], xvfb_server: subprocess.Popen[bytes]
+    stall: Callable[[float], None], xvfb_server: subprocess.Popen[bytes]
 ) -> None:
     with opened() as source:
         assert idle(source.read())
-        stall()
+        stall(LONG_STALL)
         start = time.monotonic()
         lost = source.read()
-        assert time.monotonic() - start < ANSWER_TIMEOUT + 1
+        assert time.monotonic() - start < READ_TIMEOUT + 1
         assert isinstance(lost, Unavailable)
-        assert "did not answer" in lost.reason
+        assert "took over" in lost.reason
         # Input during the stall may be missed, so recovery does not count.
         xvfb_server.send_signal(signal.SIGCONT)
         assert source.read() == lost
+        # The server does not queue events for a source that ignores them.
+        with pytest.raises(OSError):
+            os.fstat(source.fileno())
+
+
+# R-TAKEOVER-10
+def test_backlog_too_long_to_read_is_unavailable(
+    devices: XvfbDevices, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with opened() as source:
+        for _ in range(3000):
+            devices.move(1, 0)
+        # Reading these takes far longer than this, but the server answers at once.
+        monkeypatch.setattr(xorg_physical_input, "READ_TIMEOUT", 0.02)
+        assert isinstance(source.read(), Unavailable)
 
 
 # R-TAKEOVER-10
 def test_stall_while_reading_an_added_device_is_unavailable(
-    stall: Callable[[], None], monkeypatch: pytest.MonkeyPatch
+    stall: Callable[[float], None], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     decode = xorg_physical_input.decode_hierarchy
 
     def stalling(data: bytes) -> list[tuple[int, int, bool]]:
-        stall()
+        stall(LONG_STALL)
         return decode(data)
 
     with opened() as source:
@@ -350,45 +374,36 @@ def test_stall_while_reading_an_added_device_is_unavailable(
         monkeypatch.setattr(xorg_physical_input, "decode_hierarchy", stalling)
         start = time.monotonic()
         assert isinstance(source.read(), Unavailable)
-        assert time.monotonic() - start < ANSWER_TIMEOUT + 1
+        assert time.monotonic() - start < READ_TIMEOUT + 1
 
 
 # R-TAKEOVER-10
 def test_server_stalled_before_observing_is_unavailable(
-    stall: Callable[[], None],
+    stall: Callable[[float], None],
 ) -> None:
-    stall()
+    stall(LONG_STALL)
     start = time.monotonic()
     result = XorgPhysicalInput.open()
-    assert time.monotonic() - start < ANSWER_TIMEOUT + 1
+    assert time.monotonic() - start < READ_TIMEOUT + 1
     assert isinstance(result, Unavailable)
-    assert "did not answer" in result.reason
+    assert "took over" in result.reason
 
 
 def test_short_stall_keeps_held_input(
-    devices: XvfbDevices,
-    stall: Callable[[], None],
-    xvfb_server: subprocess.Popen[bytes],
+    devices: XvfbDevices, stall: Callable[[float], None]
 ) -> None:
     with opened() as source:
         devices.key(A_KEY, True)
         assert sampled(source.read()) == (True, True)
-        stall()
-        recover = threading.Timer(
-            ANSWER_TIMEOUT / 4, xvfb_server.send_signal, [signal.SIGCONT]
-        )
-        recover.start()
-        try:
-            assert sampled(source.read()) == (False, True)
-        finally:
-            recover.join()
+        stall(READ_TIMEOUT / 4)
+        assert sampled(source.read()) == (False, True)
         devices.key(A_KEY, False)
         assert sampled(source.read()) == (True, False)
 
 
 # R-TAKEOVER-10
 def test_stalled_server_blocks_actions_without_hanging_controls(
-    stall: Callable[[], None],
+    stall: Callable[[float], None],
 ) -> None:
     with opened() as source:
         gate = ActionGate(physical_input=source)
@@ -398,7 +413,7 @@ def test_stalled_server_blocks_actions_without_hanging_controls(
             assert time.monotonic() < deadline
             time.sleep(0.02)
         check = gate.admit()
-        stall()
+        stall(LONG_STALL)
         replies: list[Blocked | None] = []
         checking = threading.Thread(target=lambda: replies.append(check()), daemon=True)
         start = time.monotonic()
@@ -407,9 +422,9 @@ def test_stalled_server_blocks_actions_without_hanging_controls(
         assert gate.state() == "suspended"
         checking.join(timeout=5)
         # The check, the suspension and the state share one wait.
-        assert time.monotonic() - start < ANSWER_TIMEOUT + 1
+        assert time.monotonic() - start < READ_TIMEOUT + 1
         assert replies == [Blocked("suspended", None)]
-        assert "did not answer" in (gate.lost() or "")
+        assert "took over" in (gate.lost() or "")
 
 
 # R-TAKEOVER-10

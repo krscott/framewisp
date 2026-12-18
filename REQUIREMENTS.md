@@ -640,8 +640,8 @@ from a detector and its tests cover each requirement.
   jittery sensor is not the user taking back the desktop.
 
 - **R-TAKEOVER-10** [test] When framewisp cannot observe physical input,
-  including on Xwayland, after losing the X server connection or when the X
-  server does not answer within 1 second, it reports physical input as
+  including on Xwayland, after losing the X server connection or when reading
+  it from the X server takes over 1 second, it reports physical input as
   unavailable, never as idle.
 
   Rationale: Xwayland sees only input sent to its own clients. Treating a
