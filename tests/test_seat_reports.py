@@ -133,6 +133,20 @@ def test_key_held_when_observing_starts_is_not_quiet(seat: SimulatedSeat) -> Non
     assert reports.read() == ReportSample(102, (Report(100.25, True),), quiet=False)
 
 
+def test_release_of_key_held_when_observing_starts_is_not_reported_at_once(
+    seat: SimulatedSeat,
+) -> None:
+    # R-ACTIVITY-7
+    seat.held = True
+    reports = seat.connect()
+    # The client has asked for nothing when the release arrives.
+    seat.input(reports, 104.0625)
+    seat.now = 104.25
+    assert reports.read() == ReportSample(
+        104.25, (Report(100.25, True), Report(104.25, False)), quiet=False
+    )
+
+
 @pytest.mark.parametrize("unread", [MAX_REPORTS, MAX_REPORTS + 1, 3 * MAX_REPORTS])
 def test_too_many_unread_reports_end_observation_at_the_next_request(
     seat: SimulatedSeat, reports: SeatReports, unread: int

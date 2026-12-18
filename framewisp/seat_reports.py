@@ -43,6 +43,9 @@ class SeatReports:
         # Reports the client has not read yet, oldest first. With more than
         # MAX_REPORTS, some may be missing and the client can never read them.
         self._unread: list[Report] = []
+        # Notice what is already held, which no event announces. Otherwise its
+        # release could look like the first input in QUIET and be reported at once.
+        self.observe()
 
     def observe(self) -> ReportSample | Unavailable:
         """Read the seat's input and keep the reports that came due for `read`.
