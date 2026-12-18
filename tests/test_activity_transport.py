@@ -21,10 +21,8 @@ Pair = tuple[socket.socket, socket.socket]
 Serve = Callable[[ReportSource], RemoteReports]
 
 
-def encode(
-    now: float, *reports: tuple[float, int], quiet: int = 0, version: bytes = REQUEST
-) -> bytes:
-    return struct.pack("=cBd", version, quiet, now) + b"".join(
+def encode(now: float, *reports: tuple[float, int], quiet: int = 0) -> bytes:
+    return struct.pack("=dB", now, quiet) + b"".join(
         struct.pack("=dB", at, held) for at, held in reports
     )
 
@@ -103,9 +101,9 @@ def test_each_read_takes_a_fresh_sample(serve: Serve) -> None:
     physical.active = physical.held = True
     later = reports.read()
     assert isinstance(later, ReportSample)
-    assert later.now > sample.now
-    assert later.reports == (Report(later.now, held=True),)
-    assert not later.quiet
+    (report,) = later.reports
+    assert report.held and not later.quiet
+    assert sample.now < report.at <= later.now
 
 
 def test_losing_the_service_blocks_actions(serve: Serve) -> None:
@@ -126,7 +124,7 @@ def test_reads_every_report_since_the_previous_sample(pair: Pair) -> None:
     reports = RemoteReports(client, clock=lambda: 100.0)
     most = tuple((i / 4, i % 2) for i in range(MAX_REPORTS))
     service.send(encode(100, *most))
-    service.send(encode(100, quiet=0))
+    service.send(encode(100))
     assert reports.read() == ReportSample(
         100, tuple(Report(at, bool(held)) for at, held in most), quiet=False
     )
@@ -140,7 +138,6 @@ def test_reads_every_report_since_the_previous_sample(pair: Pair) -> None:
         pytest.param(encode(100)[:-1], id="truncated sample"),
         pytest.param(encode(100, (99, 0))[:-1], id="truncated report"),
         pytest.param(encode(100, *[(99, 0)] * (MAX_REPORTS + 1)), id="too long"),
-        pytest.param(encode(100, version=b"\x02"), id="version"),
         pytest.param(encode(99.9), id="before the request"),
         pytest.param(encode(100.1), id="in the future"),
         pytest.param(encode(nan), id="no time"),
@@ -174,6 +171,26 @@ def test_answers_must_agree_with_earlier_ones(pair: Pair) -> None:
     assert held.read() == INVALID
 
 
+def test_missing_report_of_new_input_blocks_actions(pair: Pair) -> None:
+    # R-TAKEOVER-10, R-TAKEOVER-12
+    client, service = pair
+    now = 100.0
+
+    def clock() -> float:
+        return now
+
+    gate = ActionGate(clock)
+    gate.start_observing(RemoteReports(client, clock=clock))
+    service.send(encode(now, quiet=1))
+    gate.resume()
+    now += 1
+    service.send(encode(now, quiet=1))
+    assert gate.state() == "enabled"
+    service.send(encode(now))
+    assert gate.state() == "suspended"
+    assert gate.lost() == INVALID.reason
+
+
 def test_report_from_before_the_previous_sample_is_invalid(pair: Pair) -> None:
     client, service = pair
     reports = RemoteReports(client, clock=lambda: 100.0)
@@ -185,9 +202,8 @@ def test_report_from_before_the_previous_sample_is_invalid(pair: Pair) -> None:
 
 def test_asks_again_when_an_answer_arrives_late(pair: Pair) -> None:
     client, service = pair
-    # It reads the clock for the deadline, then for each request before sending
-    # it, on receiving the answer and for the answer's age.
-    clock = Clock(10, 10, 10.5, 10.5, 10.5, 10.6, 10.6)
+    # When it first asks, then when each answer arrives.
+    clock = Clock(10, 10.5, 10.6)
     reports = RemoteReports(client, clock=clock)
     service.send(encode(10, (9, 0), quiet=1))
     service.send(encode(10.5, (10.5, 1)))
@@ -196,12 +212,13 @@ def test_asks_again_when_an_answer_arrives_late(pair: Pair) -> None:
     )
 
 
-def test_late_answers_end_observation(pair: Pair) -> None:
-    # R-TAKEOVER-10
+@pytest.mark.parametrize("taken", [10.5, 10.99])
+def test_late_answers_end_observation(pair: Pair, taken: float) -> None:
+    # R-TAKEOVER-10: even when the last sample is recent
     client, service = pair
-    reports = RemoteReports(client, clock=Clock(10, 10, 10.5, 10.5, 10.5, 11))
+    reports = RemoteReports(client, clock=Clock(10, 10.5, 11.01))
     service.send(encode(10, quiet=1))
-    service.send(encode(10.5, quiet=1))
+    service.send(encode(taken, quiet=1))
     lost = reports.read()
     assert lost == Unavailable("The activity service took over 1 s.")
 

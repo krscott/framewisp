@@ -665,7 +665,7 @@ investigate or ask; never invent a rationale.
   including on Xwayland, after losing its connection to the X server or the
   activity service, or when reading from either takes over 1 second, it reports
   physical input as unavailable, never as idle. The same holds when the activity
-  service gives an answer that cannot be current or valid.
+  service gives an invalid answer, or no current one within that second.
 
   Rationale: Xwayland sees only input sent to its own clients. Treating a
   blind spot as idle would let actions run over the user. Waiting longer for a

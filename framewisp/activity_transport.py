@@ -10,12 +10,19 @@ Both ends take an already connected AF_UNIX SOCK_SEQPACKET socket, which keeps
 messages apart, and must see the same `time.monotonic()` clock. Connecting them
 is up to the callers:
 
-- The client must make sure that it reached the activity service.
+- The client must make sure that it reached the activity service. It must connect
+  only when it starts to read, then keep reading.
 - The service must answer only a peer that may receive activity reports, and
   close the connection once the peer may not (`activity_access.check_peer`).
-- The service must derive the reports of all connections from one
-  `ActivityReporter` that outlives them. A new one reports the next input at
-  once, so a client that kept reconnecting would learn when each input occurred.
+  Answers must not wait for that check, since a late one ends observation.
+- Each connection needs its own `ReportSource`, which returns every report since
+  the connection began exactly once. An `ActivityReporter` returns each report to only
+  one caller, so connections must not share one directly.
+- All reports for a seat must still come from one `ActivityReporter` that outlives
+  the connections. A new one reports the next input at once, so a client that
+  kept reconnecting would learn when each input occurred.
+- The service must read devices as input arrives, not only when asked. Otherwise
+  the time an answer takes would show whether input was waiting.
 """
 
 import socket
@@ -35,12 +42,12 @@ MAX_AGE = 0.1
 # Reports in one sample, enough for a client that has not read for 16 seconds.
 MAX_REPORTS = 64
 
-# A request is only the version of these messages. Change it with their format
-# or meaning.
+# A request is only the version of these messages, and the service answers no
+# other. Change it with their format or meaning.
 _REQUEST = b"\x01"
-# An answer is the version, whether the source is quiet and the sample's time,
-# then each report's time and whether a key or button is held.
-_SAMPLE = struct.Struct("=cBd")
+# An answer is the sample's time and whether the source is quiet, then each
+# report's time and whether a key or button is held.
+_SAMPLE = struct.Struct("=dB")
 _REPORT = struct.Struct("=dB")
 
 
@@ -67,7 +74,7 @@ def answer(sock: socket.socket, source: ReportSource) -> str | None:
     if len(sample.reports) > MAX_REPORTS:
         return "The client did not ask for reports often enough."
     reports = (_REPORT.pack(report.at, report.held) for report in sample.reports)
-    data = _SAMPLE.pack(_REQUEST, sample.quiet, sample.now) + b"".join(reports)
+    data = _SAMPLE.pack(sample.now, sample.quiet) + b"".join(reports)
     try:
         sock.send(data)
     except OSError as error:
@@ -87,8 +94,8 @@ class RemoteReports:
     ) -> None:
         self._sock = sock
         self._clock = clock
-        # The time of the latest sample and the latest report in any.
-        self._now = 0.0
+        self._previous: ReportSample | None = None
+        # The latest report in any sample.
         self._latest: Report | None = None
         self._lost: Unavailable | None = None
 
@@ -96,60 +103,72 @@ class RemoteReports:
         self._sock.close()
 
     def read(self) -> ReportSample | Unavailable:
-        """Ask for a sample, and again while the answer arrives too late to act on."""
         if self._lost is not None:
             return self._lost
-        deadline = self._clock() + READ_TIMEOUT
+        sample = self._read()
+        if isinstance(sample, Unavailable):
+            self._lost = sample
+            self.close()
+        return sample
+
+    def _read(self) -> ReportSample | Unavailable:
+        """Ask for a sample, and again while the answer arrives too late to act on."""
+        asked = self._clock()
+        deadline = asked + READ_TIMEOUT
+        late = Unavailable(f"The activity service took over {READ_TIMEOUT:g} s.")
         reports: tuple[Report, ...] = ()
         while True:
-            sample = self._ask(deadline)
-            if isinstance(sample, Unavailable):
-                self._lost = sample
-                self.close()
-                return sample
+            try:
+                # At most one request is unanswered, so sending never has to wait.
+                self._sock.setblocking(False)
+                self._sock.send(_REQUEST)
+                self._sock.settimeout(deadline - asked)
+                data = self._sock.recv(_SAMPLE.size + MAX_REPORTS * _REPORT.size + 1)
+            except TimeoutError:
+                return late
+            except OSError as error:
+                return Unavailable(f"Lost the activity service: {error.strerror}")
+            received = self._clock()
+            if not data:
+                return Unavailable("The activity service ended the connection.")
+            if received >= deadline:
+                return late
+            sample = self._parse(data, asked, received)
+            if sample is None:
+                return Unavailable("The activity service gave an invalid answer.")
             reports += sample.reports
-            if self._clock() - sample.now <= MAX_AGE:
+            if received - sample.now <= MAX_AGE:
                 return ReportSample(sample.now, reports, sample.quiet)
+            asked = received
 
-    def _ask(self, deadline: float) -> ReportSample | Unavailable:
-        late = Unavailable(f"The activity service took over {READ_TIMEOUT:g} s.")
-        asked = self._clock()
-        if asked >= deadline:
-            return late
-        try:
-            # At most one request is unanswered, so sending never has to wait.
-            self._sock.setblocking(False)
-            self._sock.send(_REQUEST)
-            self._sock.settimeout(deadline - asked)
-            data = self._sock.recv(_SAMPLE.size + MAX_REPORTS * _REPORT.size + 1)
-        except TimeoutError:
-            return late
-        except OSError as error:
-            return Unavailable(f"Lost the activity service: {error.strerror}")
-        if not data:
-            return Unavailable("The activity service ended the connection.")
-        sample = self._parse(data, asked)
-        return sample or Unavailable("The activity service gave an invalid answer.")
+    def _parse(self, data: bytes, asked: float, received: float) -> ReportSample | None:
+        """Return the sample in an answer, or None if it is not a possible one.
 
-    def _parse(self, data: bytes, asked: float) -> ReportSample | None:
-        """Return the sample in an answer to a request sent at `asked`, or None if
-        it is not a possible one."""
-        count, rest = divmod(len(data) - _SAMPLE.size, _REPORT.size)
-        if rest or not 0 <= count <= MAX_REPORTS:
+        `asked` and `received` are when the request was sent and the answer arrived.
+        """
+        # An answer with too many reports was cut off within one.
+        if len(data) < _SAMPLE.size or (len(data) - _SAMPLE.size) % _REPORT.size:
             return None
-        version, quiet, now = _SAMPLE.unpack_from(data)
+        now, quiet = _SAMPLE.unpack_from(data)
         # An earlier sample answers no request of ours. NaN fails every comparison.
-        if version != _REQUEST or quiet > 1 or not asked <= now <= self._clock():
+        if quiet > 1 or not asked <= now <= received:
             return None
+        previous, latest = self._previous, self._latest
+        since = 0.0 if previous is None else previous.now
         reports: list[Report] = []
-        since = self._now
         for at, held in _REPORT.iter_unpack(data[_SAMPLE.size :]):
             if held > 1 or not since <= at <= now:
                 return None
-            reports.append(Report(at, bool(held)))
+            latest = Report(at, bool(held))
+            reports.append(latest)
             since = at
-        latest = reports[-1] if reports else self._latest
-        if quiet and latest and (latest.held or now < latest.at + QUIET):
+        if quiet:
+            if latest and (latest.held or now < latest.at + QUIET):
+                return None
+        elif previous and previous.quiet and not reports:
+            # The first input after a quiet sample is reported at once, so a
+            # report is missing.
             return None
-        self._now, self._latest = now, latest
-        return ReportSample(now, tuple(reports), bool(quiet))
+        self._previous = ReportSample(now, tuple(reports), bool(quiet))
+        self._latest = latest
+        return self._previous
