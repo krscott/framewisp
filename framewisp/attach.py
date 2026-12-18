@@ -799,6 +799,7 @@ def _share_desktop(
         with lock_desktop() as directory:
             try:
                 session_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+                # The desktop directory is in the validated XDG_RUNTIME_DIR.
                 login = watch_login_session(stop, directory.parent)
                 if isinstance(login, Unwatched):
                     print(

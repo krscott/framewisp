@@ -33,9 +33,19 @@ from framewisp.activity_access import (
     decide,
 )
 
+
+def session_path(id: str) -> str:
+    return f"{MANAGER_PATH}/session/_3{id}"
+
+
+def user_path(uid: int) -> str:
+    return f"{MANAGER_PATH}/user/_{uid}"
+
+
 UID = os.getuid()
 DESKTOP = LoginSession(
     id="3",
+    path=session_path("3"),
     uid=UID,
     seat="seat0",
     type="wayland",
@@ -45,10 +55,15 @@ DESKTOP = LoginSession(
     locked=False,
 )
 SERVICE_MANAGER = replace(
-    DESKTOP, id="1", seat="", type="unspecified", session_class="manager"
+    DESKTOP,
+    id="1",
+    path=session_path("1"),
+    seat="",
+    type="unspecified",
+    session_class="manager",
 )
-SSH = replace(DESKTOP, id="4", seat="", type="tty", remote=True)
-OTHER_SEAT = replace(DESKTOP, id="5", seat="seat1")
+SSH = replace(DESKTOP, id="4", path=session_path("4"), seat="", type="tty", remote=True)
+OTHER_SEAT = replace(DESKTOP, id="5", path=session_path("5"), seat="seat1")
 
 
 # R-ACTIVITY-1
@@ -60,7 +75,9 @@ OTHER_SEAT = replace(DESKTOP, id="5", seat="seat1")
         InServiceManager(UID, (DESKTOP, replace(OTHER_SEAT, state="closing"))),
         # A text console on the same or another seat serves no desktop.
         InServiceManager(UID, (DESKTOP, replace(OTHER_SEAT, type="tty"))),
-        InServiceManager(UID, (DESKTOP, replace(DESKTOP, id="6", type="tty"))),
+        InServiceManager(
+            UID, (DESKTOP, replace(DESKTOP, id="6", path=session_path("6"), type="tty"))
+        ),
     ],
 )
 def test_eligible(placement: Placement) -> None:
@@ -112,9 +129,6 @@ class FakeLogind:
               <method name="GetUserByPID">
                 <arg type="u" direction="in"/><arg type="o" direction="out"/>
               </method>
-              <method name="GetSession">
-                <arg type="s" direction="in"/><arg type="o" direction="out"/>
-              </method>
             </interface>
             <interface name="{SESSION}">
               <property name="Id" type="s" access="read"/>
@@ -135,9 +149,7 @@ class FakeLogind:
         self.bus = bus
         bus.register_object(MANAGER_PATH, manager, self.method, None, None)
         for item in self.sessions:
-            bus.register_object(
-                session_path(item.id), session, None, self.property, None
-            )
+            bus.register_object(item.path, session, None, self.property, None)
         bus.register_object(user_path(UID), user, None, self.property, None)
 
     def method(
@@ -150,14 +162,7 @@ class FakeLogind:
         parameters: GLib.Variant,
         invocation: Gio.DBusMethodInvocation,
     ) -> None:
-        (key,) = parameters.unpack()
-        if method == "GetSession":
-            if any(item.id == key for item in self.sessions):
-                invocation.return_value(GLib.Variant("(o)", (session_path(key),)))
-            else:
-                invocation.return_dbus_error(f"{LOGIND}.NoSuchSession", "Not found")
-            return
-        pid = key
+        (pid,) = parameters.unpack()
         self.on_lookup()
         if method == "GetSessionByPID" and pid in self.session_pids:
             found = session_path(self.session_pids[pid])
@@ -175,12 +180,12 @@ class FakeLogind:
         self, bus: Gio.DBusConnection, sender: str, path: str, interface: str, name: str
     ) -> GLib.Variant:
         if interface == USER:
-            sessions = [(item.id, session_path(item.id)) for item in self.sessions]
+            sessions = [(item.id, item.path) for item in self.sessions]
             return {
                 "UID": GLib.Variant("u", UID),
                 "Sessions": GLib.Variant("a(so)", sessions),
             }[name]
-        item = next(item for item in self.sessions if session_path(item.id) == path)
+        item = next(item for item in self.sessions if item.path == path)
         seat_path = f"{MANAGER_PATH}/seat/{item.seat}" if item.seat else "/"
         return {
             "Id": GLib.Variant("s", item.id),
@@ -192,14 +197,6 @@ class FakeLogind:
             "State": GLib.Variant("s", item.state),
             "LockedHint": GLib.Variant("b", item.locked),
         }[name]
-
-
-def session_path(id: str) -> str:
-    return f"{MANAGER_PATH}/session/_3{id}"
-
-
-def user_path(uid: int) -> str:
-    return f"{MANAGER_PATH}/user/_{uid}"
 
 
 FLAGS = (

@@ -3,8 +3,9 @@
 The share watches the login session whose desktop its runner serves, as
 activity reports place a process (R-ACTIVITY-1). logind signals when that login
 session is asked to lock, is reported locked, stops being the active one on its
-seat or ends, and when the computer prepares to sleep. logind changes a login
-session's State without a signal, so the watch also reads it every second.
+seat or ends, and when the computer prepares to sleep. logind advertises a
+login session's State as emitting changes but never sends them, so the watch
+also reads it every second.
 
 Desktops that lock without telling logind go unnoticed, except COSMIC: its
 locker keeps $XDG_RUNTIME_DIR/cosmic-greeter-$XDG_SESSION_ID.lock while it locks
@@ -42,6 +43,14 @@ AWAY: dict[Away, str] = {
     "ended": "Your login session has ended.",
     "inactive": "Your login session is not the active one on its seat.",
     "locked": "Your login session is locked.",
+}
+# Why a share refuses to start.
+REFUSALS: dict[Away, str] = {
+    "ended": "This terminal's login session has ended; run this from a terminal "
+    "on the current desktop.",
+    "inactive": "This terminal's login session is not the active one on its "
+    "seat; run this from a terminal on the current desktop.",
+    "locked": AWAY["locked"],
 }
 LOCK_FILE = "Your login session is locked: {} exists."
 # Milliseconds between reads of the login session's State, and between checks
@@ -98,15 +107,24 @@ class LoginSessionWatch:
     def leave(self, reason: str) -> None:
         if self.closed:
             return
-        if self.left is None:
+        # Something else that already stopped the share keeps the blame.
+        if self.left is None and not self.stop.is_set():
             self.left = reason
         self.stop.set()
 
     def locking(self, _parameters: GLib.Variant) -> None:
         self.leave("Your login session was asked to lock.")
 
-    def changed(self, _parameters: GLib.Variant) -> None:
-        self.read()
+    def changed(self, parameters: GLib.Variant) -> None:
+        # Act on the values the signal carries, since a read could find the
+        # user already back.
+        _, values, _ = parameters.unpack()
+        if values.get("Active") is False:
+            self.leave(AWAY["inactive"])
+        elif values.get("LockedHint") is True:
+            self.leave(AWAY["locked"])
+        else:
+            self.read()
 
     def removed(self, parameters: GLib.Variant) -> None:
         _, path = parameters.unpack()
@@ -154,7 +172,7 @@ class LoginSessionWatch:
         except GLib.Error as error:
             self.leave(f"Cannot check your login session for locks: {error.message}")
             return
-        reason = _away(properties)
+        reason = _check(properties, AWAY)
         if reason is not None:
             self.leave(reason)
 
@@ -165,8 +183,7 @@ class LoginSessionWatch:
         for subscription in self.subscriptions:
             self.bus.signal_unsubscribe(subscription)
         self.bus.disconnect(self.closing)
-        if not self.bus.is_closed():
-            self.bus.close_sync(None)
+        _close(self.bus)
 
 
 def watch_login_session(
@@ -191,32 +208,19 @@ def watch_login_session(
     placement = place(bus, os.getpid())
     login = placement if isinstance(placement, Ineligible) else served_login(placement)
     if isinstance(login, Ineligible):
-        bus.close_sync(None)
+        _close(bus)
         return Unwatched(login.reason)
-    if login.type not in GRAPHICAL:
-        bus.close_sync(None)
-        return Unwatched("the login session has no graphical desktop")
-    try:
-        (path,) = bus.call_sync(
-            LOGIND,
-            MANAGER_PATH,
-            MANAGER,
-            "GetSession",
-            GLib.Variant("(s)", (login.id,)),
-            GLib.VariantType("(o)"),
-            Gio.DBusCallFlags.NONE,
-            TIMEOUT,
-            None,
-        ).unpack()
-    except GLib.Error as error:
-        bus.close_sync(None)
-        return Unwatched(f"cannot query logind: {error.message}")
+    if not login.seat and login.type not in GRAPHICAL:
+        _close(bus)
+        return Unwatched(
+            "the terminal's login session, such as an ssh login, has no desktop"
+        )
     lock_file = runtime_dir / f"cosmic-greeter-{login.id}.lock"
-    watch = LoginSessionWatch(stop, bus, str(path), lock_file)
-    # The bus applies the watch's signal subscriptions before answering this
-    # later call, so no change after it goes unnoticed.
+    watch = LoginSessionWatch(stop, bus, login.path, lock_file)
+    # The bus registers the watch's subscriptions before it routes this later
+    # call to logind, so no change after the read goes unnoticed.
     try:
-        reason = _away(get_all(bus, str(path), SESSION))
+        reason = _check(get_all(bus, login.path, SESSION), REFUSALS)
     except GLib.Error as error:
         reason = f"Cannot check your login session for locks: {error.message}"
     if reason is None and lock_file.exists():
@@ -225,6 +229,13 @@ def watch_login_session(
         watch.close()
         raise RuntimeError(reason)
     return watch
+
+
+def _close(bus: Gio.DBusConnection) -> None:
+    try:
+        bus.close_sync(None)
+    except GLib.Error:
+        pass  # Already closed.
 
 
 def _on(handle: Callable[[GLib.Variant], None]) -> Callable[..., None]:
@@ -244,7 +255,8 @@ def _on(handle: Callable[[GLib.Variant], None]) -> Callable[..., None]:
     return handler
 
 
-def _away(properties: GLib.Variant) -> str | None:
+def _check(properties: GLib.Variant, messages: dict[Away, str]) -> str | None:
+    """Return the message for why the user is away, or None while present."""
     # pygobject-stubs omit that lookup_value returns None for a missing value.
     state, locked = (
         cast(GLib.Variant | None, properties.lookup_value(name, GLib.VariantType(type)))
@@ -253,4 +265,4 @@ def _away(properties: GLib.Variant) -> str | None:
     if state is None or locked is None:
         return "Cannot check your login session for locks: logind gave no state."
     reason = away(state.unpack(), locked.unpack())
-    return None if reason is None else AWAY[reason]
+    return None if reason is None else messages[reason]

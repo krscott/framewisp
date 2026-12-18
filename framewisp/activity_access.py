@@ -51,6 +51,8 @@ class LoginSession:
     """What logind reports about one login session."""
 
     id: str
+    # Its object path on logind's bus.
+    path: str
     uid: int
     seat: str
     type: str
@@ -266,6 +268,7 @@ def _login_session(bus: Gio.DBusConnection, path: str) -> LoginSession:
     properties = get_all(bus, path, SESSION)
     return LoginSession(
         id=_value(properties, "Id", "s"),
+        path=path,
         uid=_value(properties, "User", "(uo)")[0],
         seat=_value(properties, "Seat", "(so)")[0],
         type=_value(properties, "Type", "s"),

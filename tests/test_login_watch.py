@@ -25,17 +25,23 @@ from test_activity_access import (
     session_path,
     system_bus,
 )
+from test_attach import _SERVER  # pyright: ignore[reportPrivateUsage]
 from test_attach import (  # Its runner script with a stand-in portal.
-    _SERVER,  # pyright: ignore[reportPrivateUsage]
+    read_terminal,
+    wait_file,
 )
-from test_attach import read_terminal, wait_file
 
 from framewisp.activity_access import MANAGER, MANAGER_PATH, SESSION, LoginSession
-from framewisp.login_watch import LoginSessionWatch, Unwatched, watch_login_session
+from framewisp.login_watch import (
+    AWAY,
+    LoginSessionWatch,
+    Unwatched,
+    watch_login_session,
+)
 from framewisp.portal import dispatch_events
 
 PROPERTIES = "org.freedesktop.DBus.Properties"
-OTHER = replace(DESKTOP, id="7", seat="seat1")
+OTHER = replace(DESKTOP, id="7", path=session_path("7"), seat="seat1")
 
 
 @pytest.fixture
@@ -190,6 +196,62 @@ def test_other_login_sessions_and_resuming_do_not_stop(
 
 
 # R-ATTACH-13
+@pytest.mark.parametrize(
+    ("values", "reason"),
+    [
+        ({"LockedHint": GLib.Variant("b", True)}, AWAY["locked"]),
+        ({"Active": GLib.Variant("b", False)}, AWAY["inactive"]),
+    ],
+)
+def test_leaving_and_returning_before_a_read_stops(
+    address: str, tmp_path: Path, values: dict[str, GLib.Variant], reason: str
+) -> None:
+    """The signal counts even when the user is back before a read."""
+    logind = FakeLogind((DESKTOP,), session_pids={os.getpid(): "3"})
+    stop = Event()
+    with serving(address, logind):
+        login = watch(tmp_path, stop)
+        try:
+            changed(logind, "3", **values)
+            assert until(stop)
+        finally:
+            login.close()
+    assert login.left == reason
+
+
+# R-ATTACH-13
+def test_a_tty_started_desktop_is_watched(address: str, tmp_path: Path) -> None:
+    """Compositors started from a text login run in a seated tty login session."""
+    logind = FakeLogind(
+        (replace(DESKTOP, type="tty"),), session_pids={os.getpid(): "3"}
+    )
+    stop = Event()
+    with serving(address, logind):
+        login = watch(tmp_path, stop)
+        try:
+            emit(logind, session_path("3"), SESSION, "Lock")
+            assert until(stop)
+        finally:
+            login.close()
+    assert login.left == "Your login session was asked to lock."
+
+
+# R-ATTACH-13
+def test_an_earlier_stop_keeps_its_reason(address: str, tmp_path: Path) -> None:
+    logind = FakeLogind((DESKTOP,), session_pids={os.getpid(): "3"})
+    stop = Event()
+    with serving(address, logind):
+        login = watch(tmp_path, stop)
+        try:
+            stop.set()
+            emit(logind, session_path("3"), SESSION, "Lock")
+            until(Event(), 0.2)
+        finally:
+            login.close()
+    assert login.left is None
+
+
+# R-ATTACH-13
 def test_terminal_in_service_manager_watches_the_users_desktop(
     address: str, tmp_path: Path
 ) -> None:
@@ -213,9 +275,15 @@ def test_terminal_in_service_manager_watches_the_users_desktop(
         (
             replace(DESKTOP, state="online"),
             False,
-            "Your login session is not the active one on its seat.",
+            "This terminal's login session is not the active one on its seat; "
+            "run this from a terminal on the current desktop.",
         ),
-        (replace(DESKTOP, state="closing"), False, "Your login session has ended."),
+        (
+            replace(DESKTOP, state="closing"),
+            False,
+            "This terminal's login session has ended; run this from a terminal "
+            "on the current desktop.",
+        ),
         (
             DESKTOP,
             True,
@@ -239,7 +307,7 @@ def test_away_at_start_refuses(
 @pytest.mark.parametrize(
     ("logind", "reason"),
     [
-        (FakeLogind((SSH,), session_pids={os.getpid(): "4"}), "no graphical desktop"),
+        (FakeLogind((SSH,), session_pids={os.getpid(): "4"}), "has no desktop"),
         (
             FakeLogind((DESKTOP, OTHER), user_pids={os.getpid(): UID}),
             "2 graphical login sessions",
