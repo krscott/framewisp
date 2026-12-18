@@ -1,0 +1,147 @@
+"""Serve activity reports to at most one client per seat (R-ACTIVITY-7).
+
+`SeatClients` serves connected AF_UNIX SOCK_SEQPACKET sockets. Each `serve` call
+handles one connection until it ends and needs its own thread, so that neither
+checking another client nor another seat's devices can delay an answer.
+
+Nothing uses this yet. Its caller must:
+
+- Accept the connections, and limit how many it serves at once. Each one takes a
+  thread while it is checked, even if it is then refused.
+- Call `revoke` whenever a login session at the seat is locked, switched away or
+  ended, or the caller can no longer tell. `serve` checks access only when a
+  connection starts.
+"""
+
+import math
+import select
+import socket
+import time
+from collections.abc import Callable, Generator
+from contextlib import closing, contextmanager
+from threading import Lock
+from typing import Protocol
+
+from framewisp.activity_access import Eligible, Ineligible, check_peer
+from framewisp.activity_transport import answer
+from framewisp.physical_input import PhysicalInputSource, Unavailable
+from framewisp.seat_reports import SeatReports
+
+# Seconds without a request after which a client loses its seat. Runners ask many
+# times a second. A brief pause, such as a stopped process or a stalled desktop,
+# must not end the desktop share, but a stuck runner must not keep the seat from
+# the next one. Continuous input already cuts off a client after 16 seconds
+# (activity_transport.MAX_REPORTS).
+IDLE_TIMEOUT = 30.0
+
+
+class SeatSource(PhysicalInputSource, Protocol):
+    """Physical input on one seat's devices, which stay open until `close`."""
+
+    def fileno(self) -> int:
+        """Return a descriptor that is readable while a device has input.
+
+        It stays valid until `read` returns Unavailable or `close` is called.
+        """
+        ...
+
+    def close(self) -> None: ...
+
+
+class SeatClients:
+    """The one client of each seat, and the devices opened for it.
+
+    `open_source` opens the devices of a seat, as logind names it. `check`
+    decides whether a connected peer may receive activity reports.
+    """
+
+    def __init__(
+        self,
+        open_source: Callable[[str], SeatSource | Unavailable],
+        *,
+        check: Callable[[socket.socket], Eligible | Ineligible] = check_peer,
+    ) -> None:
+        self._open_source = open_source
+        self._check = check
+        self._lock = Lock()
+        # The connection that holds each seat.
+        self._clients: dict[str, socket.socket] = {}
+
+    def serve(self, sock: socket.socket) -> str:
+        """Serve the client connected to `sock`, then close it.
+
+        Blocks until the connection ends and returns why. The reason is for the
+        service: the client only sees the connection end. By then its devices are
+        closed and its seat is free.
+        """
+        with sock:
+            access = self._check(sock)
+            if isinstance(access, Ineligible):
+                return access.reason
+            with self._claim(access.seat, sock) as claimed:
+                if not claimed:
+                    return "The seat already has a client."
+                # `revoke` could not find this connection before it had the seat.
+                if self._check(sock) != access:
+                    return "The client's access changed while it connected."
+                source = self._open_source(access.seat)
+                if isinstance(source, Unavailable):
+                    return source.reason
+                with closing(source):
+                    return _report(sock, source)
+
+    def revoke(self, seat: str) -> None:
+        """Cut off the seat's client, if any, from another thread.
+
+        The client gets no answer sent after this returns. Its `serve` call then
+        closes the devices and returns. The client may connect again, which checks
+        its access again.
+        """
+        with self._lock:
+            sock = self._clients.get(seat)
+            if sock is not None:
+                # Unlike closing it, this wakes `serve` and cannot free the
+                # descriptor while `serve` uses it.
+                sock.shutdown(socket.SHUT_RDWR)
+
+    @contextmanager
+    def _claim(self, seat: str, sock: socket.socket) -> Generator[bool]:
+        """Hold the seat for `sock`, or yield False if another connection does."""
+        with self._lock:
+            claimed = self._clients.setdefault(seat, sock) is sock
+        try:
+            yield claimed
+        finally:
+            if claimed:
+                with self._lock:
+                    del self._clients[seat]
+
+
+def _report(sock: socket.socket, source: SeatSource) -> str:
+    """Answer the client until the connection must end, and return why.
+
+    Input alone never ends it, as that would show the client when input occurred.
+    """
+    reports = SeatReports(source)
+    ready = select.poll()
+    ready.register(sock, select.POLLIN)
+    # The source's descriptor is valid only if making the reports did not lose it.
+    sample = reports.observe()
+    if isinstance(sample, Unavailable):
+        return sample.reason
+    watched = source.fileno()
+    ready.register(watched, select.POLLIN)
+    deadline = time.monotonic() + IDLE_TIMEOUT
+    while (remaining := deadline - time.monotonic()) > 0:
+        # Any event counts, so that a hangup or error ends the connection below.
+        events = {fd for fd, _ in ready.poll(math.ceil(remaining * 1000))}
+        if watched in events:
+            sample = reports.observe()
+            if isinstance(sample, Unavailable):
+                return sample.reason
+        if sock.fileno() in events:
+            reason = answer(sock, reports)
+            if reason is not None:
+                return reason
+            deadline = time.monotonic() + IDLE_TIMEOUT
+    return f"The client did not ask for reports for {IDLE_TIMEOUT:g} s."
