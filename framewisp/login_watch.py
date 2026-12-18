@@ -15,7 +15,6 @@ absence proves nothing.
 
 # pyright: reportMissingModuleSource=false
 
-import os
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -46,9 +45,9 @@ AWAY: dict[Away, str] = {
 }
 # Why a share refuses to start.
 REFUSALS: dict[Away, str] = {
-    "ended": "This terminal's login session has ended; run this from a terminal "
+    "ended": "Your desktop's login session has ended; run this from a terminal "
     "on the current desktop.",
-    "inactive": "This terminal's login session is not the active one on its "
+    "inactive": "Your desktop's login session is not the active one on its "
     "seat; run this from a terminal on the current desktop.",
     "locked": AWAY["locked"],
 }
@@ -123,8 +122,6 @@ class LoginSessionWatch:
             self.leave(AWAY["inactive"])
         elif values.get("LockedHint") is True:
             self.leave(AWAY["locked"])
-        else:
-            self.read()
 
     def removed(self, parameters: GLib.Variant) -> None:
         _, path = parameters.unpack()
@@ -192,7 +189,8 @@ def watch_login_session(
     """Watch the login session whose desktop this process serves.
 
     Signals and timers run on the default main context. Raise RuntimeError when
-    that login session is already locked, inactive or ended.
+    that login session is already locked, inactive or ended, or cannot be
+    checked.
     """
     try:
         address = Gio.dbus_address_get_for_bus_sync(Gio.BusType.SYSTEM, None)
@@ -205,7 +203,8 @@ def watch_login_session(
         )
     except GLib.Error as error:
         return Unwatched(f"cannot connect to the system bus: {error.message}")
-    placement = place(bus, os.getpid())
+    # Our PID as /proc shows it, which `place` requires logind to see too.
+    placement = place(bus, int(Path("/proc/self").readlink().name))
     login = placement if isinstance(placement, Ineligible) else served_login(placement)
     if isinstance(login, Ineligible):
         _close(bus)

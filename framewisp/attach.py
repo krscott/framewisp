@@ -854,6 +854,8 @@ def _share_desktop(
                             teaching.start(
                                 f"pipewiresrc fd={capture_descriptor} path={portal.node}"
                             )
+                        # A stop that arrived during approval, such as a lock.
+                        dispatch_events()
                         if stop.is_set():
                             raise portal.interruption("Stopped while starting.")
                         indicator = SharingIndicator(

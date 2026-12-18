@@ -556,20 +556,21 @@ investigate or ask; never invent a rationale.
   stops being the active one on its seat or ends, or when the computer prepares
   to sleep. It does not start while that login session is reported locked,
   inactive or ended, and stops once framewisp can no longer check it.
-  Framewisp places the share's runner in a login session as it places
-  processes for activity reports (R-ACTIVITY-1), but also accepts a login
-  session at a seat that is not graphical. When it cannot place the runner, or
-  logind is unavailable, the share still starts and the terminal says that
-  locking will not stop it. Locked includes while the lock file of COSMIC's
-  locker exists in the runtime directory.
+  Framewisp places the share's runner as it places processes for activity
+  reports (R-ACTIVITY-1), except that the runner's own login session counts
+  unless it has neither a seat nor a graphical desktop, as for an ssh login.
+  When it cannot place the runner, or logind is unavailable, the share still
+  starts and the terminal says that locking will not stop it. A login session
+  also counts as locked while COSMIC's locker has its lock file in the runtime
+  directory.
 
   Rationale: The user expects locking, switching users, logging out or sleeping
   to hand nothing to an agent; returning needs fresh consent. Only the user's
   own login session counts, so another user's lock does not end the share.
-  Desktops started from a text login run in one that is not graphical. Some
-  desktops, such as COSMIC, do not report every lock to logind, and framewisp
-  cannot see those locks except through COSMIC's lock file, whose absence does
-  not show that the desktop is unlocked.
+  Desktops started from a text login run in a login session that is not
+  graphical. Some desktops, such as COSMIC, do not report every lock to logind,
+  and framewisp cannot see those locks except through COSMIC's lock file, whose
+  absence does not show that the desktop is unlocked.
 
 ## Takeovers (TAKEOVER)
 
