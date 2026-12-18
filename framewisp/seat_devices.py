@@ -1,0 +1,201 @@
+"""Find the Linux input devices that carry the user's input at one seat (R-ACTIVITY-5).
+
+udev assigns each device to a seat and records what kind of device it is. This
+module follows both without opening a device. The caller must already know that
+it may observe the seat.
+
+Failures never say which device caused them, so that reasons reveal nothing
+about the seat's devices.
+"""
+
+import struct
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Literal
+
+import pyudev
+
+from framewisp.physical_input import Unavailable
+
+# pyudev has no type hints.
+udev: Any = pyudev
+
+# udev leaves ID_SEAT unset on the devices of the default seat.
+_DEFAULT_SEAT = "seat0"
+
+# Key and button codes from linux/input-event-codes.h: the main block of a
+# keyboard, KEY_ESC to KEY_F12, and the left mouse button.
+_TYPES_OR_CLICKS = sum(1 << code for code in (*range(1, 89), 0x110))
+_BTN_TOUCH = 1 << 0x14A
+
+# sysfs prints capabilities as hexadecimal C longs, highest first.
+_LONG_BITS = 8 * struct.calcsize("l")
+
+_WATCH_FAILED = Unavailable("Changes to the seat's input devices could not be read.")
+_INSPECT_FAILED = Unavailable("An input device could not be inspected.")
+_TOUCH_UNSEEN = Unavailable(
+    "The seat has a touch device that does not report when it is touched."
+)
+
+Kind = Literal["keys", "pointer", "unsupported touch"]
+
+
+@dataclass(frozen=True)
+class SeatDevice:
+    """An input device to observe."""
+
+    # Its device number, which another device can reuse once this one is gone.
+    number: int
+    # Its path in /dev.
+    node: str
+    # Whether its ABS_X and ABS_Y, if any, move the pointer.
+    pointer: bool
+
+
+@dataclass(frozen=True)
+class Joined:
+    """Start observing this device."""
+
+    device: SeatDevice
+
+
+@dataclass(frozen=True)
+class Left:
+    """Stop observing this device: it was unplugged, or is no longer the seat's."""
+
+    number: int
+
+
+Change = Joined | Left
+
+
+def parse_keys(capability: str) -> int:
+    """Return sysfs's `capabilities/key` with one bit set per key or button code."""
+    keys = 0
+    for word in capability.split():
+        keys = keys << _LONG_BITS | int(word, 16)
+    return keys
+
+
+def classify(properties: Mapping[str, str], keys: int) -> Kind | None:
+    """Return how to observe a device, or None if it carries no desktop input."""
+    tags = {
+        name.removeprefix("ID_INPUT_")
+        for name, value in properties.items()
+        if name.startswith("ID_INPUT_") and value == "1"
+    }
+    if "TABLET_PAD" in tags:
+        # The buttons beside a tablet's surface, which udev also tags as a tablet.
+        tags.discard("TABLET")
+    if tags & {"TOUCHPAD", "TOUCHSCREEN", "TABLET"}:
+        # Without BTN_TOUCH, a still finger or pen would look idle.
+        return "pointer" if keys & _BTN_TOUCH else "unsupported touch"
+    if tags & {"MOUSE", "POINTINGSTICK"}:
+        return "pointer"
+    if "JOYSTICK" in tags:
+        # A key remapper's virtual device often declares every button, which
+        # makes udev tag it as a joystick. Game controllers can have media keys.
+        return "keys" if keys & _TYPES_OR_CLICKS else None
+    return "keys" if tags & {"KEY", "KEYBOARD", "TABLET_PAD"} else None
+
+
+class SeatDevices:
+    """Follows which input devices to observe at a seat.
+
+    Open the devices that `read` reports, and call it again when `fileno` is
+    readable. Once a device could be missed, `read` keeps returning
+    `Unavailable`; open a new instance to observe again. A seat without devices
+    is not a failure here, but the caller must not treat it as idle.
+    """
+
+    def __init__(self, seat: str, monitor: Any) -> None:
+        self._seat = seat
+        self._monitor = monitor
+        self._devices: dict[int, SeatDevice] = {}
+        self._changes: list[Change] = []
+        self._lost: Unavailable | None = None
+
+    @classmethod
+    def open(cls, seat: str) -> "SeatDevices | Unavailable":
+        """Follow the devices of a seat, as logind names it."""
+        if not seat:
+            return Unavailable("The login session has no seat.")
+        try:
+            context = udev.Context()
+            # Watch before listing, so that no device is missed in between.
+            monitor = udev.Monitor.from_netlink(context)
+            monitor.filter_by("input")
+            monitor.start()
+            devices = cls(seat, monitor)
+            # udev announces the others once it has set them up.
+            for device in context.list_devices(
+                subsystem="input"
+            ).match_is_initialized():
+                devices._apply(device)
+        except (OSError, ValueError):
+            return _WATCH_FAILED
+        return devices
+
+    def fileno(self) -> int:
+        return int(self._monitor.fileno())
+
+    def read(self) -> list[Change] | Unavailable:
+        """Return the changes since the last call in order, without waiting.
+
+        The first call reports every device the seat has.
+        """
+        try:
+            while self._lost is None:
+                # Raises if the kernel dropped events because too many were
+                # queued. pyudev turns EINVAL into ValueError.
+                device = self._monitor.poll(0)
+                if device is None:
+                    break
+                self._apply(device)
+        except (OSError, ValueError):
+            self._lost = _WATCH_FAILED
+        if self._lost is not None:
+            return self._lost
+        changes, self._changes = self._changes, []
+        return changes
+
+    def _apply(self, device: Any) -> None:
+        """Note a device that udev listed, or announced a change to."""
+        # Others in the subsystem are the same devices' parents or older interfaces.
+        if not device.sys_name.startswith("event"):
+            return
+        number = int(device.device_number)
+        new = None if device.action == "remove" else self._inspect(device)
+        if isinstance(new, Unavailable):
+            self._lost = new
+            return
+        old = self._devices.pop(number, None)
+        if new is not None:
+            self._devices[number] = new
+        if new == old:
+            return
+        if old is not None:
+            self._changes.append(Left(number))
+        if new is not None:
+            self._changes.append(Joined(new))
+
+    def _inspect(self, device: Any) -> SeatDevice | Unavailable | None:
+        """Return a device to observe, or None if it is not one of the seat's."""
+        properties: Mapping[str, str] = device.properties
+        if (properties.get("ID_SEAT") or _DEFAULT_SEAT) != self._seat:
+            return None
+        path = Path(device.sys_path)
+        try:
+            keys = parse_keys((path.parent / "capabilities/key").read_text())
+        except (OSError, ValueError):
+            # An unplugged device is gone before udev announces its removal.
+            return _INSPECT_FAILED if path.exists() else None
+        kind = classify(properties, keys)
+        if kind == "unsupported touch":
+            return _TOUCH_UNSEEN
+        if kind is None:
+            return None
+        return SeatDevice(
+            int(device.device_number), str(device.device_node), kind == "pointer"
+        )

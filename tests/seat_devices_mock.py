@@ -1,0 +1,187 @@
+"""Input device discovery through the real libudev, with a synthetic /sys and udev.
+
+`test_seat_devices.py` runs this file under umockdev, which redirects the
+process away from the computer's own devices.
+"""
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, cast
+
+import gi
+import pytest
+
+from framewisp.physical_input import Unavailable
+from framewisp.seat_devices import Change, Joined, Left, SeatDevice, SeatDevices
+
+gi.require_version("UMockdev", "1.0")
+
+from gi.repository import UMockdev  # type: ignore[attr-defined]  # noqa: E402
+
+# PyGObject's stubs do not cover it.
+MOCK = cast(Any, UMockdev)
+
+KEYBOARD = {"ID_INPUT": "1", "ID_INPUT_KEY": "1", "ID_INPUT_KEYBOARD": "1"}
+TOUCHPAD = {"ID_INPUT": "1", "ID_INPUT_TOUCHPAD": "1"}
+TYPING_KEYS = "fffffffffffffffe"
+
+
+def number(event: int) -> int:
+    """The device number of /dev/input/eventN."""
+    return 13 << 8 | 64 + event
+
+
+def joined(event: int, *, pointer: bool = False) -> Joined:
+    return Joined(SeatDevice(number(event), f"/dev/input/event{event}", pointer))
+
+
+@dataclass
+class Seats:
+    """The computer's synthetic input devices."""
+
+    testbed: Any
+
+    def plug(
+        self,
+        event: int,
+        properties: dict[str, str],
+        *,
+        keys: str | None = TYPING_KEYS,
+        initialized: bool = True,
+        instance: int | None = None,
+    ) -> str:
+        """Add an event device, with its parent, and announce both."""
+        attributes = [] if keys is None else ["capabilities/key", keys]
+        name = f"input{event if instance is None else instance}"
+        parent = self.testbed.add_device("input", name, None, attributes, [])
+        all_properties = {
+            "DEVNAME": f"/dev/input/event{event}",
+            "MAJOR": "13",
+            "MINOR": str(64 + event),
+            **properties,
+        }
+        if initialized:
+            # udev's record of a device it has set up.
+            data = Path(self.testbed.get_root_dir(), "run/udev/data")
+            data.mkdir(parents=True, exist_ok=True)
+            lines = ["I:1", *(f"E:{key}={value}" for key, value in properties.items())]
+            (data / f"c13:{64 + event}").write_text("\n".join(lines) + "\n")
+        return str(
+            self.testbed.add_device(
+                "input",
+                f"event{event}",
+                parent,
+                ["dev", f"13:{64 + event}"],
+                [part for item in all_properties.items() for part in item],
+            )
+        )
+
+    def reassign(self, path: str, seat: str) -> None:
+        self.testbed.set_property(path, "ID_SEAT", seat)
+        self.testbed.uevent(path, "change")
+
+    def unplug(self, path: str) -> None:
+        self.testbed.uevent(path, "remove")
+        self.testbed.remove_device(str(Path(path).parent))
+
+
+@pytest.fixture
+def seats() -> Seats:
+    testbed = MOCK.Testbed.new()
+    assert MOCK.in_mock_environment(), "umockdev is not preloaded"
+    return Seats(testbed)
+
+
+def follow(seat: str = "seat0") -> SeatDevices:
+    devices = SeatDevices.open(seat)
+    assert isinstance(devices, SeatDevices), devices
+    return devices
+
+
+def changes(devices: SeatDevices) -> list[Change]:
+    found = devices.read()
+    assert isinstance(found, list), found
+    return found
+
+
+def test_lists_only_the_seats_devices(seats: Seats) -> None:
+    # R-ACTIVITY-5
+    seats.plug(1, KEYBOARD)
+    seats.plug(2, {**KEYBOARD, "ID_SEAT": "seat0"})
+    seats.plug(3, {**KEYBOARD, "ID_SEAT": "seat1"})
+    seats.plug(4, {"ID_INPUT": "1", "ID_INPUT_JOYSTICK": "1"}, keys="0")
+    devices = follow()
+    assert sorted(changes(devices), key=repr) == [joined(1), joined(2)]
+    assert changes(devices) == []
+    assert changes(follow("seat1")) == [joined(3)]
+    assert changes(follow("seat2")) == []
+
+
+def test_waits_until_udev_has_set_a_device_up(seats: Seats) -> None:
+    # R-ACTIVITY-5
+    path = seats.plug(1, KEYBOARD, initialized=False)
+    devices = follow()
+    assert changes(devices) == []
+    seats.testbed.uevent(path, "add")
+    assert changes(devices) == [joined(1)]
+
+
+def test_follows_plugging_and_unplugging(seats: Seats) -> None:
+    # R-ACTIVITY-5
+    devices = follow()
+    path = seats.plug(1, KEYBOARD)
+    assert changes(devices) == [joined(1)]
+    seats.testbed.uevent(path, "add")
+    seats.testbed.uevent(path, "change")
+    assert changes(devices) == []
+    seats.unplug(path)
+    assert changes(devices) == [Left(number(1))]
+
+
+def test_reports_a_replugged_device_that_reuses_the_number(seats: Seats) -> None:
+    # R-ACTIVITY-5
+    path = seats.plug(1, KEYBOARD)
+    devices = follow()
+    assert changes(devices) == [joined(1)]
+    seats.unplug(path)
+    seats.plug(1, KEYBOARD, instance=7)
+    assert changes(devices) == [Left(number(1)), joined(1)]
+
+
+def test_ignores_a_device_unplugged_before_it_was_inspected(seats: Seats) -> None:
+    # R-ACTIVITY-5
+    devices = follow()
+    seats.unplug(seats.plug(1, KEYBOARD))
+    assert changes(devices) == []
+
+
+def test_follows_reassignment_between_seats(seats: Seats) -> None:
+    # R-ACTIVITY-5
+    path = seats.plug(1, KEYBOARD)
+    first, second = follow(), follow("seat1")
+    assert (changes(first), changes(second)) == ([joined(1)], [])
+    seats.reassign(path, "seat1")
+    assert (changes(first), changes(second)) == ([Left(number(1))], [joined(1)])
+    seats.reassign(path, "seat0")
+    assert (changes(first), changes(second)) == ([joined(1)], [Left(number(1))])
+
+
+def test_unsupported_touch_device_is_unavailable(seats: Seats) -> None:
+    # R-ACTIVITY-5
+    devices = follow()
+    path = seats.plug(1, {**TOUCHPAD, "ID_SEAT": "seat1"}, keys="10000 0 0 0 0")
+    assert changes(devices) == []
+    seats.reassign(path, "seat0")
+    lost = devices.read()
+    assert isinstance(lost, Unavailable)
+    assert "touch device" in lost.reason
+    assert "event1" not in lost.reason
+    seats.unplug(path)
+    assert devices.read() == lost
+    assert changes(follow()) == []
+
+
+def test_device_that_cannot_be_inspected_is_unavailable(seats: Seats) -> None:
+    # R-ACTIVITY-5
+    seats.plug(1, KEYBOARD, keys=None)
+    assert isinstance(follow().read(), Unavailable)

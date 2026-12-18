@@ -122,34 +122,38 @@ above.
 
 ## Linux input devices
 
-TODO: Nothing opens input devices yet, and only simulated events have been
-checked. Remove this note when a service observes a seat's devices and has been
-checked with real ones.
+TODO: Nothing opens input devices yet, and only synthetic devices and events
+have been checked. Remove this note when a service observes a seat's devices and
+has been checked with real ones.
 
 `framewisp.evdev_physical_input` reduces the events of a seat's evdev devices to
 the same samples (R-ACTIVITY-2 to R-ACTIVITY-4), for desktops where an ordinary
-client cannot see all input. It is given open devices; choosing them, opening
-them and noticing unplugged ones is up to its caller. When the kernel drops
-events because they were read too slowly, it counts that as input and reads the
-held keys again. If reading all devices takes longer than 1 second, physical
-input becomes unavailable (R-ACTIVITY-3).
+client cannot see all input. `framewisp.seat_devices` finds the devices
+(R-ACTIVITY-5): it follows udev's list of the seat's devices through pyudev and
+reports each one that joins or leaves the seat, without opening any. Opening
+them is up to the caller of both. When the kernel drops events because they were
+read too slowly, the detector counts that as input and reads the held keys
+again. If reading all devices takes longer than 1 second, physical input becomes
+unavailable (R-ACTIVITY-3).
 
 ### Limitations
 
 - A program that grabs a device, such as a key remapper, hides that device's
   input, and the kernel does not say so. While the device holds a key or button,
   the next read still notices changes to what it holds, such as that key's
-  release (R-ACTIVITY-2). The caller must handle grabbed devices and also pass
-  the virtual device the program types through.
-- Every device passed counts as physical, so the caller must leave out devices
-  that replay software input.
+  release (R-ACTIVITY-2). Other input shows only on the virtual device the
+  program types through, which is observed too.
+- A virtual device counts as physical even if software makes up its input, as
+  `ydotool` does, because it looks the same as a key remapper's.
 - Unplugging a device and losing access to it look the same when reading it. The
   caller must confirm an unplug, or physical input becomes unavailable.
 - Relative motion is measured in device counts, so a high-resolution mouse
   counts after a shorter movement.
 - A finger or palm resting on a touchpad counts as a held button.
 - A still finger on a touchscreen or touchpad that does not report `BTN_TOUCH`
-  looks idle, so the caller must not observe a seat that has one.
+  looks idle, so physical input is unavailable on a seat that has one. The same
+  goes for a pen tablet.
+- A device that udev has not finished setting up is not observed until it has.
 - A pen near its tablet counts only when it moves, touches or presses a button.
   Other axes than pointer position and wheels, such as joysticks, hats and touch
   rings, do not count.
