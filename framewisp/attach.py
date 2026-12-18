@@ -410,7 +410,7 @@ ANNOUNCEMENTS: dict[ActionStateName, str] = {
         'on an empty line, or choose "Resume actions" in the sharing indicator.'
     ),
     "resuming": (
-        f"Actions resuming: they are enabled once you stop using the desktop for "
+        "Actions resuming: they are enabled once you stop using the desktop for "
         f'{QUIET:g} second. Press Enter here or choose "Suspend actions" in the '
         "sharing indicator to suspend them."
     ),
@@ -865,17 +865,17 @@ def _share_desktop(
                         indicator = SharingIndicator(
                             portal.bus, stop, gate if teaching is None else None
                         )
-                        try:
-                            indicator.start()
-                        except GLib.Error:
-                            indicator.close()
-                            print(UNAVAILABLE, file=sys.stderr, flush=True)
                         if teaching is None:
                             # Resuming and showing the indicator read the
                             # source, which can take a while.
                             check_observing()
                             if stop.is_set():
                                 raise portal.interruption("Stopped while starting.")
+                        try:
+                            indicator.start()
+                        except GLib.Error:
+                            indicator.close()
+                            print(UNAVAILABLE, file=sys.stderr, flush=True)
                         # Neither admit actions nor flush input once the
                         # terminal belongs to another job.
                         check_terminal()
