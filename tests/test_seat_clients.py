@@ -210,18 +210,34 @@ def test_losing_the_devices_ends_the_connection(service: SimulatedService) -> No
     service.attach()
 
 
-def test_devices_lost_before_the_first_request(
+def test_starting_reads_the_devices_once(
     service: SimulatedService, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    lost = Unavailable("No input devices are observed.")
+    monkeypatch.setattr(seat_clients, "INTERVAL", 2 * WAIT)
+    _, _, devices = service.attach()
+    # The other read answered the client's request.
+    assert devices.reads == 2
 
-    def read(_: SimulatedDevices) -> Unavailable:
-        return lost
 
-    monkeypatch.setattr(SimulatedDevices, "read", read)
-    _, ended = service.connect()
-    assert ended.result(WAIT) == lost.reason
-    assert service.opened[0][1].closed.is_set()
+def test_failed_first_read_closes_the_devices_and_frees_the_seat(
+    service: SimulatedService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # R-TAKEOVER-10
+    read = SimulatedDevices.read
+
+    def fail(devices: SimulatedDevices) -> InputSample | Unavailable:
+        devices.lost = Unavailable("An input device could not be opened.")
+        return read(devices)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(SimulatedDevices, "read", fail)
+        client, ended = service.connect()
+        assert ended.result(WAIT) == "An input device could not be opened."
+    assert client.recv(1) == b""
+    devices = service.opened[0][1]
+    assert devices.reads == 1
+    assert devices.closed.is_set()
+    service.attach()
 
 
 def test_unavailable_devices_leave_the_seat_free(service: SimulatedService) -> None:
@@ -291,8 +307,8 @@ def test_revocation_during_the_last_check_opens_no_devices(
 
 
 @pytest.mark.parametrize("disconnect", [False, True])
-@pytest.mark.parametrize("reads", [0, 1, 2])
-def test_client_cut_off_while_starting_causes_no_further_reads(
+@pytest.mark.parametrize("reads", [0, 1])
+def test_client_cut_off_while_starting_causes_no_further_reads_or_answers(
     service: SimulatedService,
     monkeypatch: pytest.MonkeyPatch,
     reads: int,
@@ -329,6 +345,10 @@ def test_client_cut_off_while_starting_causes_no_further_reads(
     devices = service.opened[0][1]
     assert devices.reads == reads
     assert devices.closed.is_set()
+    if not disconnect:
+        # Closing the connection with the request still unread resets it.
+        with pytest.raises(ConnectionResetError):
+            client.recv(1)
     service.attach()
 
 

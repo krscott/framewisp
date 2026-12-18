@@ -19,16 +19,21 @@ class SimulatedSeat:
         self.active = False
         self.held = False
         self.lost: Unavailable | None = None
+        # Seconds that the first read takes to open the devices.
+        self.opening = 0.0
 
     def clock(self) -> float:
         return self.now
 
     def read(self) -> InputSample | Unavailable:
+        self.now, self.opening = self.now + self.opening, 0.0
         active, self.active = self.active, False
         return self.lost or InputSample(self.now, active, self.held)
 
     def connect(self) -> SeatReports:
-        return SeatReports(self, clock=self.clock)
+        reports = SeatReports.start(self)
+        assert isinstance(reports, SeatReports), reports
+        return reports
 
     def input(self, reports: SeatReports, at: float, *, held: bool = False) -> None:
         """Simulate one input, which the service reads as it arrives."""
@@ -109,6 +114,28 @@ def test_reconnecting_does_not_reveal_when_input_occurred(seat: SimulatedSeat) -
     assert samples == [ReportSample(200.25, (Report(200.25, False),), quiet=False)] * 2
 
 
+def test_opening_devices_does_not_count_as_quiet(seat: SimulatedSeat) -> None:
+    # R-ACTIVITY-7
+    seat.opening = 0.875
+    reports = seat.connect()
+    # QUIET has passed since the connection began, but not since the first read.
+    seat.input(reports, 101.0625)
+    assert reports.read() == ReportSample(101.0625, (), quiet=False)
+    seat.now = 101.125
+    assert reports.read() == ReportSample(
+        101.125, (Report(101.125, False),), quiet=False
+    )
+
+
+def test_input_in_the_first_read_is_reported_later(seat: SimulatedSeat) -> None:
+    # R-ACTIVITY-7
+    seat.active = True
+    reports = seat.connect()
+    assert reports.read() == ReportSample(100, (), quiet=False)
+    seat.now = 100.25
+    assert reports.read() == ReportSample(100.25, (Report(100.25, False),), quiet=False)
+
+
 def test_hold_is_not_quiet(seat: SimulatedSeat, reports: SeatReports) -> None:
     seat.input(reports, 102, held=True)
     assert reports.read() == ReportSample(102, (Report(102, True),), quiet=False)
@@ -164,6 +191,12 @@ def test_too_many_unread_reports_end_observation_at_the_next_request(
     else:
         lost = Unavailable("The client did not ask for reports often enough.")
         assert [reports.read(), reports.read()] == [lost] * 2
+
+
+def test_failed_first_read_is_returned(seat: SimulatedSeat) -> None:
+    # R-TAKEOVER-10
+    seat.lost = Unavailable("An input device could not be opened.")
+    assert SeatReports.start(seat) == seat.lost
 
 
 def test_losing_the_seat_ends_observation(

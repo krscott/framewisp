@@ -142,26 +142,23 @@ def _report(sock: socket.socket, source: SeatSource) -> str:
 
     Input alone never ends it, as that would show the client when input occurred.
     """
-    # Opening the devices and each read can take time. Do not read them, or read
-    # them again, for a client that left or was cut off meanwhile.
+    # Do not read the devices for a client that left or was cut off while
+    # `open_source` ran.
     if _hung_up(sock):
         return _ENDED
-    reports = SeatReports(source)  # Reads the devices.
-    if _hung_up(sock):
-        return _ENDED
+    reports = SeatReports.start(source)
+    if isinstance(reports, Unavailable):
+        return reports.reason
     ready = select.poll()
     ready.register(sock, select.POLLIN)
-    # The source's descriptor is valid only if making the reports did not lose it.
-    sample = reports.observe()
-    if isinstance(sample, Unavailable):
-        return sample.reason
     ready.register(source.fileno(), select.POLLIN)
     deadline = time.monotonic() + IDLE_TIMEOUT
     while (remaining := deadline - time.monotonic()) > 0:
         # Observe at least every INTERVAL, as another program's grab can hide the
         # release of a held key, which makes nothing readable.
         events = ready.poll(math.ceil(min(remaining, INTERVAL) * 1000))
-        # Do not observe for a request that a client left behind.
+        # Do not observe for a client that left or was cut off, even if it left a
+        # request behind.
         if _hung_up(sock):
             return _ENDED
         # Any event counts, so that `answer` notices an error.

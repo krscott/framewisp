@@ -1,48 +1,62 @@
 """Keep a seat's activity reports until the activity service's client asks.
 
 The service has at most one client per seat, an attached session's runner.
-`seat_clients` makes a `SeatReports` for a client once it has opened the seat's
-devices, and discards it when the connection ends.
+`seat_clients` calls `SeatReports.start` for a client, and that call first reads
+the seat's devices. When the connection ends, it closes the devices at once and
+discards the `SeatReports`.
 
 The service must not close a connection because its client has too many unread
 reports until `activity_transport.answer` says so: closing it as soon as input
 arrives would show when that was.
 
-Use these from one thread. Nothing here opens devices or connections.
+Use these from one thread.
 """
 
-import time
-from collections.abc import Callable
 from dataclasses import replace
 
-from framewisp.activity import ActivityReporter, Busy, Report, ReportSample
+from framewisp.activity import (
+    ActivityReporter,
+    ActivityState,
+    Busy,
+    Report,
+    ReportSample,
+    record,
+)
 from framewisp.activity_transport import MAX_REPORTS
-from framewisp.physical_input import PhysicalInputSource, Unavailable
+from framewisp.physical_input import InputSample, PhysicalInputSource, Unavailable
 
 
 class SeatReports:
     """The activity reports of one connection to a seat, a `ReportSource`.
 
-    Make it once `source` observes the seat's devices. `clock` must be the
-    source's.
+    Make it with `start`.
     """
 
-    def __init__(
-        self,
-        source: PhysicalInputSource,
-        *,
-        clock: Callable[[], float] = time.monotonic,
-    ) -> None:
-        # Treat the start as a report: the next input may follow unobserved input
-        # by less than QUIET, so reporting it at once would reveal its exact time.
-        start = Busy(reported=clock(), held=False, due=None)
-        self._reporter = ActivityReporter(source, start)
+    def __init__(self, source: PhysicalInputSource, first: InputSample) -> None:
+        # Treat the first sample as a report: the next input may follow unobserved
+        # input by less than QUIET, so reporting it at once would reveal its exact
+        # time.
+        state: ActivityState = Busy(reported=first.now, held=False, due=None)
+        if first.active or first.held:
+            # No later event announces this input or hold. Without it, the hold's
+            # release could look like the first input in QUIET and be reported at
+            # once.
+            state, _ = record(state, first.now, held=first.held)
+        self._reporter = ActivityReporter(source, state)
         # Reports the client has not read yet, oldest first. With more than
         # MAX_REPORTS, some may be missing and the client can never read them.
         self._unread: list[Report] = []
-        # Notice what is already held, which no event announces. Otherwise its
-        # release could look like the first input in QUIET and be reported at once.
-        self.observe()
+
+    @classmethod
+    def start(cls, source: PhysicalInputSource) -> "SeatReports | Unavailable":
+        """Read `source` for the first time and keep its reports from then on.
+
+        That read may open the devices, which takes a while in which input goes
+        unseen, so the reports start only once it is done. If it fails, close the
+        connection and the devices.
+        """
+        first = source.read()
+        return first if isinstance(first, Unavailable) else cls(source, first)
 
     def observe(self) -> ReportSample | Unavailable:
         """Read the seat's input and keep the reports that came due for `read`.
