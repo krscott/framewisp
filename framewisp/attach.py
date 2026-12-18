@@ -930,6 +930,8 @@ def _share_desktop(
                             # registering the indicator.
                             check_observing()
                             dispatch_events()
+                            if watch is not None:
+                                watch.check()
                             if stop.is_set():
                                 raise portal.interruption("Stopped while starting.")
                         try:
@@ -945,11 +947,7 @@ def _share_desktop(
                                 control = TerminalControl(terminal, gate)
                             # Only now can Ctrl+S not block this output.
                             if unobserved is not None:
-                                print(
-                                    UNOBSERVED.format(unobserved),
-                                    file=sys.stderr,
-                                    flush=True,
-                                )
+                                print(UNOBSERVED.format(unobserved), flush=True)
                             announce_ready()
                         while not stop.wait(0.02):
                             check_terminal()

@@ -51,6 +51,7 @@ DESKTOP = LoginSession(
     type="wayland",
     session_class="user",
     remote=False,
+    vt=2,
     state="active",
     locked=False,
 )
@@ -137,6 +138,7 @@ class FakeLogind:
               <property name="Type" type="s" access="read"/>
               <property name="Class" type="s" access="read"/>
               <property name="Remote" type="b" access="read"/>
+              <property name="VTNr" type="u" access="read"/>
               <property name="State" type="s" access="read"/>
               <property name="LockedHint" type="b" access="read"/>
             </interface>
@@ -194,6 +196,7 @@ class FakeLogind:
             "Type": GLib.Variant("s", item.type),
             "Class": GLib.Variant("s", item.session_class),
             "Remote": GLib.Variant("b", item.remote),
+            "VTNr": GLib.Variant("u", item.vt),
             "State": GLib.Variant("s", item.state),
             "LockedHint": GLib.Variant("b", item.locked),
         }[name]

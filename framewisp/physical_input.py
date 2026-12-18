@@ -4,7 +4,7 @@ A desktop reports device events; the tracker keeps only what activity reports
 need: whether physical input occurred and whether a key, button or touch is
 held. Keys, buttons and touches, positions and past input stay inside the
 tracker and never appear in its samples or its repr. Samples are not activity
-reports: an attached session is to learn of them only through the reports
+reports: an attached session learns of them only through the reports
 `activity.record` coalesces from them.
 """
 

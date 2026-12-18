@@ -1,7 +1,7 @@
 """Observe physical input in attached sessions on a private Xvfb.
 
-A stand-in portal sends the actions through XTEST, a fake logind places the X
-server, and Xvfb's own keyboard and mouse stand in for physical devices. Nothing
+A stand-in portal sends the actions through XTEST, a fake logind and a root
+window property put Xvfb on a virtual terminal, and Xvfb's own keyboard and mouse stand in for physical devices. Nothing
 here uses the developer's desktop, devices, portal, buses or login session.
 """
 
@@ -22,15 +22,14 @@ import pytest
 import test_attach
 from test_activity_access import (
     DESKTOP,
-    UID,
     FakeLogind,
-    needs_pidfd,
     serving,
-    session_path,
     system_bus,
 )
 from test_attach import blocked_state, framewisp_command, read_terminal, wait_file
 from test_xorg_physical_input import A_KEY, XTEST_POINTER, XvfbDevices
+from Xlib import Xatom
+from Xlib import display as xdisplay
 from Xlib.ext import xinput
 
 from framewisp.activity_access import LoginSession
@@ -41,10 +40,14 @@ from framewisp.physical_input import InputSample, Unavailable
 from framewisp.xorg_physical_input import XorgPhysicalInput
 
 RUNNER: str = test_attach._SERVER  # pyright: ignore[reportPrivateUsage]
-GNOME = replace(DESKTOP, type="x11")
-NESTED = replace(GNOME, id="7", path=session_path("7"))
+GNOME = replace(DESKTOP, type="x11", vt=2)
 
-pytestmark = needs_pidfd
+
+def show_on(display: xdisplay.Display, vt: int) -> None:
+    """Name a virtual terminal on the root window, as Xorg does."""
+    atom = display.intern_atom("XFree86_VT")
+    display.screen().root.change_property(atom, Xatom.INTEGER, 32, [vt])
+    display.sync()
 
 
 @pytest.fixture
@@ -55,10 +58,13 @@ def gnome(
 ) -> Iterator[str]:
     """Make Xvfb look like a GNOME Xorg desktop; give the system bus address."""
     with (
+        # Xvfb forgets its properties when its last client disconnects.
+        closing(xdisplay.Display()) as display,
         # Unix socket paths are short, so this cannot be in tmp_path.
         tempfile.TemporaryDirectory(prefix="fw-input-", dir="/tmp") as directory,
         system_bus(tmp_path) as address,
     ):
+        show_on(display, 2)
         monkeypatch.setenv("XDG_RUNTIME_DIR", directory)
         monkeypatch.setenv("DBUS_SYSTEM_BUS_ADDRESS", address)
         monkeypatch.setenv("XDG_SESSION_TYPE", "x11")
@@ -233,22 +239,21 @@ def test_losing_the_x_server_ends_the_share(
 # R-TAKEOVER-14
 def test_unverified_desktop_falls_back_before_attaching(
     gnome: str,
-    xvfb_server: subprocess.Popen[bytes],
     devices: XvfbDevices,
     start: Callable[[], tuple[int, int]],
     tmp_path: Path,
 ) -> None:
-    # The terminal's $DISPLAY names another login session's X server.
-    logind = FakeLogind(
-        (GNOME, NESTED), session_pids={xvfb_server.pid: "7"}, elsewhere="3"
-    )
-    with serving(gnome, logind):
+    # $DISPLAY names another X server than the login session's.
+    with serving(gnome, FakeLogind((replace(GNOME, vt=3),), elsewhere="3")):
         pid, terminal = start()
         (tmp_path / "approve").touch()
         output = read_terminal(terminal, b"Actions enabled").decode()
         warning = output.index("will not pause agent actions")
         assert warning < output.index("Attached:")
-        assert "press Enter here" in output and "not the X server" in output
+        assert (
+            "press Enter here" in output
+            and "not the desktop on virtual terminal 3" in output
+        )
         devices.key(A_KEY, True)
         devices.key(A_KEY, False)
         assert blocked_state(Client(tmp_path / "session")) is None
@@ -283,12 +288,14 @@ def test_own_login_sessions_server_is_observed(gnome: str, tmp_path: Path) -> No
 @pytest.mark.parametrize(
     ("login", "reason"),
     [
-        (replace(GNOME, type="wayland"), "does not run on Xorg"),
-        (replace(GNOME, remote=True), "is remote"),
+        (replace(GNOME, type="wayland"), "has no Xorg desktop"),
+        # A second seat or a remote login has no virtual terminal.
+        (replace(GNOME, vt=0), "has no Xorg desktop"),
+        (replace(GNOME, vt=3), "not the desktop on virtual terminal 3"),
     ],
-    ids=["wayland", "remote"],
+    ids=["wayland", "no-vt", "other-vt"],
 )
-def test_other_login_sessions_are_not_observed(
+def test_other_desktops_are_not_observed(
     gnome: str,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -302,26 +309,27 @@ def test_other_login_sessions_are_not_observed(
 
 
 # R-TAKEOVER-14
-def test_a_server_started_from_the_desktop_is_not_observed(
-    gnome: str,
-    xvfb_server: subprocess.Popen[bytes],
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
+def test_a_server_on_no_virtual_terminal_is_not_observed(
+    xvfb_display: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Desktops start terminals, and so nested servers, in the service manager.
+    # As a nested or virtual server, even one in the same login session.
     refuse_selection(monkeypatch)
-    pids = {xvfb_server.pid: UID, os.getpid(): UID}
-    result = observed(tmp_path, gnome, FakeLogind((GNOME,), user_pids=pids))
+    result = XorgPhysicalInput.open(vt=2)
     assert isinstance(result, Unavailable)
-    assert "not the X server" in result.reason
+    assert "not the desktop" in result.reason
 
 
 # R-TAKEOVER-14
 @pytest.mark.parametrize(
     ("name", "value"),
-    [("XDG_CURRENT_DESKTOP", "KDE"), ("XDG_SESSION_TYPE", "wayland")],
+    [
+        ("XDG_CURRENT_DESKTOP", "KDE"),
+        ("XDG_SESSION_TYPE", "wayland"),
+        # Forwarded by ssh.
+        ("DISPLAY", "localhost:10.0"),
+    ],
 )
-def test_only_gnome_on_xorg_is_observed(
+def test_only_local_gnome_on_xorg_is_observed(
     gnome: str,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -330,13 +338,13 @@ def test_only_gnome_on_xorg_is_observed(
 ) -> None:
     monkeypatch.setenv(name, value)
 
-    def opened(**_: object) -> None:
+    def opened(*_: object, **__: object) -> None:
         raise AssertionError("Connected to the X server")
 
     monkeypatch.setattr(XorgPhysicalInput, "open", opened)
     result = observed(tmp_path, gnome, FakeLogind((GNOME,), elsewhere="3"))
     assert isinstance(result, Unavailable)
-    assert "only on GNOME on Xorg" in result.reason
+    assert "only on GNOME on Xorg" in result.reason or name == "DISPLAY"
 
 
 # R-TAKEOVER-14

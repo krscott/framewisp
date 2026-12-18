@@ -529,6 +529,8 @@ original_observe_desktop = attach.observe_desktop
 def observe_desktop(watch):
     assert (root / 'approve').exists()
     (root / 'observing').touch()
+    while (root / 'hold-observing').exists():
+        time.sleep(.01)
     return PhysicalInput() if (root / 'physical-input').exists() else original_observe_desktop(watch)
 attach.observe_desktop = observe_desktop
 class Gate(ActionGate):
@@ -3309,6 +3311,18 @@ def test_activity_reports_start_and_pause_attached_actions(
     read_terminal(runner.stdout.fileno(), b"Actions paused")
     runner.send_signal(signal.SIGINT)
     assert runner.wait(timeout=5) == 0
+
+
+# R-TAKEOVER-14
+def test_unobserved_physical_input_is_announced_before_the_share(
+    tmp_path: Path, runner: subprocess.Popen[str]
+) -> None:
+    (tmp_path / "approve").touch()
+    assert runner.stdout is not None
+    # On stdout, which consent requires to be the terminal.
+    output = read_terminal(runner.stdout.fileno(), b"Actions enabled")
+    warning = output.index(b"will not pause agent actions")
+    assert warning < output.index(b"Attached:")
 
 
 # R-TAKEOVER-13

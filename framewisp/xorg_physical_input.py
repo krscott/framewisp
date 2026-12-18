@@ -8,13 +8,12 @@ counts. Xwayland sees only input sent to its own clients, so it is refused.
 """
 
 import select
-import socket
 import struct
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from typing import Any
 
-from Xlib import X
+from Xlib import X, Xatom
 from Xlib import display as xdisplay
 from Xlib import error as xerror
 from Xlib.ext import ge, xinput
@@ -40,10 +39,9 @@ from framewisp.physical_input import (
 
 # Raw touch events need XInput 2.2; raw events carry their source since 2.1.
 XI_VERSION = (2, 2)
-# Seconds that one `read` may take in total, or that `open`, once connected, may
-# wait for the server before and again after its `refusal` check. Callers hold up
-# the user's controls meanwhile, but a server that is only slow, such as while it
-# probes a new monitor, must not end observation.
+# Seconds that `open`, once connected, or one `read` may take in total. Callers
+# hold up the user's controls meanwhile, but a server that is only slow, such as
+# while it probes a new monitor, must not end observation.
 READ_TIMEOUT = 1.0
 
 _DEVICE_CHANGED = 1
@@ -255,15 +253,12 @@ class XorgPhysicalInput:
 
     @classmethod
     def open(
-        cls,
-        name: str | None = None,
-        *,
-        refusal: Callable[[socket.socket], str | None] = lambda _server: None,
+        cls, name: str | None = None, *, vt: int | None = None
     ) -> "XorgPhysicalInput | Unavailable":
         """Start observing the display `name`, or $DISPLAY.
 
-        `refusal` gets the connection to the X server before any input is
-        requested on it, and returns why not to observe that server, or None.
+        With `vt`, refuse any X server but the one on that virtual terminal,
+        before asking it for any input.
         Input held before this call counts as held; a touch that began
         before it counts once it moves or ends.
         """
@@ -272,11 +267,11 @@ class XorgPhysicalInput:
         except (xerror.DisplayError, xerror.ConnectionClosedError, OSError) as error:
             return Unavailable(f"Could not connect to the X display: {error}")
         try:
-            refused = refusal(connection.socket)
-            if refused is not None:
+            if vt is not None and _virtual_terminal(connection) != vt:
                 _close(connection)
-                return Unavailable(refused)
-            connection.restart_deadline()
+                return Unavailable(
+                    f"This X display is not the desktop on virtual terminal {vt}."
+                )
             opcode = _xinput_opcode(connection)
             if isinstance(opcode, Unavailable):
                 _close(connection)
@@ -408,6 +403,18 @@ class XorgPhysicalInput:
             decoded = decode_raw_event(int(event.evtype), data)
             if decoded is not None:
                 yield decoded
+
+
+def _virtual_terminal(connection: _Connection) -> int | None:
+    """Return the virtual terminal an X server shows on.
+
+    Xorg names it on its root window. Nested, virtual and Xwayland servers have
+    none.
+    """
+    root = connection.info.roots[connection.default_screen].root
+    value = root.get_full_property(connection.get_atom("XFree86_VT"), Xatom.INTEGER)
+    # A property of another type reads as empty.
+    return int(value.value[0]) if value is not None and len(value.value) else None
 
 
 def _extension(connection: _Connection, name: str) -> int | None:

@@ -26,10 +26,10 @@ unavailable (R-TAKEOVER-10).
 
 `framewisp.desktop_input` opens the detector once the user has approved an
 attached session (R-TAKEOVER-14). Before asking the X server for input, it
-checks that logind places the server's process in the login session being
-shared. An X server started by a display manager outside that login session, or
-from a terminal in the user's service manager, is refused. The check needs
-Linux 6.5 or later.
+checks that the server's `XFree86_VT` root window property names the virtual
+terminal that logind gives for the login session being shared. Nested, virtual
+and forwarded X servers are refused, as is a desktop without a virtual
+terminal, such as one on a second seat.
 
 ### Limitations
 
@@ -59,37 +59,59 @@ Run these yourself on a GNOME Xorg desktop, with a physical keyboard and mouse
 and a scratch text editor on the shared monitor. Never automate user consent.
 Record the GNOME, portal and framewisp versions with the results.
 
+Anything you type or click on that desktop is physical input, including these
+commands. Each takeover pauses actions for 5 seconds, and the third within a
+minute suspends them. Paste commands, then keep your hands off until they end,
+and resume actions first if they are suspended.
+
 1. Configure and test both emergency stop shortcuts described in the README.
-   In a terminal on the desktop, check that `XDG_SESSION_TYPE` is `x11` and
-   `XDG_CURRENT_DESKTOP` includes `GNOME`.
+   In a terminal on the desktop, check that `XDG_SESSION_TYPE` is `x11`,
+   `XDG_CURRENT_DESKTOP` includes `GNOME`, and
+   `xprop -root XFree86_VT` and `loginctl show-session "$XDG_SESSION_ID" -p VTNr`
+   give the same number. If `XDG_SESSION_ID` is unset, take the ID of your
+   desktop from `loginctl`.
 2. Run `framewisp SESSION attach`. Confirm the instructions explain that
-   framewisp watches for your input. Type ATTACH and approve one monitor while
-   holding Shift. Confirm the terminal does not say that your input "will not
-   pause agent actions", that it prints `Attached:`, and that actions stay
+   framewisp watches for your input. Type ATTACH, then hold Shift while you
+   approve one monitor. Confirm the terminal prints `Attached:` without saying
+   that your input "will not pause agent actions", and that actions stay
    resuming until a second after you release Shift.
-3. Find the XTEST devices with `xinput list`. In another terminal, run
-   `xinput test-xi2 --root > events.txt`, which records everything typed until
-   you stop it, so type nothing private. Without touching any device, run from
-   a third terminal, each after `sleep 5`: `framewisp SESSION move`, `click`,
-   `scroll`, `drag`, `type` and `key`. Stop the recording, confirm that every
-   raw event's source device is an XTEST device, then delete `events.txt`.
-4. Confirm that none of the commands in step 3 paused actions. If one did, stop:
-   the portal does not send that input through an XTEST device.
-5. Start `sleep 5; framewisp SESSION drag 100 100 600 400 --duration 20` and let
-   go of all devices. During the drag, move the mouse. Confirm the drag is
-   cancelled, its button is released and the terminal announces a pause that
-   ends 5 seconds after you stop. Repeat with a key press, a click, a scroll,
-   and a touchpad or touchscreen if there is one. Wait a minute between tries,
-   since the third takeover within a minute suspends actions.
-6. Hold a key for 15 seconds. Confirm actions become suspended. Resume them with
-   Enter in the attach terminal, then with the sharing indicator. Confirm that
-   neither gesture starts a pause.
-7. During a drag, press each emergency stop shortcut. Confirm the share ends.
-   On a new share, lock the screen. Confirm that also ends the share, and that
-   the attach command exits each time.
-8. Run `DISPLAY=:99 framewisp SESSION attach` against a nested server, such as
-   `Xephyr :99`. If attach starts, confirm it says before `Attached:` that your
-   input will not pause actions, and that Enter suspends them.
+3. Take a screenshot with `framewisp SESSION screenshot` and choose a point
+   `X Y` inside the editor. Save this as a script, run it and touch nothing
+   until it ends. It records all input while it runs.
+
+   ```sh
+   sleep 10
+   xinput test-xi2 --root > events.txt & recorder=$!
+   sleep 1
+   framewisp SESSION move X Y
+   framewisp SESSION click X Y
+   framewisp SESSION scroll X Y down
+   framewisp SESSION drag X Y X2 Y2
+   framewisp SESSION type hello
+   framewisp SESSION key ctrl+a
+   kill $recorder
+   ```
+
+   Confirm that every command succeeded and the attach terminal announced no
+   pause after the first 10 seconds. In `events.txt`, the source of each raw
+   event is the number in parentheses, as in `device: 2 (4)`. Confirm that
+   `xinput list` names each source as an XTEST device. If not, the portal sends
+   actions another way and they will pause themselves. Delete `events.txt`.
+4. Run `sleep 10; framewisp SESSION drag X Y X2 Y2 --duration 20`. During the
+   drag, move the mouse. Confirm the drag is cancelled, its button is released
+   and the terminal announces a pause that ends 5 seconds after you stop. Wait
+   a minute, then repeat with a key press, a click, a scroll, and a touchpad or
+   touchscreen if there is one.
+5. With actions enabled, hold a key for over 15 seconds. Confirm actions become
+   suspended. Resume them with Enter in the attach terminal. Suspend them again
+   and resume with the sharing indicator. Confirm neither gesture starts a
+   pause.
+6. Press each emergency stop shortcut on a separate share. Confirm the share
+   ends and the attach command exits. On a new share, lock the screen and
+   confirm the same.
+7. Run `DISPLAY=:99 framewisp SESSION attach` with a nested server such as
+   `Xephyr :99` running. If attach starts, confirm it says before `Attached:`
+   that your input will not pause actions, and that Enter suspends them.
 
 When all pass, update the GNOME (Xorg) row in
 [sharing indicator verification](sharing-indicator.md) and remove the TODO

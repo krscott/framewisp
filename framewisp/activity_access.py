@@ -58,6 +58,8 @@ class LoginSession:
     type: str
     session_class: str
     remote: bool
+    # The number of its virtual terminal, or 0 without one.
+    vt: int
     # For a login session at a seat, "active" only while it is the active one there.
     state: str
     locked: bool
@@ -112,20 +114,6 @@ def check_peer(
     `bus` defaults to the system bus. Eligibility holds at the time of the
     check; the caller must check again when login sessions change.
     """
-    placement = place_peer(sock, bus)
-    if isinstance(placement, Ineligible):
-        return placement
-    _, uid, _ = struct.unpack(
-        "iII", sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12)
-    )
-    return decide(uid, placement)
-
-
-def place_peer(
-    sock: socket.socket, bus: Gio.DBusConnection | None = None
-) -> Placement | Ineligible:
-    """Ask logind on `bus`, by default the system bus, where the process at the
-    other end of `sock` runs."""
     if sock.family != socket.AF_UNIX:
         return Ineligible("the peer is not connected through a local Unix socket")
     if SO_PEERPIDFD is None:
@@ -136,6 +124,9 @@ def place_peer(
         hint = " (needs Linux 6.5 or later)" if error.errno == errno.ENOPROTOOPT else ""
         return Ineligible(f"cannot identify the peer process: {error.strerror}{hint}")
     try:
+        _, uid, _ = struct.unpack(
+            "iII", sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12)
+        )
         pid = _pidfd_pid(pidfd)
         if pid <= 0:
             return Ineligible(
@@ -148,7 +139,9 @@ def place_peer(
         return Ineligible(f"cannot identify the peer process: {error.strerror}")
     finally:
         os.close(pidfd)
-    return placement
+    if isinstance(placement, Ineligible):
+        return placement
+    return decide(uid, placement)
 
 
 def decide(uid: int, placement: Placement) -> Eligible | Ineligible:
@@ -283,6 +276,7 @@ def _login_session(bus: Gio.DBusConnection, path: str) -> LoginSession:
         type=_value(properties, "Type", "s"),
         session_class=_value(properties, "Class", "s"),
         remote=_value(properties, "Remote", "b"),
+        vt=_value(properties, "VTNr", "u"),
         state=_value(properties, "State", "s"),
         locked=_value(properties, "LockedHint", "b"),
     )

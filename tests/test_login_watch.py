@@ -564,6 +564,32 @@ def test_leaving_without_a_signal_before_approval_never_starts_the_session(
 
 
 # R-ATTACH-13
+def test_login_session_ending_while_observing_starts_never_starts_the_session(
+    address: str, runtime_dir: Path, tmp_path: Path
+) -> None:
+    for name in ("no-login-timers", "physical-input", "hold-observing"):
+        (tmp_path / name).touch()
+    logind = FakeLogind((DESKTOP,), elsewhere="3")
+    with serving(address, logind):
+        runner = start_runner(tmp_path, False)
+        try:
+            wait_file(tmp_path / "waiting")
+            (tmp_path / "approve").touch()
+            wait_file(tmp_path / "observing")
+            close(logind, runtime_dir)
+            (tmp_path / "hold-observing").unlink()
+            stdout, stderr = runner.communicate(timeout=5)
+        finally:
+            if runner.poll() is None:
+                runner.kill()
+            runner.wait(timeout=5)
+    assert runner.returncode == 0, stderr
+    assert "Stopped sharing: Your login session has ended." in stderr
+    assert "Attached:" not in stdout
+    assert (tmp_path / "source-closed").exists()
+
+
+# R-ATTACH-13
 def test_locked_login_session_never_asks_for_permission(
     address: str, runtime_dir: Path, tmp_path: Path
 ) -> None:
