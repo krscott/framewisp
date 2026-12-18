@@ -654,6 +654,28 @@ from a detector and its tests cover each requirement.
   Rationale: Activity reports (R-TAKEOVER-8) need no more, and anything more
   would make framewisp a keylogger.
 
+## Activity reports (ACTIVITY)
+
+TODO: Nothing sends activity reports yet, so tests check eligibility directly.
+Remove this note when a service sends them only to eligible processes.
+
+- **R-ACTIVITY-1** [test] Only a local process may receive activity reports,
+  and only while it runs as the user of a login session that is a local,
+  graphical login at a seat, is the active one there and is not reported
+  locked. The process must run in that login session, or in its user's service
+  manager while that is the user's only graphical login session, apart from
+  ended ones. A process framewisp cannot place this way is refused.
+
+  Rationale: Activity reports reveal when someone uses the seat. Other users
+  must not learn it, and no one may while the user's seat is switched away or
+  locked. Desktops start terminals through the service manager, outside any
+  login session, so those are refused only when the user's desktop would be
+  unknown. A process in another login session serves no desktop, so it is
+  refused, but any process of the user can start one in the service manager, so
+  the user's own processes, even from a remote login, are not a boundary. A seat
+  counts as locked only when its desktop reports that to logind, which some
+  desktops, such as COSMIC, do not.
+
 ## Teaching and lessons (TEACH)
 
 - **R-TEACH-1** [test] Teaching requests screen sharing without requesting

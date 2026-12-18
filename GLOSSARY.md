@@ -104,6 +104,11 @@ What an **attached session** learns of **physical input**: that some occurred
 by a given time, and whether a key or button is held then.
 _Avoid_: input event
 
+**Login session**:
+A user's login to the computer, such as a graphical login at a seat or a remote
+shell.
+_Avoid_: session (for a login session), user session
+
 **Action state**:
 Whether an **attached session** may send **actions** now: enabled, paused or
 suspended. Viewing continues in every action state, and none ends the
