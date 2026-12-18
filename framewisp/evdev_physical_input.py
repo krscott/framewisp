@@ -155,7 +155,11 @@ class EvdevPhysicalInput:
             self._lost = Unavailable(reason)
 
     def _sync(self, device_id: int) -> None:
-        """Replace what is known of a device with what it holds now."""
+        """Replace what a device is known to hold with what it holds now.
+
+        Positions are kept: after dropped events they may be out of date until
+        the next event, which misjudges at most that one motion.
+        """
         observed = self._devices[device_id]
         observed.moved.clear()
         held = observed.device.held()
