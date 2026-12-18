@@ -866,8 +866,9 @@ def _share_desktop(
                             portal.bus, stop, gate if teaching is None else None
                         )
                         if teaching is None:
-                            # Resuming and showing the indicator read the
-                            # source, which can take a while.
+                            # Resuming and building the indicator read the
+                            # source, which can take a while. Check before
+                            # registering the indicator.
                             check_observing()
                             if stop.is_set():
                                 raise portal.interruption("Stopped while starting.")
