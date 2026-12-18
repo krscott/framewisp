@@ -58,6 +58,9 @@ class LoginSession:
     type: str
     session_class: str
     remote: bool
+    # The number of its virtual terminal, or None if logind names none. Placing
+    # or watching a login session does not need it.
+    vt: int | None
     # For a login session at a seat, "active" only while it is the active one there.
     state: str
     locked: bool
@@ -274,6 +277,8 @@ def _login_session(bus: Gio.DBusConnection, path: str) -> LoginSession:
         type=_value(properties, "Type", "s"),
         session_class=_value(properties, "Class", "s"),
         remote=_value(properties, "Remote", "b"),
+        # logind gives 0 for a login session without a virtual terminal.
+        vt=_optional(properties, "VTNr", "u") or None,
         state=_value(properties, "State", "s"),
         locked=_value(properties, "LockedHint", "b"),
     )
@@ -311,10 +316,16 @@ def get_all(bus: Gio.DBusConnection, path: str, interface: str) -> GLib.Variant:
 
 
 def _value(properties: GLib.Variant, name: str, signature: str) -> Any:
-    # pygobject-stubs omit that this returns None for a missing or mistyped value.
+    value = _optional(properties, name, signature)
+    if value is None:
+        raise _Incomplete(name)
+    return value
+
+
+def _optional(properties: GLib.Variant, name: str, signature: str) -> Any | None:
+    """Return a property, or None if it is missing or has another type."""
+    # pygobject-stubs omit that lookup_value returns None then.
     value = cast(
         GLib.Variant | None, properties.lookup_value(name, GLib.VariantType(signature))
     )
-    if value is None:
-        raise _Incomplete(name)
-    return value.unpack()
+    return None if value is None else value.unpack()

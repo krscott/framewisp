@@ -462,19 +462,22 @@ def start_runner(tmp_path: Path, teaching: bool) -> subprocess.Popen[str]:
 # R-ATTACH-13
 @pytest.mark.parametrize("teaching", [False, True], ids=["attached", "teaching"])
 @pytest.mark.parametrize(
-    ("elsewhere", "leave", "warning", "reason"),
+    ("elsewhere", "vt_type", "leave", "warning", "reason"),
     [
-        ("3", lock, None, "Your login session is locked."),
+        ("3", "u", lock, None, "Your login session is locked."),
+        # Watching a login session does not need its virtual terminal.
+        ("3", None, lock, None, "Your login session is locked."),
         # The runner is in no login session, and so its desktop is unknown.
         (
             None,
+            "u",
             sleep,
             "Locking the screen or switching users will not stop this desktop "
             "share: the process is in no login session",
             "The computer is preparing to sleep.",
         ),
     ],
-    ids=["lock", "sleep-unknown-desktop"],
+    ids=["lock", "lock-no-vt", "sleep-unknown-desktop"],
 )
 def test_leaving_stops_a_desktop_share(
     address: str,
@@ -482,11 +485,12 @@ def test_leaving_stops_a_desktop_share(
     tmp_path: Path,
     teaching: bool,
     elsewhere: str | None,
+    vt_type: str | None,
     leave: Callable[[FakeLogind, Path], object],
     warning: str | None,
     reason: str,
 ) -> None:
-    logind = FakeLogind((DESKTOP,), elsewhere=elsewhere)
+    logind = FakeLogind((DESKTOP,), elsewhere=elsewhere, vt_type=vt_type)
     with serving(address, logind):
         runner = start_runner(tmp_path, teaching)
         try:
@@ -557,8 +561,36 @@ def test_leaving_without_a_signal_before_approval_never_starts_the_session(
     assert runner.returncode == 0, stderr
     assert f"Stopped sharing: {reason.format(runtime=runtime_dir)}" in stderr
     assert "Attached:" not in stdout
+    # Nor does it observe physical input.
+    assert not (tmp_path / "observing").exists()
     assert not (tmp_path / "resumed").exists()
     assert not (tmp_path / "lesson").exists()
+
+
+# R-ATTACH-13
+def test_login_session_ending_while_observing_starts_never_starts_the_session(
+    address: str, runtime_dir: Path, tmp_path: Path
+) -> None:
+    for name in ("no-login-timers", "physical-input", "hold-observing"):
+        (tmp_path / name).touch()
+    logind = FakeLogind((DESKTOP,), elsewhere="3")
+    with serving(address, logind):
+        runner = start_runner(tmp_path, False)
+        try:
+            wait_file(tmp_path / "waiting")
+            (tmp_path / "approve").touch()
+            wait_file(tmp_path / "observing")
+            close(logind, runtime_dir)
+            (tmp_path / "hold-observing").unlink()
+            stdout, stderr = runner.communicate(timeout=5)
+        finally:
+            if runner.poll() is None:
+                runner.kill()
+            runner.wait(timeout=5)
+    assert runner.returncode == 0, stderr
+    assert "Stopped sharing: Your login session has ended." in stderr
+    assert "Attached:" not in stdout
+    assert (tmp_path / "source-closed").exists()
 
 
 # R-ATTACH-13
@@ -592,6 +624,7 @@ def test_stop_queued_while_starting_never_starts_the_session(
 ) -> None:
     monkeypatch.setenv("DBUS_SYSTEM_BUS_ADDRESS", f"unix:path={tmp_path}/no-bus")
     (tmp_path / queued).touch()
+    (tmp_path / "physical-input").touch()
     runner = start_runner(tmp_path, teaching)
     try:
         wait_file(tmp_path / "waiting")
@@ -605,5 +638,9 @@ def test_stop_queued_while_starting_never_starts_the_session(
     assert stdout.endswith(
         "Stopped sharing. Your apps and desktop are still running.\n"
     )
+    # Physical input is observed only to resume actions, and never after.
+    observed = queued == "stop-on-resume"
+    assert (tmp_path / "observing").exists() == observed
+    assert (tmp_path / "source-closed").exists() == observed
     assert "Attached:" not in stdout
     assert not (tmp_path / "lesson").exists()
