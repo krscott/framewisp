@@ -27,7 +27,7 @@ from typing import TypedDict, cast
 from gi.repository import GLib
 
 from framewisp.actions import InputAction
-from framewisp.activity import QUIET
+from framewisp.activity import QUIET, ActivityReporter
 from framewisp.connection import (
     TEACHING_COMMANDS,
     AttachedScreenshot,
@@ -915,7 +915,7 @@ def _share_desktop(
                                 unobserved = opened.reason
                             else:
                                 physical_input = opened
-                                gate.start_observing(physical_input)
+                                gate.start_observing(ActivityReporter(physical_input))
                             # Physical input during approval is not a takeover.
                             # The indicator then starts by showing the
                             # resumption.

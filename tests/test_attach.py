@@ -28,6 +28,7 @@ from gi.repository import GLib
 
 from framewisp import attach, desktop_capture
 from framewisp.actions import InputAction
+from framewisp.activity import ActivityReporter
 from framewisp.attach import (
     BUTTONS,
     KEYCODES,
@@ -2485,7 +2486,7 @@ def test_terminal_enter_cancels_a_resumption() -> None:
             return sample
 
     gate = ActionGate(lambda: now)
-    gate.start_observing(Source())
+    gate.start_observing(ActivityReporter(Source()))
     gate.resume()
     gate.suspend()
     master, slave = pty.openpty()

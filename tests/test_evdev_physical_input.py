@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 
 import pytest
 
-from framewisp.activity import ActivityReporter, Report
+from framewisp.activity import ActivityReporter, Report, ReportSample
 from framewisp.evdev_physical_input import AbsoluteAxis, EvdevPhysicalInput
 from framewisp.physical_input import InputSample, Unavailable
 
@@ -482,9 +482,12 @@ def test_samples_become_activity_reports(
     device = SlowDevice(clock=clock, seconds=0.125)
     source.add(2, device)
     reporter = ActivityReporter(source)
-    assert reporter.read() == ()
+    sample = reporter.read()
+    assert isinstance(sample, ReportSample)
+    assert sample.reports == ()
     device.reads.append(packet((KEY, 30, 1)))
-    reports = reporter.read()
-    assert reports == (Report(clock.now, held=True),)
+    sample = reporter.read()
+    assert isinstance(sample, ReportSample)
+    assert sample.reports == (Report(clock.now, held=True),)
     device.reads.append(None)
     assert isinstance(reporter.read(), Unavailable)
