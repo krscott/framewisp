@@ -716,8 +716,8 @@ investigate or ask; never invent a rationale.
 
 TODO: Nothing sends activity reports yet, so tests check eligibility directly,
 find and open synthetic input devices, feed simulated events to their detector
-and read one client's reports directly. Nothing yet refuses a seat's second
-client or closes the seat's devices when its client disconnects (R-ACTIVITY-7).
+and serve clients over socket pairs with simulated devices. Nothing yet notices
+when a connected client may no longer receive activity reports (R-ACTIVITY-1).
 Remove this note when a service observes a seat's devices and sends activity
 reports only to eligible processes.
 
@@ -811,6 +811,14 @@ reports only to eligible processes.
   client is enough. Connecting again and again must not reveal the timing of
   individual keystrokes, nor may cutting off a client as input arrives. A client
   that missed reports could take the user for idle.
+
+- **R-ACTIVITY-8** [test] The activity service ends the connection of a client
+  that has not asked for activity reports for 30 seconds, whether or not there
+  was input and however many reports are unread (R-ACTIVITY-7).
+
+  Rationale: A stuck runner must not keep a seat from the next one, but a runner
+  that pauses briefly must not lose its desktop share. Ending the connection
+  earlier or later because of input would show when it occurred.
 
 ## Teaching and lessons (TEACH)
 

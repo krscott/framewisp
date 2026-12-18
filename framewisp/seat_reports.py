@@ -1,11 +1,9 @@
 """Keep a seat's activity reports until the activity service's client asks.
 
-The service has at most one client per seat, an attached session's runner. It
-must refuse another connection while it has one, and keep the one it has.
-
-The service calls `SeatReports.start` for a client, and that call first reads the
-seat's devices. When the connection ends, the service must close the devices at
-once and discard the `SeatReports`.
+The service has at most one client per seat, an attached session's runner.
+`seat_clients` calls `SeatReports.start` for a client, and that call first reads
+the seat's devices. When the connection ends, it closes the devices at once and
+discards the `SeatReports`.
 
 The service must not close a connection because its client has too many unread
 reports until `activity_transport.answer` says so: closing it as soon as input
