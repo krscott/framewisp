@@ -104,6 +104,11 @@ What an **attached session** learns of **physical input**: that some occurred
 by a given time, and whether a key or button is held then.
 _Avoid_: input event
 
+**Activity service**:
+An optional program that observes **physical input** at a seat and gives
+**activity reports** to **attached sessions** that cannot observe it themselves.
+_Avoid_: daemon, input server
+
 **Login session**:
 A user's login to the computer, such as a graphical login at a seat or a remote
 shell.
