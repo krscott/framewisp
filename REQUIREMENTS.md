@@ -715,9 +715,11 @@ investigate or ask; never invent a rationale.
 ## Activity reports (ACTIVITY)
 
 TODO: Nothing sends activity reports yet, so tests check eligibility directly,
-find synthetic input devices and feed simulated events to their detector. Remove
-this note when a service observes a seat's devices and sends activity reports
-only to eligible processes.
+find and open synthetic input devices, feed simulated events to their detector
+and read one client's reports directly. Nothing yet refuses a seat's second
+client or closes the seat's devices when its client disconnects (R-ACTIVITY-7).
+Remove this note when a service observes a seat's devices and sends activity
+reports only to eligible processes.
 
 - **R-ACTIVITY-1** [test] Only a local process may receive activity reports,
   and only while it runs as the user of a login session that is a local,
@@ -795,6 +797,20 @@ only to eligible processes.
   Rationale: Another device, perhaps at someone else's seat, can take over an
   unplugged device's name before framewisp opens it. Keyboards and mice come and
   go in normal use, which must not end observation.
+
+- **R-ACTIVITY-7** [test] The activity service has at most one client per seat,
+  an attached session's runner. It refuses another while the first is connected,
+  and stops observing the seat as soon as its client disconnects. The client
+  gets every activity report that comes due while it is connected, once. If it
+  has more than 64 unread reports, the service ends the connection when the
+  client next asks for them, and not before. Whenever the service starts
+  observing a seat, that counts as an activity report under R-TAKEOVER-8, so
+  input in the next second is not reported at once.
+
+  Rationale: A user shares their desktop with one session at a time, so one
+  client is enough. Connecting again and again must not reveal the timing of
+  individual keystrokes, nor may cutting off a client as input arrives. A client
+  that missed reports could take the user for idle.
 
 ## Teaching and lessons (TEACH)
 
