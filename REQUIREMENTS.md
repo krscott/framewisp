@@ -664,11 +664,13 @@ from a detector and its tests cover each requirement.
   jittery sensor is not the user taking back the desktop.
 
 - **R-TAKEOVER-10** [test] When framewisp cannot observe physical input,
-  including on Xwayland or after losing the X server connection, it reports
-  physical input as unavailable, never as idle.
+  including on Xwayland, after losing the X server connection or when reading
+  it from the X server takes over 1 second, it reports physical input as
+  unavailable, never as idle.
 
   Rationale: Xwayland sees only input sent to its own clients. Treating a
-  blind spot as idle would let actions run over the user.
+  blind spot as idle would let actions run over the user. Waiting longer for a
+  stalled X server would also hold up the user's controls.
 
 - **R-TAKEOVER-11** [test] Observing physical input on an Xorg desktop passes on
   only whether input occurred and whether a key, button or touch is held. It
