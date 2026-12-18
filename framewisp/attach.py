@@ -871,7 +871,8 @@ def _share_desktop(
                             indicator.close()
                             print(UNAVAILABLE, file=sys.stderr, flush=True)
                         if teaching is None:
-                            # Reading the source can take a while.
+                            # Resuming and showing the indicator read the
+                            # source, which can take a while.
                             check_observing()
                             if stop.is_set():
                                 raise portal.interruption("Stopped while starting.")

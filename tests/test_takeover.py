@@ -430,8 +430,9 @@ def test_a_report_pending_at_a_resume_delays_its_quiet_second(polled: bool) -> N
     if polled:
         clock.now = 110.9
         assert gate.state() == "resuming"
-    clock.now = 111.0 - EPSILON
-    assert gate.state() == "resuming"
+        clock.now = 111.0 - EPSILON
+        assert gate.state() == "resuming"
+    # Unpolled, one decision applies the pending report and its quiet second.
     clock.now = 111.0
     assert gate.state() == "enabled"
 

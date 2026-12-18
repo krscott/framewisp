@@ -3274,7 +3274,7 @@ def test_losing_physical_input_ends_the_share(
 
 # R-ATTACH-12, R-TAKEOVER-4
 @pytest.mark.parametrize("runner", ["physical-input"], indirect=True)
-def test_suspending_a_pending_resume_announces_the_suspension(
+def test_suspending_a_resumption_announces_the_suspension(
     tmp_path: Path, runner: subprocess.Popen[str]
 ) -> None:
     (tmp_path / "approve").touch()
@@ -3287,7 +3287,7 @@ def test_suspending_a_pending_resume_announces_the_suspension(
     while (tmp_path / "physical").exists():
         assert time.monotonic() < deadline, "Timed out waiting for the held key"
         time.sleep(0.01)
-    # The resume waits for the release, and the user suspends again.
+    # The resumption waits for the release, and the user suspends again.
     transition(tmp_path, "resume")
     transition(tmp_path, "suspend")
     read_terminal(runner.stdout.fileno(), b"Actions suspended")
