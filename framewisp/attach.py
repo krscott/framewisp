@@ -27,6 +27,7 @@ from typing import TypedDict, cast
 from gi.repository import GLib
 
 from framewisp.actions import InputAction
+from framewisp.activity import QUIET
 from framewisp.connection import (
     TEACHING_COMMANDS,
     AttachedScreenshot,
@@ -408,6 +409,11 @@ ANNOUNCEMENTS: dict[ActionStateName, str] = {
         f"To resume, stop typing here for {RESUME_DELAY:g} seconds, then press Enter "
         'on an empty line, or choose "Resume actions" in the sharing indicator.'
     ),
+    "resuming": (
+        "Actions resuming: they are enabled once you stop using the desktop for "
+        f'{QUIET:g} second. Press Enter here or choose "Suspend actions" in the '
+        "sharing indicator to suspend them."
+    ),
 }
 
 
@@ -460,6 +466,7 @@ class TerminalControl:
         return bool(select.select([self.terminal], [], [], 0)[0])
 
     def poll(self, state: ActionStateName) -> None:
+        """Act on lines typed since the last poll; `state` is `gate.state()`."""
         now = self.clock()
         if state != "suspended":
             self.resumable = None
@@ -612,7 +619,8 @@ def _share_desktop(
     # Why a started share ended, for the summary printed when it stops.
     reasons: list[str] = []
     control: TerminalControl | None = None
-    shown: ActionStateName = "enabled"
+    # The action state the loop last read, or None before the first read.
+    state: ActionStateName | None = None
 
     def request_stop(signum: int, frame: FrameType | None) -> None:
         stop.set()
@@ -623,6 +631,14 @@ def _share_desktop(
                 "This session's terminal is no longer in the foreground; disconnecting."
             )
 
+    def check_observing() -> None:
+        lost = gate.lost()
+        if lost is not None:
+            raise RuntimeError(
+                "Physical input can no longer be observed, so actions cannot "
+                f"pause for you: {lost}"
+            )
+
     def announce_ready() -> None:
         ready.set()
         label = "Teaching session ready" if teaching is not None else "Attached"
@@ -630,8 +646,6 @@ def _share_desktop(
             f"{label}: {session_dir}. Press Ctrl+C here to stop; framewisp --stop-sharing is the emergency stop for whichever session is sharing.",
             flush=True,
         )
-        if teaching is None:
-            print(ANNOUNCEMENTS["enabled"], flush=True)
 
     previous = {
         sig: signal.signal(sig, request_stop)
@@ -843,9 +857,21 @@ def _share_desktop(
                             )
                         if stop.is_set():
                             raise portal.interruption("Stopped while starting.")
+                        if teaching is None:
+                            # Physical input during approval is not a takeover.
+                            # The indicator then starts by showing the
+                            # resumption.
+                            gate.resume()
                         indicator = SharingIndicator(
                             portal.bus, stop, gate if teaching is None else None
                         )
+                        if teaching is None:
+                            # Resuming and building the indicator read the
+                            # source, which can take a while. Check before
+                            # registering the indicator.
+                            check_observing()
+                            if stop.is_set():
+                                raise portal.interruption("Stopped while starting.")
                         try:
                             indicator.start()
                         except GLib.Error:
@@ -868,9 +894,9 @@ def _share_desktop(
                             if stop.is_set():
                                 break
                             if teaching is None:
-                                state = gate.state()
-                                if state != shown:
-                                    shown = state
+                                polled, state = state, gate.state()
+                                check_observing()
+                                if state != polled:
                                     print(ANNOUNCEMENTS[state], flush=True)
                                     indicator.show(state)
                                 if control is not None:

@@ -9,7 +9,8 @@ A slow subscriber skips frames. There is no replay or automatic reconnection.
 
 ## Subscribe
 
-Read `session.json` and require `command_protocol` equal to 15. Connect to
+Read `session.json` and require `command_protocol` equal to
+`COMMAND_PROTOCOL` in `framewisp/connection.py`. Connect to
 its `command_socket` and send one UTF-8 JSON line. For `kind: headless`, use
 the resolved, absolute session directory.
 

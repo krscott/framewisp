@@ -534,11 +534,12 @@ investigate or ask; never invent a rationale.
   Even a low-latency click needs time for the pointer to reach its target.
 
 - **R-ATTACH-11** [test] In an attached session, Enter in the attach terminal
-  suspends actions that are enabled or paused. A lone empty line resumes
-  suspended actions once no other line or Ctrl+D has been typed in the terminal
-  for 2 seconds since they became suspended; either restarts that delay. Input
-  typed before `Attached:` is discarded. The sharing indicator offers "Suspend
-  actions" while actions are not suspended and "Resume actions" while they are.
+  suspends actions that are enabled, paused or resuming (R-TAKEOVER-12). A lone
+  empty line resumes suspended actions once no other line or Ctrl+D has been
+  typed in the terminal for 2 seconds since they became suspended; either
+  restarts that delay. Input typed before `Attached:` is discarded. The sharing
+  indicator offers "Suspend actions" while actions are not suspended and
+  "Resume actions" while they are.
 
   Rationale: The user can hold the agent off from either place. A repeated
   keypress, or input still arriving from a cancelled action, must not undo a
@@ -553,8 +554,8 @@ investigate or ask; never invent a rationale.
 
 ## Takeovers (TAKEOVER)
 
-TODO: Nothing sends activity reports to an attached session yet, so tests
-simulate takeovers and pauses and check the Xorg physical input detector on
+TODO: No desktop share observes physical input yet, so tests give attached
+sessions simulated physical input and check the Xorg physical input detector on
 its own. Remove this note when an attached session receives activity reports
 from a detector and its tests cover each requirement.
 
@@ -593,10 +594,11 @@ from a detector and its tests cover each requirement.
   Rationale: The user's takeover must win at once, and input already waiting in
   the session must not reach the desktop after the user changed it.
 
-- **R-TAKEOVER-6** [test] While actions are paused or suspended, an attached
-  session refuses a new action without sending any input. Each blocked action's
-  reply names the action state, says when to retry if known or that it depends
-  on the user, and asks the agent to look at the desktop again before acting.
+- **R-TAKEOVER-6** [test] While actions are paused, suspended or resuming, an
+  attached session refuses a new action without sending any input. Each blocked
+  action's reply names the action state, says when to retry if known or that it
+  depends on the user, and asks the agent to look at the desktop again before
+  acting. While actions are resuming, it says that the user already resumed them.
 
   Rationale: An agent must tell a blocked action from a failure and know when
   to retry, without repeating input chosen for a desktop that has changed.
@@ -618,14 +620,12 @@ from a detector and its tests cover each requirement.
   Rationale: The takeover rules need no more, and the timing of individual
   keystrokes can reveal what the user types; replies to blocked actions
   (R-TAKEOVER-6) then reveal no more than the reports. Reporting input after a
-  quiet second at once keeps a takeover immediate. When actions become enabled
-  at attach or resume while the user is active, the next report can cover input
-  from before that moment, after it, or both, so whether and when it is a
-  takeover depends on how actions are enabled. Reports never end a pause early,
-  but their delay can make a pause last up to 250 ms longer, and input in that
-  time continues the pause instead of counting as another takeover. Reports can
-  therefore suspend actions (R-TAKEOVER-3) earlier, later, or in different cases
-  than exact timing would; the agent still waits for 5 seconds without input.
+  quiet second at once keeps a takeover immediate. Reports never end a pause
+  early, but their delay can make a pause last up to 250 ms longer, and input
+  in that time continues the pause instead of counting as another takeover.
+  Reports can therefore suspend actions (R-TAKEOVER-3) earlier, later, or in
+  different cases than exact timing would; the agent still waits for 5 seconds
+  without input.
 
 - **R-TAKEOVER-9** [test] On an Xorg desktop, physical input is input from any
   keyboard, pointer or touch device other than XTEST devices, which carry the
@@ -653,6 +653,25 @@ from a detector and its tests cover each requirement.
 
   Rationale: Activity reports (R-TAKEOVER-8) need no more, and anything more
   would make framewisp a keylogger.
+
+- **R-TAKEOVER-12** [test] When the user approves an attached session that
+  observes physical input, or resumes its actions, actions are resuming. They
+  become enabled only once 1 second has passed both since then and since the
+  latest activity report, with no key or button held and no input waiting to be
+  reported. Physical input while actions are resuming is not a takeover. The
+  next physical input pauses actions before any later action is sent. Without
+  observing physical input, a resume enables actions at once.
+
+  Rationale: The resume gesture, such as Enter or a click on the sharing
+  indicator, input still arriving from before it, and input while approving the
+  share must not take over. After a quiet second, the next input is reported at
+  once (R-TAKEOVER-8), so no action runs while a delayed report is pending.
+
+- **R-TAKEOVER-13** [test] An attached session that observes physical input
+  ends the desktop share once it can no longer observe it.
+
+  Rationale: Without observation, the user's input would no longer pause
+  actions (R-TAKEOVER-10), and the user may not notice.
 
 ## Activity reports (ACTIVITY)
 

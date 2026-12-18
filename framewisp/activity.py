@@ -11,11 +11,14 @@ one is not delayed. Later input is reported at most once per INTERVAL, on a
 grid that starts at that first report, so reports do not reveal when each input
 occurred. A report never precedes the input it covers and, during a pause,
 comes before that pause could end (see QUIET), so reports fed to
-`takeover.observe` never end a pause early.
+`takeover.observe` never end a pause early. `ActivityReporter` applies these
+rules to a physical input source's samples.
 """
 
 import math
 from dataclasses import dataclass
+
+from framewisp.physical_input import PhysicalInputSource, Unavailable
 
 # Seconds between reports while input continues.
 INTERVAL = 0.25
@@ -92,3 +95,40 @@ def _next_tick(reported: float, now: float) -> float:
     due = reported + (math.floor((now - reported) / INTERVAL) + 1) * INTERVAL
     # Rounding must not let a report precede or coincide with its input.
     return due if due > now else due + INTERVAL
+
+
+class ActivityReporter:
+    """Coalesce a source's samples into activity reports.
+
+    Call `read`, then `advance` with a time no earlier than the sample's, and
+    repeat often enough to advance at each report's due time.
+    """
+
+    def __init__(self, source: PhysicalInputSource) -> None:
+        self._source = source
+        self._state: ActivityState = Quiet()
+
+    def read(self) -> tuple[Report, ...] | Unavailable:
+        """Record the source's latest sample; return the reports due by its time."""
+        sample = self._source.read()
+        if isinstance(sample, Unavailable):
+            return sample
+        # Whether the previous input left a key or button held.
+        held = isinstance(self._state, Busy) and self._state.held
+        if not (sample.active or sample.held != held):
+            return ()
+        self._state, reports = record(self._state, sample.now, held=sample.held)
+        return reports
+
+    def advance(self, now: float) -> Report | None:
+        self._state, report = advance(self._state, now)
+        return report
+
+    @property
+    def quiet(self) -> bool:
+        """Whether the next input is reported at once, as of the latest advance.
+
+        Then every input read so far is reported, nothing is held, and no
+        report came in the last QUIET seconds.
+        """
+        return isinstance(self._state, Quiet)

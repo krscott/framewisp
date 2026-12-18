@@ -28,6 +28,7 @@ STATES: dict[ActionStateName, str] = {
     "enabled": "Agent actions enabled",
     "paused": "Agent actions paused while you use the desktop",
     "suspended": "Agent actions suspended until you resume them",
+    "resuming": "Agent actions resume once you stop using the desktop",
 }
 # Badges drawn over the logo, in its 128-unit view box, so each action state
 # has its own icon.
@@ -41,12 +42,19 @@ BADGES: dict[ActionStateName, str] = {
         '<circle cx="96" cy="96" r="30" fill="#d0312d" stroke="#151932" stroke-width="4"/>'
         '<path d="M80 96H112" stroke="#ffffff" stroke-width="10"/>'
     ),
+    "resuming": (
+        '<circle cx="96" cy="96" r="30" fill="#3366cc" stroke="#151932" stroke-width="4"/>'
+        '<circle cx="80" cy="96" r="6" fill="#ffffff"/>'
+        '<circle cx="96" cy="96" r="6" fill="#ffffff"/>'
+        '<circle cx="112" cy="96" r="6" fill="#ffffff"/>'
+    ),
 }
 # Theme icons for when the logo cannot be rendered.
 FALLBACK_ICONS: dict[ActionStateName, str] = {
     "enabled": "camera-photo",
     "paused": "media-playback-pause",
     "suspended": "process-stop",
+    "resuming": "appointment-soon",
 }
 UNAVAILABLE = (
     "Sharing indicator unavailable: no compatible tray host or registration failed. "
@@ -177,7 +185,7 @@ class SharingIndicator:
                 RESUME: item("Resume actions"),
                 **self.items,
             }
-        self.display("enabled")
+        self.display("enabled" if gate is None else gate.state())
 
     def display(self, state: ActionStateName) -> None:
         """Set the properties that show the action state, without signals."""
