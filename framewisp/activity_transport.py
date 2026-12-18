@@ -162,12 +162,13 @@ class RemoteReports:
             latest = Report(at, bool(held))
             reports.append(latest)
             since = at
-        if quiet:
-            if latest and (latest.held or now < latest.at + QUIET):
-                return None
-        elif previous and previous.quiet and not reports:
-            # The first input after a quiet sample is reported at once, so a
-            # report is missing.
+        # A source is quiet exactly when nothing is held and QUIET has passed since
+        # its latest report. Before any report, it can only become quiet.
+        if latest:
+            possible = quiet == (not latest.held and now >= latest.at + QUIET)
+        else:
+            possible = quiet or not (previous and previous.quiet)
+        if not possible:
             return None
         self._previous = ReportSample(now, tuple(reports), bool(quiet))
         self._latest = latest

@@ -171,8 +171,9 @@ def test_answers_must_agree_with_earlier_ones(pair: Pair) -> None:
     assert held.read() == INVALID
 
 
-def test_missing_report_of_new_input_blocks_actions(pair: Pair) -> None:
-    # R-TAKEOVER-10, R-TAKEOVER-12
+@pytest.mark.parametrize("taken_over", [False, True])
+def test_missing_report_blocks_actions(pair: Pair, taken_over: bool) -> None:
+    # R-TAKEOVER-10
     client, service = pair
     now = 100.0
 
@@ -183,9 +184,15 @@ def test_missing_report_of_new_input_blocks_actions(pair: Pair) -> None:
     gate.start_observing(RemoteReports(client, clock=clock))
     service.send(encode(now, quiet=1))
     gate.resume()
-    now += 1
+    now = 101.0
     service.send(encode(now, quiet=1))
     assert gate.state() == "enabled"
+    if taken_over:
+        now = 102.0
+        service.send(encode(now, (now, 0)))
+        assert gate.state() == "paused"
+    # The source is not quiet, so it must have reported input since then.
+    now = 107.0
     service.send(encode(now))
     assert gate.state() == "suspended"
     assert gate.lost() == INVALID.reason
