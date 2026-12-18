@@ -15,12 +15,8 @@ is up to the callers:
 - The service must answer only a peer that may receive activity reports, and
   close the connection once the peer may not (`activity_access.check_peer`).
   Answers must not wait for that check, since a late one ends observation.
-- Each connection needs its own `ReportSource`, which returns every report since
-  the connection began exactly once. An `ActivityReporter` returns each report to only
-  one caller, so connections must not share one directly.
-- All reports for a seat must still come from one `ActivityReporter` that outlives
-  the connections. A new one reports the next input at once, so a client that
-  kept reconnecting would learn when each input occurred.
+- Each connection needs a new `seat_reports.SeatReports`, which returns every
+  report since the connection began exactly once.
 - The service must read devices as input arrives, not only when asked. Otherwise
   the time an answer takes would show whether input was waiting.
 """
