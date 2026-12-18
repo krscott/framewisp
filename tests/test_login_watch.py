@@ -274,13 +274,13 @@ def test_terminal_in_service_manager_watches_the_users_desktop(
         (
             replace(DESKTOP, state="online"),
             False,
-            "Your desktop's login session is not the active one on its seat; "
+            "Login session 3 is not the active one on its seat; "
             "run this from a terminal on the current desktop.",
         ),
         (
             replace(DESKTOP, state="closing"),
             False,
-            "Your desktop's login session has ended; run this from a terminal "
+            "Login session 3 has ended; run this from a terminal "
             "on the current desktop.",
         ),
         (

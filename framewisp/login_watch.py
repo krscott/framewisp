@@ -43,14 +43,7 @@ AWAY: dict[Away, str] = {
     "inactive": "Your login session is not the active one on its seat.",
     "locked": "Your login session is locked.",
 }
-# Why a share refuses to start.
-REFUSALS: dict[Away, str] = {
-    "ended": "Your desktop's login session has ended; run this from a terminal "
-    "on the current desktop.",
-    "inactive": "Your desktop's login session is not the active one on its "
-    "seat; run this from a terminal on the current desktop.",
-    "locked": AWAY["locked"],
-}
+ELSEWHERE = "run this from a terminal on the current desktop."
 LOCK_FILE = "Your login session is locked: {} exists."
 # Milliseconds between reads of the login session's State, and between checks
 # of COSMIC's lock file.
@@ -219,7 +212,14 @@ def watch_login_session(
     # The bus registers the watch's subscriptions before it routes this later
     # call to logind, so no change after the read goes unnoticed.
     try:
-        reason = _check(get_all(bus, login.path, SESSION), REFUSALS)
+        # The login session may be the terminal's or the desktop's.
+        refusals: dict[Away, str] = {
+            "ended": f"Login session {login.id} has ended; {ELSEWHERE}",
+            "inactive": f"Login session {login.id} is not the active one on its "
+            f"seat; {ELSEWHERE}",
+            "locked": AWAY["locked"],
+        }
+        reason = _check(get_all(bus, login.path, SESSION), refusals)
     except GLib.Error as error:
         reason = f"Cannot check your login session for locks: {error.message}"
     if reason is None and lock_file.exists():

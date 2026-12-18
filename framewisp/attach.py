@@ -851,13 +851,15 @@ def _share_desktop(
                         shared = True
                         if teaching is not None:
                             capture_descriptor = portal.capture_fd()
-                            teaching.start(
-                                f"pipewiresrc fd={capture_descriptor} path={portal.node}"
-                            )
-                        # A stop that arrived during approval, such as a lock.
+                        # A stop that arrived while the portal answered, such
+                        # as a lock, ends the share before a lesson begins.
                         dispatch_events()
                         if stop.is_set():
                             raise portal.interruption("Stopped while starting.")
+                        if teaching is not None:
+                            teaching.start(
+                                f"pipewiresrc fd={capture_descriptor} path={portal.node}"
+                            )
                         indicator = SharingIndicator(
                             portal.bus, stop, gate if teaching is None else None
                         )
