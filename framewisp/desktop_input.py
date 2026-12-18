@@ -3,6 +3,7 @@
 import os
 import re
 
+from framewisp.activity_access import Ineligible, InLoginSession, decide
 from framewisp.login_watch import LoginSessionWatch
 from framewisp.physical_input import Unavailable
 from framewisp.release_guard import x11_desktop
@@ -23,7 +24,7 @@ def observe_desktop(watch: LoginSessionWatch | None) -> XorgPhysicalInput | Unav
     $DISPLAY can name another X server, such as a nested or forwarded one, or
     one the terminal kept from an earlier login. Observe it only if it is on
     this computer and shows on the virtual terminal of the login session that
-    `watch` follows.
+    `watch` follows, and that login session could receive activity reports.
     """
     if not gnome_xorg():
         return Unavailable("Framewisp observes it only on GNOME on Xorg.")
@@ -33,7 +34,10 @@ def observe_desktop(watch: LoginSessionWatch | None) -> XorgPhysicalInput | Unav
     if watch is None or watch.session is None:
         return Unavailable("Framewisp cannot tell which login session is shared.")
     login = watch.session.login
-    if login.type != "x11" or not login.vt:
-        return Unavailable("The login session being shared has no Xorg desktop.")
+    eligible = decide(os.getuid(), InLoginSession(login))
+    if isinstance(eligible, Ineligible):
+        return Unavailable(f"Framewisp cannot observe it here: {eligible.reason}.")
+    if not login.vt:
+        return Unavailable("The login session being shared has no virtual terminal.")
     # Without "unix", python-xlib falls back to TCP.
     return XorgPhysicalInput.open(f"unix:{display[1]}", vt=login.vt)

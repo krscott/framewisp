@@ -1,8 +1,9 @@
 """Observe physical input in attached sessions on a private Xvfb.
 
 A stand-in portal sends the actions through XTEST, a fake logind and a root
-window property put Xvfb on a virtual terminal, and Xvfb's own keyboard and mouse stand in for physical devices. Nothing
-here uses the developer's desktop, devices, portal, buses or login session.
+window property put Xvfb on a virtual terminal, and Xvfb's own keyboard and
+mouse stand in for physical devices. Nothing here uses the developer's desktop,
+devices, portal, buses or login session.
 """
 
 import os
@@ -22,6 +23,7 @@ import pytest
 import test_attach
 from test_activity_access import (
     DESKTOP,
+    UID,
     FakeLogind,
     serving,
     system_bus,
@@ -288,12 +290,13 @@ def test_own_login_sessions_server_is_observed(gnome: str, tmp_path: Path) -> No
 @pytest.mark.parametrize(
     ("login", "reason"),
     [
-        (replace(GNOME, type="wayland"), "has no Xorg desktop"),
-        # A second seat or a remote login has no virtual terminal.
-        (replace(GNOME, vt=0), "has no Xorg desktop"),
+        (replace(GNOME, uid=UID + 1), "another user"),
+        (replace(GNOME, remote=True), "is remote"),
+        # A second seat has no virtual terminal.
+        (replace(GNOME, seat="seat1", vt=0), "has no virtual terminal"),
         (replace(GNOME, vt=3), "not the desktop on virtual terminal 3"),
     ],
-    ids=["wayland", "no-vt", "other-vt"],
+    ids=["other-user", "remote", "no-vt", "other-vt"],
 )
 def test_other_desktops_are_not_observed(
     gnome: str,
@@ -321,12 +324,12 @@ def test_a_server_on_no_virtual_terminal_is_not_observed(
 
 # R-TAKEOVER-14
 @pytest.mark.parametrize(
-    ("name", "value"),
+    ("name", "value", "reason"),
     [
-        ("XDG_CURRENT_DESKTOP", "KDE"),
-        ("XDG_SESSION_TYPE", "wayland"),
+        ("XDG_CURRENT_DESKTOP", "KDE", "only on GNOME on Xorg"),
+        ("XDG_SESSION_TYPE", "wayland", "only on GNOME on Xorg"),
         # Forwarded by ssh.
-        ("DISPLAY", "localhost:10.0"),
+        ("DISPLAY", "localhost:10.0", "not name an X server on this computer"),
     ],
 )
 def test_only_local_gnome_on_xorg_is_observed(
@@ -335,6 +338,7 @@ def test_only_local_gnome_on_xorg_is_observed(
     monkeypatch: pytest.MonkeyPatch,
     name: str,
     value: str,
+    reason: str,
 ) -> None:
     monkeypatch.setenv(name, value)
 
@@ -344,7 +348,7 @@ def test_only_local_gnome_on_xorg_is_observed(
     monkeypatch.setattr(XorgPhysicalInput, "open", opened)
     result = observed(tmp_path, gnome, FakeLogind((GNOME,), elsewhere="3"))
     assert isinstance(result, Unavailable)
-    assert "only on GNOME on Xorg" in result.reason or name == "DISPLAY"
+    assert reason in result.reason
 
 
 # R-TAKEOVER-14

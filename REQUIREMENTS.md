@@ -699,10 +699,12 @@ investigate or ask; never invent a rationale.
 
 - **R-TAKEOVER-14** [test] An attached session observes physical input only on
   GNOME on Xorg, only from the local X server on the virtual terminal of the
-  login session whose desktop it shares (R-ATTACH-13), and only from when the
-  user approves the share until it ends. When it cannot, the share still starts: before
-  `Attached:`, the terminal says that physical input will not pause actions,
-  why, and how to suspend them. Teaching sessions never observe physical input.
+  login session whose desktop it shares (R-ATTACH-13), only if that is a login
+  session of the user's that may receive activity reports (R-ACTIVITY-1), and
+  only from when the user approves the share until it ends. When it cannot, the
+  share still starts: before `Attached:`, the terminal says that physical input
+  will not pause actions, why, and how to suspend them. Teaching sessions never
+  observe physical input.
 
   Rationale: `DISPLAY` can name another X server, such as a nested or forwarded
   one. Watching it would reveal input the user did not agree to share, and

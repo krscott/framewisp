@@ -50,6 +50,8 @@ terminal, such as one on a second seat.
   another client grabs it, ends observation even if it then recovers. So does
   a backlog of events that takes that long to read, such as after many seconds
   of fast pointer motion without a read.
+- An Xorg server that shares the desktop's virtual terminal, started with
+  `-sharevts`, cannot be told from the desktop's own if `DISPLAY` names it.
 - Xwayland and other displays without XInput 2.2 report physical input as
   unavailable.
 
@@ -75,13 +77,15 @@ and resume actions first if they are suspended.
    approve one monitor. Confirm the terminal prints `Attached:` without saying
    that your input "will not pause agent actions", and that actions stay
    resuming until a second after you release Shift.
-3. Take a screenshot with `framewisp SESSION screenshot` and choose a point
-   `X Y` inside the editor. Save this as a script, run it and touch nothing
-   until it ends. It records all input while it runs.
+3. Take a screenshot with `framewisp SESSION screenshot screen.png` and choose
+   a point `X Y` inside the editor. Save this as a Bash script, run it and touch
+   nothing until it ends. It records all input while it runs.
 
    ```sh
    sleep 10
-   xinput test-xi2 --root > events.txt & recorder=$!
+   events=$(mktemp)
+   xinput test-xi2 --root > "$events" & recorder=$!
+   trap 'kill $recorder; echo "Recorded in $events"' EXIT
    sleep 1
    framewisp SESSION move X Y
    framewisp SESSION click X Y
@@ -89,14 +93,13 @@ and resume actions first if they are suspended.
    framewisp SESSION drag X Y X2 Y2
    framewisp SESSION type hello
    framewisp SESSION key ctrl+a
-   kill $recorder
    ```
 
    Confirm that every command succeeded and the attach terminal announced no
-   pause after the first 10 seconds. In `events.txt`, the source of each raw
+   pause after the first 10 seconds. In the recording, the source of each raw
    event is the number in parentheses, as in `device: 2 (4)`. Confirm that
    `xinput list` names each source as an XTEST device. If not, the portal sends
-   actions another way and they will pause themselves. Delete `events.txt`.
+   actions another way and they will pause themselves. Delete the recording.
 4. Run `sleep 10; framewisp SESSION drag X Y X2 Y2 --duration 20`. During the
    drag, move the mouse. Confirm the drag is cancelled, its button is released
    and the terminal announces a pause that ends 5 seconds after you stop. Wait
