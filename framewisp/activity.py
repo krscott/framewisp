@@ -127,11 +127,17 @@ class ReportSource(Protocol):
 
 
 class ActivityReporter:
-    """Coalesce a physical input source's samples into activity reports."""
+    """Coalesce a physical input source's samples into activity reports.
 
-    def __init__(self, source: PhysicalInputSource) -> None:
+    `state` is where the reports start. By default, the first input is reported
+    at once.
+    """
+
+    def __init__(
+        self, source: PhysicalInputSource, state: ActivityState = Quiet()
+    ) -> None:
         self._source = source
-        self._state: ActivityState = Quiet()
+        self._state = state
 
     def read(self) -> ReportSample | Unavailable:
         sample = self._source.read()
