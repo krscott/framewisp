@@ -97,7 +97,7 @@ class Computer:
         # Open devices and the writing ends of their pipes.
         self.opened: dict[int, tuple[Input, int]] = {}
         self.denied = False
-        self.fstat_error: BaseException | None = None
+        self.fstat_error: OSError | None = None
         self.before_poll: Callable[[], None] = lambda: None
         self.before_read: Callable[[], None] = lambda: None
         self.before_open: Callable[[], None] = lambda: None
@@ -632,15 +632,16 @@ def test_following_and_reading_devices_share_1_second(computer: Computer) -> Non
         assert not computer.opened
 
 
+@pytest.mark.parametrize("failing", ["fstat", "from_sys_path"])
 def test_closes_devices_on_unexpected_errors(
-    computer: Computer, monkeypatch: pytest.MonkeyPatch
+    computer: Computer, monkeypatch: pytest.MonkeyPatch, failing: str
 ) -> None:
     computer.plug(1)
 
-    def fail(*_: object) -> UdevDevice:
+    def fail(*_: object) -> None:
         raise RuntimeError
 
-    monkeypatch.setattr(computer, "from_sys_path", fail)
+    monkeypatch.setattr(computer, failing, fail)
     source = start()
     with pytest.raises(RuntimeError):
         source.read()

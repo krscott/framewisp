@@ -33,7 +33,7 @@ from framewisp.physical_input import (
 # Seconds that one `read` may take in total. Callers hold up the user's controls
 # meanwhile, but a brief stall must not end observation.
 READ_TIMEOUT = 1.0
-TIMED_OUT = Unavailable(f"Reading input devices took over {READ_TIMEOUT:g} s.")
+TIMED_OUT = Unavailable(f"Observing input devices took over {READ_TIMEOUT:g} s.")
 
 # struct input_event: seconds, microseconds, type, code and value.
 _EVENT = struct.Struct("@llHHi")
