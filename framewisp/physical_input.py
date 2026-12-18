@@ -14,7 +14,8 @@ from enum import Enum
 from typing import Protocol
 
 # Motion counts as physical input once a device moves this many pixels, or the
-# units its source scales motion to, within MOTION_WINDOW milliseconds, so sensor jitter and a nudged desk do not take over.
+# units its source scales motion to, within MOTION_WINDOW milliseconds, so
+# sensor jitter and a nudged desk do not take over.
 MOTION_DISTANCE = 5.0
 MOTION_WINDOW = 250
 # Input times are milliseconds on a clock that wraps around at this value.
