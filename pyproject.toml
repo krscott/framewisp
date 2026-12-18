@@ -10,6 +10,7 @@ dependencies = [
     "PyGObject",
     "pywayland>=0.4.19",
     "python-xlib",
+    "pyudev>=0.24",
 ]
 
 [project.optional-dependencies]
@@ -65,5 +66,5 @@ markers = [
 ]
 
 [[tool.mypy.overrides]]
-module = ["vncdotool", "vncdotool.*", "Xlib", "Xlib.*"]
+module = ["vncdotool", "vncdotool.*", "Xlib", "Xlib.*", "pyudev"]
 ignore_missing_imports = true

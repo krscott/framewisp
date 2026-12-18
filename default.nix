@@ -8,6 +8,7 @@
   pygobject3,
   pywayland,
   xlib,
+  pyudev,
   wayland-protocols,
   fetchPypi,
   pygobject-stubs,
@@ -31,6 +32,7 @@
   xmodmap,
   xvfb,
   xinput,
+  umockdev,
   ffmpeg,
   gst_all_1,
   pipewire,
@@ -174,6 +176,8 @@ buildPythonPackage {
     pygobject3
     # Observes physical input on Xorg desktops.
     xlib
+    # Finds a seat's input devices.
+    pyudev
     # TODO: use pywayland directly when nixpkgs includes 0.4.19's image capture bindings.
     (pywayland.overridePythonAttrs (old: rec {
       version = "0.4.19";
@@ -194,6 +198,8 @@ buildPythonPackage {
     # Tests drive a private Xvfb through XTEST.
     xvfb
     xinput
+    # Tests of input device discovery need a synthetic /sys and udev.
+    umockdev
     xdotool
     pygobject-stubs
     pillow
@@ -209,6 +215,7 @@ buildPythonPackage {
     export FRAMEWISP_FONTCONFIG_FILE="${fontsConf}"
     export FRAMEWISP_SOFTWARE_DRIVERS="${softwareDrivers}"
     export GST_PLUGIN_SYSTEM_PATH_1_0="${capturePlugins}"
+    export GI_TYPELIB_PATH="${lib.getLib umockdev}/lib/girepository-1.0:$GI_TYPELIB_PATH"
   '';
 
   # Skip integration tests during build (they require the installed executable)
