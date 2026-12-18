@@ -138,9 +138,7 @@ class LoginSessionWatch:
             self.leave("The computer is preparing to sleep.")
 
     def disconnected(self, *_args: object) -> None:
-        self.leave(
-            "Lost the system bus, so framewisp can no longer watch for locks or sleep."
-        )
+        self.leave("Lost the system bus, so framewisp can no longer hear from logind.")
 
     def check_lock_file(self, lock_file: Path) -> bool:
         if lock_file.exists():
@@ -259,7 +257,8 @@ def watch_login_session(
 def _sleep_only(stop: Event, bus: Gio.DBusConnection, reason: str) -> Unwatched:
     """Watch `bus` for sleep alone, unless logind is not running there."""
     watch = LoginSessionWatch(stop, bus, None)
-    # Ask after subscribing, so logind cannot start unnoticed in between.
+    # Ask after subscribing, so the bus has added the subscription by the time
+    # the reply arrives.
     try:
         (running,) = bus.call_sync(
             "org.freedesktop.DBus",

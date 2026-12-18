@@ -329,6 +329,14 @@ def test_unknown_desktop_still_stops_for_sleep(
             for login in logind.sessions:
                 emit(logind, login.path, SESSION, "Lock")
                 changed(logind, login.id, LockedHint=GLib.Variant("b", True))
+                emit(
+                    logind,
+                    MANAGER_PATH,
+                    MANAGER,
+                    "SessionRemoved",
+                    GLib.Variant("s", login.id),
+                    GLib.Variant("o", login.path),
+                )
                 (tmp_path / f"cosmic-greeter-{login.id}.lock").touch()
             emit(
                 logind,
@@ -347,17 +355,27 @@ def test_unknown_desktop_still_stops_for_sleep(
 
 
 # R-ATTACH-13
-def test_closed_sleep_watch_ignores_sleep(address: str, tmp_path: Path) -> None:
-    logind = FakeLogind((DESKTOP,))
+@pytest.mark.parametrize("known", [True, False], ids=["known", "unknown"])
+def test_losing_the_system_bus_stops(address: str, tmp_path: Path, known: bool) -> None:
+    session_pids = {os.getpid(): "3"} if known else {}
+    logind = FakeLogind((DESKTOP,), session_pids=session_pids)
     stop = Event()
     with serving(address, logind):
         result = watch_login_session(stop, tmp_path)
-        assert isinstance(result, Unwatched)
-        assert result.sleep is not None
-        result.sleep.close()
-        sleep(logind, tmp_path)
-        assert not until(stop, 0.2)
-    assert result.sleep.left is None
+        login = result.sleep if isinstance(result, Unwatched) else result
+        assert login is not None
+        assert isinstance(result, LoginSessionWatch) == known
+        try:
+            # Closing the connection emits its "closed" signal, as losing the
+            # bus does.
+            login.bus.close_sync(None)
+            assert until(stop)
+        finally:
+            login.close()
+    assert (
+        login.left
+        == "Lost the system bus, so framewisp can no longer hear from logind."
+    )
 
 
 # R-ATTACH-13
@@ -417,10 +435,32 @@ def start_runner(tmp_path: Path, teaching: bool) -> subprocess.Popen[str]:
 
 # R-ATTACH-13
 @pytest.mark.parametrize("teaching", [False, True], ids=["attached", "teaching"])
-def test_lock_stops_a_desktop_share(
-    address: str, runtime_dir: Path, tmp_path: Path, teaching: bool
+@pytest.mark.parametrize(
+    ("elsewhere", "leave", "warning", "reason"),
+    [
+        ("3", lock, None, "Your login session is locked."),
+        # The runner is in no login session, and so its desktop is unknown.
+        (
+            None,
+            sleep,
+            "Locking the screen or switching users will not stop this desktop "
+            "share: the process is in no login session",
+            "The computer is preparing to sleep.",
+        ),
+    ],
+    ids=["lock", "sleep-unknown-desktop"],
+)
+def test_leaving_stops_a_desktop_share(
+    address: str,
+    runtime_dir: Path,
+    tmp_path: Path,
+    teaching: bool,
+    elsewhere: str | None,
+    leave: Callable[[FakeLogind, Path], object],
+    warning: str | None,
+    reason: str,
 ) -> None:
-    logind = FakeLogind((DESKTOP,), elsewhere="3")
+    logind = FakeLogind((DESKTOP,), elsewhere=elsewhere)
     with serving(address, logind):
         runner = start_runner(tmp_path, teaching)
         try:
@@ -429,47 +469,23 @@ def test_lock_stops_a_desktop_share(
             assert runner.stdout is not None
             ready = b"Teaching session ready:" if teaching else b"Attached:"
             read_terminal(runner.stdout.fileno(), ready)
-            lock(logind, runtime_dir)
+            leave(logind, runtime_dir)
             stdout, stderr = runner.communicate(timeout=5)
         finally:
             if runner.poll() is None:
                 runner.kill()
             runner.wait(timeout=5)
     assert runner.returncode == 0, stderr
-    assert "Stopped sharing: Your login session is locked." in stderr
+    if warning is None:
+        assert "will not stop this desktop share" not in stderr
+    else:
+        assert warning in stderr
+    assert f"Stopped sharing: {reason}" in stderr
     assert stdout.endswith("Your apps and desktop are still running.\n")
     assert not (tmp_path / "session/session.json").exists()
     if teaching:
         lesson = json.loads((tmp_path / "lesson/lesson.json").read_text())
         assert lesson["status"] == "complete"
-
-
-# R-ATTACH-13
-def test_sleep_stops_a_share_from_an_unknown_desktop(
-    address: str, runtime_dir: Path, tmp_path: Path
-) -> None:
-    # The runner is in no login session, and so its desktop is unknown.
-    logind = FakeLogind((DESKTOP,))
-    with serving(address, logind):
-        runner = start_runner(tmp_path, False)
-        try:
-            wait_file(tmp_path / "waiting")
-            (tmp_path / "approve").touch()
-            assert runner.stdout is not None
-            read_terminal(runner.stdout.fileno(), b"Attached:")
-            sleep(logind, runtime_dir)
-            stdout, stderr = runner.communicate(timeout=5)
-        finally:
-            if runner.poll() is None:
-                runner.kill()
-            runner.wait(timeout=5)
-    assert runner.returncode == 0, stderr
-    assert (
-        "Locking the screen or switching users will not stop this desktop share: "
-        "the process is in no login session" in stderr
-    )
-    assert "Stopped sharing: The computer is preparing to sleep." in stderr
-    assert stdout.endswith("Your apps and desktop are still running.\n")
 
 
 # R-ATTACH-13
