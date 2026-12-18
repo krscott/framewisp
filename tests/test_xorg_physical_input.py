@@ -351,11 +351,17 @@ def test_stalled_server_makes_physical_input_unavailable(
 def test_backlog_too_long_to_read_is_unavailable(
     devices: XvfbDevices, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    decode = xorg_physical_input.decode_raw_event
+
+    def slow(evtype: int, data: bytes) -> object:
+        time.sleep(0.3)
+        return decode(evtype, data)
+
     with opened() as source:
-        for _ in range(3000):
-            devices.move(1, 0)
-        # Reading these takes far longer than this, but the server answers at once.
-        monkeypatch.setattr(xorg_physical_input, "READ_TIMEOUT", 0.02)
+        devices.move(1, 0)
+        # The server answers at once, but its events take too long to apply.
+        monkeypatch.setattr(xorg_physical_input, "READ_TIMEOUT", 0.2)
+        monkeypatch.setattr(xorg_physical_input, "decode_raw_event", slow)
         assert isinstance(source.read(), Unavailable)
 
 
