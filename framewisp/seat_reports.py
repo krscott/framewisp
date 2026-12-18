@@ -2,8 +2,8 @@
 
 `SeatReports` coalesces a seat's physical input once, and each client reads its
 own copy through a `ClientReports`. The service must use only one `SeatReports`
-at a time for all of a seat's connections. Each has its own report times, so
-several at once would show more exactly when input occurred.
+at a time for all of a seat's connections. Each `SeatReports` has its own report
+times, so several at once would show more exactly when input occurred.
 
 The service makes a `SeatReports` once it has opened the seat's devices for a
 first client. When no client is left, it must close the devices at once and
@@ -88,10 +88,9 @@ class SeatReports:
     def observe(self) -> ReportSample | Unavailable:
         """Read the seat's input and keep the reports that came due for each client.
 
-        Call it as soon as a device has input, after connecting or answering
-        clients, and every INTERVAL until the sample is quiet, to notice hidden
-        releases. Once it returns Unavailable, so does every client's `read`;
-        then close all connections and devices.
+        Call it as soon as a device has input, and every INTERVAL, to notice
+        hidden releases. Once it returns Unavailable, so does every client's
+        `read`; then close all connections and devices.
         """
         if self._lost is not None:
             return self._lost
