@@ -6,7 +6,7 @@ from dataclasses import asdict
 
 import pytest
 
-from framewisp.activity import QUIET
+from framewisp.activity import QUIET, Report, ReportSample
 from framewisp.physical_input import InputSample, Unavailable
 from framewisp.takeover import (
     ActionGate,
@@ -512,3 +512,126 @@ def test_unavailable_source_suspends_actions_for_good(start: str) -> None:
     gate.resume()
     clock.now += 10
     assert gate.state() == "suspended"
+
+
+class ReportedActivity:
+    """Simulated activity reports, coalesced before they reach the gate. A
+    sample has the reports sent since the previous read."""
+
+    def __init__(self, clock: Clock) -> None:
+        self.clock = clock
+        self.sent: list[Report] = []
+        self.quiet = True
+        self.unavailable: str | None = None
+
+    def report(self, at: float, *, held: bool) -> None:
+        self.sent.append(Report(at, held))
+        self.quiet = False
+
+    def read(self) -> ReportSample | Unavailable:
+        if self.unavailable is not None:
+            return Unavailable(self.unavailable)
+        reports, self.sent = tuple(self.sent), []
+        return ReportSample(self.clock.now, reports, self.quiet)
+
+
+def reported(clock: Clock, source: ReportedActivity) -> ActionGate:
+    """A gate whose share started a quiet second ago."""
+    gate = ActionGate(clock, reports=source)
+    assert gate.state() == "suspended"
+    gate.resume()
+    clock.now += 1
+    assert gate.state() == "enabled"
+    return gate
+
+
+@pytest.mark.parametrize("read_after", [0.0, 0.125])
+def test_coalesced_reports_are_not_delayed_again(read_after: float) -> None:
+    # R-TAKEOVER-2, R-TAKEOVER-8
+    clock = Clock()
+    source = ReportedActivity(clock)
+    gate = reported(clock, source)
+    start = clock.now
+    source.report(start, held=True)
+    assert gate.admit()() == Blocked("paused", None)
+    # A release at 0.10 is reported at 0.25. Coalesced again, it would count
+    # as held until 0.50.
+    source.report(start + 0.25, held=False)
+    clock.now = start + 0.25 + read_after
+    assert gate.admit()() == Blocked("paused", 5.0 - read_after)
+    clock.now = start + 5.25
+    assert gate.admit()() is None
+
+
+def test_a_resume_waits_for_the_report_source_to_be_quiet() -> None:
+    # R-TAKEOVER-12
+    clock = Clock()
+    source = ReportedActivity(clock)
+    gate = reported(clock, source)
+    check = gate.admit()
+    gate.suspend()
+    start = clock.now
+    gate.resume()
+    source.report(start + 0.25, held=False)
+    for after in (0.25, 1.0, 1.25 - EPSILON):
+        clock.now = start + after
+        assert gate.admit()() == Blocked("resuming", None)
+    clock.now = start + 1.25
+    source.quiet = True
+    assert gate.admit()() is None
+    # A quiet source does not shorten a later resume's own quiet second.
+    gate.suspend()
+    gate.resume()
+    clock.now += 1 - EPSILON
+    assert gate.state() == "resuming"
+    clock.now = start + 2.25
+    assert gate.state() == "enabled"
+    assert check() == Blocked("enabled", 0.0)
+
+
+@pytest.mark.parametrize("start", ["suspended", "resuming", "enabled", "paused"])
+def test_losing_the_report_source_suspends_actions_for_good(start: str) -> None:
+    # R-TAKEOVER-10, R-TAKEOVER-13
+    clock = Clock()
+    source = ReportedActivity(clock)
+    if start in ("enabled", "paused"):
+        gate = reported(clock, source)
+        if start == "paused":
+            source.report(clock.now, held=False)
+    else:
+        gate = ActionGate(clock, reports=source)
+        if start == "resuming":
+            gate.resume()
+    assert gate.state() == start
+    check = gate.admit()
+    source.unavailable = "lost"
+    assert check() == Blocked("suspended", None)
+    assert gate.lost() == "lost"
+    # A source that recovers is not trusted again.
+    source.unavailable, source.quiet = None, True
+    gate.resume()
+    clock.now += 10
+    assert gate.state() == "suspended"
+
+
+def test_decisions_use_the_report_samples_time() -> None:
+    # R-TAKEOVER-2
+    clock = Clock()
+    source = ReportedActivity(clock)
+    gate = reported(clock, source)
+    start = clock.now
+    source.report(start, held=False)
+    assert gate.state() == "paused"
+    read = source.read
+
+    def stalling() -> ReportSample | Unavailable:
+        sample = read()
+        clock.now = start + 5
+        return sample
+
+    # The pause would have ended by the time this read returns, but a report
+    # may have come due after its sample.
+    source.read = stalling  # type: ignore[method-assign]
+    clock.now = start + 1
+    assert gate.state() == "paused"
+    assert gate.state() == "enabled"

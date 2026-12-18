@@ -12,11 +12,14 @@ grid that starts at that first report, so reports do not reveal when each input
 occurred. A report never precedes the input it covers and, during a pause,
 comes before that pause could end (see QUIET), so reports fed to
 `takeover.observe` never end a pause early. `ActivityReporter` applies these
-rules to a physical input source's samples.
+rules to a physical input source's samples, and `ReportSource` is the interface
+it shares with any other origin of reports.
 """
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Protocol
 
 from framewisp.physical_input import PhysicalInputSource, Unavailable
 
@@ -97,38 +100,54 @@ def _next_tick(reported: float, now: float) -> float:
     return due if due > now else due + INTERVAL
 
 
-class ActivityReporter:
-    """Coalesce a source's samples into activity reports.
+@dataclass(frozen=True)
+class ReportSample:
+    """The activity reports that came due since the previous sample, as of `now`."""
 
-    Call `read`, then `advance` with a time no earlier than the sample's, and
-    repeat often enough to advance at each report's due time.
+    # A `time.monotonic()` time, no earlier than the previous sample's.
+    now: float
+    # Oldest first. None comes after `now`, and none due by then is missing.
+    reports: tuple[Report, ...]
+    # Whether input after `now` is reported at once. Then every input read so
+    # far is reported, nothing is held, and no report came in the last QUIET
+    # seconds.
+    quiet: bool
+
+
+class ReportSource(Protocol):
+    """Coalesced physical input, ready to apply without further delay.
+
+    `read` returns the reports due since the previous call, or Unavailable once
+    input cannot be observed. It returns within a bounded time, as `ActionGate`
+    calls it with its lock held, which delays the user's controls.
     """
 
-    def __init__(self, source: PhysicalInputSource) -> None:
+    def read(self) -> ReportSample | Unavailable: ...
+
+
+class ActivityReporter:
+    """Coalesce a physical input source's samples into activity reports.
+
+    `clock` must be the one that times the source's samples.
+    """
+
+    def __init__(self, source: PhysicalInputSource, clock: Callable[[], float]) -> None:
         self._source = source
+        self._clock = clock
         self._state: ActivityState = Quiet()
 
-    def read(self) -> tuple[Report, ...] | Unavailable:
-        """Record the source's latest sample; return the reports due by its time."""
+    def read(self) -> ReportSample | Unavailable:
         sample = self._source.read()
         if isinstance(sample, Unavailable):
             return sample
+        reports: tuple[Report, ...] = ()
         # Whether the previous input left a key or button held.
         held = isinstance(self._state, Busy) and self._state.held
-        if not (sample.active or sample.held != held):
-            return ()
-        self._state, reports = record(self._state, sample.now, held=sample.held)
-        return reports
-
-    def advance(self, now: float) -> Report | None:
-        self._state, report = advance(self._state, now)
-        return report
-
-    @property
-    def quiet(self) -> bool:
-        """Whether the next input is reported at once, as of the latest advance.
-
-        Then every input read so far is reported, nothing is held, and no
-        report came in the last QUIET seconds.
-        """
-        return isinstance(self._state, Quiet)
+        if sample.active or sample.held != held:
+            self._state, reports = record(self._state, sample.now, held=sample.held)
+        # Read the clock after the source, so it is no earlier than the sample.
+        now = self._clock()
+        self._state, late = advance(self._state, now)
+        if late is not None:
+            reports = (*reports, late)
+        return ReportSample(now, reports, quiet=isinstance(self._state, Quiet))
