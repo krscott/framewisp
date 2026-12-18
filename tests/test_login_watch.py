@@ -14,6 +14,7 @@ from pathlib import Path
 from threading import Event
 
 import pytest
+import test_attach
 from gi.repository import GLib
 from test_activity_access import (
     DESKTOP,
@@ -25,11 +26,7 @@ from test_activity_access import (
     session_path,
     system_bus,
 )
-from test_attach import _SERVER  # pyright: ignore[reportPrivateUsage]
-from test_attach import (  # Its runner script with a stand-in portal.
-    read_terminal,
-    wait_file,
-)
+from test_attach import read_terminal, wait_file
 
 from framewisp.activity_access import MANAGER, MANAGER_PATH, SESSION, LoginSession
 from framewisp.login_watch import (
@@ -40,6 +37,8 @@ from framewisp.login_watch import (
 )
 from framewisp.portal import dispatch_events
 
+# test_attach's runner script with a stand-in portal.
+RUNNER: str = test_attach._SERVER  # pyright: ignore[reportPrivateUsage]
 PROPERTIES = "org.freedesktop.DBus.Properties"
 OTHER = replace(DESKTOP, id="7", path=session_path("7"), seat="seat1")
 
@@ -364,7 +363,7 @@ def start_runner(tmp_path: Path, teaching: bool) -> subprocess.Popen[str]:
     if teaching:
         (tmp_path / "teach").touch()
     return subprocess.Popen(
-        [sys.executable, "-c", _SERVER, str(tmp_path)],
+        [sys.executable, "-c", RUNNER, str(tmp_path)],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
