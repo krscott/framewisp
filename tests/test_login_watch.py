@@ -502,12 +502,24 @@ def test_locked_login_session_never_asks_for_permission(
 
 
 # R-ATTACH-13
-def test_stop_queued_during_approval_starts_no_lesson(
-    runtime_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("teaching", "queued"),
+    [
+        (False, "stop-on-approval"),
+        (True, "stop-on-approval"),
+        (False, "stop-on-resume"),
+    ],
+)
+def test_stop_queued_while_starting_never_starts_the_session(
+    runtime_dir: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    teaching: bool,
+    queued: str,
 ) -> None:
     monkeypatch.setenv("DBUS_SYSTEM_BUS_ADDRESS", f"unix:path={tmp_path}/no-bus")
-    (tmp_path / "stop-on-capture").touch()
-    runner = start_runner(tmp_path, True)
+    (tmp_path / queued).touch()
+    runner = start_runner(tmp_path, teaching)
     try:
         wait_file(tmp_path / "waiting")
         (tmp_path / "approve").touch()
@@ -520,4 +532,5 @@ def test_stop_queued_during_approval_starts_no_lesson(
     assert stdout.endswith(
         "Stopped sharing. Your apps and desktop are still running.\n"
     )
+    assert "Attached:" not in stdout
     assert not (tmp_path / "lesson").exists()

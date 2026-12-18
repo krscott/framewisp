@@ -526,6 +526,11 @@ class Gate(ActionGate):
     def __init__(self):
         super().__init__(physical_input=PhysicalInput() if (root / 'physical-input').exists() else None)
         Gate.active = self
+    def resume(self):
+        super().resume()
+        if (root / 'stop-on-resume').exists():
+            # A stop queued while actions resume, as a lock can be.
+            GLib.idle_add(Portal.active().stop.set)
     def admit(self):
         check = super().admit()
         with (root / 'admitted').open('a') as out:
@@ -555,6 +560,9 @@ class Portal:
                 raise self.interruption('Stopped while waiting for desktop permission.')
         if (root / 'no-size').exists():
             self.size = None
+        if (root / 'stop-on-approval').exists():
+            # A stop queued while the portal answers, as a lock can be.
+            GLib.idle_add(self.stop.set)
     interruption = DesktopPortal.interruption
     connection_closed = DesktopPortal.connection_closed
     def input(self, method, signature, *values):
@@ -580,9 +588,6 @@ class Portal:
             # Include the values, as a real portal error might.
             raise RuntimeError(f'injected portal failure: {values!r}')
     def capture_fd(self):
-        if (root / 'stop-on-capture').exists():
-            # A stop queued while the portal answers, as a lock can be.
-            GLib.idle_add(self.stop.set)
         return os.open('/dev/null', os.O_RDONLY)
     def close(self):
         if not self.closed:

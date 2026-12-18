@@ -890,9 +890,11 @@ def _share_desktop(
                         )
                         if teaching is None:
                             # Resuming and building the indicator read the
-                            # source, which can take a while. Check before
+                            # source, which can take a while. Check for its
+                            # loss and for a stop, such as a lock, before
                             # registering the indicator.
                             check_observing()
+                            dispatch_events()
                             if stop.is_set():
                                 raise portal.interruption("Stopped while starting.")
                         try:
