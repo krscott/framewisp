@@ -131,6 +131,12 @@ def test_lists_only_the_seats_devices(seats: Seats) -> None:
     assert changes(follow("seat2")) == []
 
 
+def test_login_session_without_a_seat_is_unavailable(seats: Seats) -> None:
+    # R-ACTIVITY-5
+    seats.plug(1, KEYBOARD)
+    assert isinstance(SeatDevices.open(""), Unavailable)
+
+
 def test_devices_that_cannot_be_listed_are_unavailable(seats: Seats) -> None:
     # R-ACTIVITY-5
     seats.listing.rmdir()
@@ -232,3 +238,15 @@ def test_device_that_cannot_be_inspected_is_unavailable(seats: Seats) -> None:
     # R-ACTIVITY-5
     seats.plug(1, KEYBOARD, keys=None)
     assert isinstance(follow().read(), Unavailable)
+
+
+def test_unreadable_device_does_not_look_unplugged(seats: Seats) -> None:
+    # R-ACTIVITY-5
+    devices = follow()
+    path = seats.plug(1, KEYBOARD)
+    parent = Path(seats.testbed.get_root_dir() + path).parent
+    parent.chmod(0)
+    try:
+        assert isinstance(devices.read(), Unavailable)
+    finally:
+        parent.chmod(0o755)

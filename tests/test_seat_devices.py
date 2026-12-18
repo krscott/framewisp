@@ -88,11 +88,6 @@ def test_lost_changes_stay_unavailable() -> None:
     assert devices.read() == lost
 
 
-def test_login_session_without_a_seat_is_unavailable() -> None:
-    # R-ACTIVITY-5
-    assert isinstance(SeatDevices.open(""), Unavailable)
-
-
 def test_follows_synthetic_devices() -> None:
     # R-ACTIVITY-5
     wrapper = shutil.which("umockdev-wrapper")

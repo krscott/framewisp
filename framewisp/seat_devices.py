@@ -118,9 +118,14 @@ def classify(properties: Mapping[str, str], keys: int) -> Kind | None:
 def _uninspected(path: Path) -> Unavailable | None:
     """Return why a device is unknown, or None if it was unplugged.
 
-    An unplugged device is gone before udev announces its removal.
+    An unplugged device is gone before udev announces its removal. Raises
+    OSError if its path cannot be checked.
     """
-    return _INSPECT_FAILED if path.exists() else None
+    try:
+        path.stat()
+    except FileNotFoundError:
+        return None
+    return _INSPECT_FAILED
 
 
 class SeatDevices:
