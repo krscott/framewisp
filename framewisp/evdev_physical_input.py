@@ -76,7 +76,11 @@ class EvdevDevice(Protocol):
     """
 
     def read(self) -> bytes | None:
-        """Return queued `struct input_event` records, or b"" if none are left."""
+        """Return up to 64 KiB of queued `struct input_event` records, or b"" if
+        none are left.
+
+        Time limits are only checked between calls.
+        """
         ...
 
     def held(self) -> frozenset[int] | None:
@@ -195,6 +199,7 @@ class EvdevPhysicalInput:
                 # Positions may be out of date until the next event, which
                 # misjudges at most that one motion.
                 observed.moved.clear()
+                self._tracker.apply(DeviceAdded(device_id, _DEVICE))
                 self._sync(device_id)
                 return True
             if kind == _EV_SYN and code == _SYN_REPORT and observed.moved:

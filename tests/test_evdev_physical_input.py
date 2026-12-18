@@ -334,7 +334,7 @@ def test_dropped_input_counts_and_held_keys_are_read_again(
     device.reads.append(packet((SYN, DROPPED, 0), (KEY, 31, 1)))
     assert observe(source) == (True, False)
     device.down = frozenset({32})
-    device.reads.append(packet((SYN, DROPPED, 0)))
+    device.reads.append(packet((SYN, DROPPED, 0), (KEY, 32, 0)))
     # Later events apply to the keys read again.
     device.reads.append(packet((KEY, 33, 1)))
     device.reads.append(packet((KEY, 33, 0)))
@@ -349,6 +349,10 @@ def test_motion_before_dropped_input_is_forgotten(
     device.reads.append(packet((REL, 0, 4), (SYN, DROPPED, 0)))
     assert observe(source) == (True, False)
     assert moves(source, device, [packet((REL, 0, 4))]) == [False]
+    # Nor does it offset later motion.
+    device.reads.append(packet((SYN, DROPPED, 0)))
+    assert observe(source) == (True, False)
+    assert moves(source, device, [packet((REL, 0, -5))]) == [True]
 
 
 def test_failures_make_input_unavailable_for_good(
@@ -472,8 +476,11 @@ def test_samples_and_reasons_never_show_devices_keys_or_positions(
 
 
 def test_samples_become_activity_reports(
-    source: EvdevPhysicalInput, device: FakeDevice, clock: Clock
+    source: EvdevPhysicalInput, clock: Clock
 ) -> None:
+    # A report is never earlier than its input.
+    device = SlowDevice(clock=clock, seconds=0.125)
+    source.add(2, device)
     reporter = ActivityReporter(source)
     assert reporter.read() == ()
     device.reads.append(packet((KEY, 30, 1)))
