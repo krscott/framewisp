@@ -116,11 +116,11 @@ class ReportSample:
 class ReportSource(Protocol):
     """Coalesced physical input, ready to apply without further delay.
 
-    `read` returns a sample whose `now` is during the call, never an earlier
-    one, as `ActionGate` takes its time as the present. It returns Unavailable
-    once it cannot learn of all input until then. It returns within a bounded
-    time, as the gate calls it with its lock held, which delays the user's
-    controls.
+    `read` returns a sample taken during the call, never a cached one, as
+    `ActionGate` treats the sample's `now` as the present. It returns
+    Unavailable once it cannot learn of all input until then. It returns within
+    a bounded time, as the gate calls it with its lock held, which delays the
+    user's controls.
     """
 
     def read(self) -> ReportSample | Unavailable: ...
