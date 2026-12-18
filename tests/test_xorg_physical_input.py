@@ -15,6 +15,7 @@ from Xlib import display as xdisplay
 from Xlib.protocol import rq
 
 from framewisp import xorg_physical_input
+from framewisp.activity import ActivityReporter
 from framewisp.physical_input import (
     DeviceAdded,
     DeviceEvent,
@@ -412,7 +413,8 @@ def test_stalled_server_blocks_actions_without_hanging_controls(
     stall: Callable[[float], None],
 ) -> None:
     with opened() as source:
-        gate = ActionGate(physical_input=source)
+        gate = ActionGate()
+        gate.start_observing(ActivityReporter(source))
         gate.resume()
         deadline = time.monotonic() + 10
         while gate.state() != "enabled":

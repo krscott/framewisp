@@ -489,10 +489,13 @@ investigate or ask; never invent a rationale.
   the desktop.
 
 - **R-ATTACH-5** [test] Before the user confirms, `attach` explains continuous
-  viewing and names `framewisp --stop-sharing` and Ctrl+C as ways to stop.
+  viewing and names `framewisp --stop-sharing` and Ctrl+C as ways to stop. On
+  GNOME on Xorg, it also explains that framewisp watches for physical input
+  (R-TAKEOVER-14) and that this does not replace the ways to stop.
 
   Rationale: The user needs to know how to end the desktop share before
-  granting it, whether or not a sharing indicator appears.
+  granting it, whether or not a sharing indicator appears, and must consent to
+  being watched.
 
 - **R-ATTACH-6** [manual: On each supported desktop, allow the sharing
   indicator if the desktop requires it, then run `attach`. Check that the
@@ -577,11 +580,6 @@ investigate or ask; never invent a rationale.
   absence does not show that the desktop is unlocked.
 
 ## Takeovers (TAKEOVER)
-
-TODO: No desktop share observes physical input yet, so tests give attached
-sessions simulated physical input and check the Xorg physical input detector on
-its own. Remove this note when an attached session receives activity reports
-from a detector and its tests cover each requirement.
 
 - **R-TAKEOVER-1** [test] Physical input while actions are enabled is a
   takeover, which pauses the attached session's actions or, under
@@ -699,6 +697,20 @@ from a detector and its tests cover each requirement.
   Rationale: Without observation, the user's input would no longer pause
   actions (R-TAKEOVER-10), and the user may not notice.
 
+- **R-TAKEOVER-14** [test] An attached session observes physical input only on
+  GNOME on Xorg, only from the local X server on the virtual terminal of the
+  login session whose desktop it shares (R-ATTACH-13), only if that is a login
+  session of the user's that may receive activity reports (R-ACTIVITY-1), and
+  only from when the user approves the share until it ends. When it cannot, the
+  share still starts: before `Attached:`, the terminal says that physical input
+  will not pause actions, why, and how to suspend them. Teaching sessions never
+  observe physical input.
+
+  Rationale: `DISPLAY` can name another X server, such as a nested or forwarded
+  one. Watching it would reveal input the user did not agree to share, and
+  would miss input on the desktop that actions reach. A user who cannot rely on
+  pauses must learn it before an agent can act.
+
 ## Activity reports (ACTIVITY)
 
 TODO: Nothing sends activity reports yet, so tests check eligibility directly
@@ -729,18 +741,25 @@ eligible processes.
   1/1920 of a device's width or 1/1080 of its height for absolute motion.
   Touching a touchscreen or touchpad, or a tablet with a pen, counts as holding
   a button. Keys and buttons already held when framewisp starts observing a
-  device count as held, until they are released or the device is removed.
+  device count as held, until they are released or the device is removed. While a
+  device holds any, framewisp checks at each read which ones it still holds, and
+  any change counts as physical input.
 
   Rationale: As on Xorg (R-TAKEOVER-9), a nudged desk or a jittery sensor is not
-  the user taking back the desktop, but a deliberate touch is.
+  the user taking back the desktop, but a deliberate touch is. A program that
+  grabs a device, such as a key remapper, can hide a release, which would
+  otherwise block actions until the device is removed.
 
 - **R-ACTIVITY-3** [test] When framewisp fails to read a Linux input device it
-  observes, or has none to read, it reports physical input as unavailable from
-  then on, never as idle. Input the kernel dropped counts as physical input, and
-  framewisp then reads again which keys and buttons are held.
+  observes, has none to read, or takes over 1 second to read them all, it reports
+  physical input as unavailable from then on, never as idle. Input the kernel
+  dropped counts as physical input, and framewisp then reads again which keys and
+  buttons are held.
 
   Rationale: As on Xorg (R-TAKEOVER-10), treating a blind spot as idle would let
   actions run over the user, and a missed release would block actions forever.
+  Waiting longer, such as for a device that never stops sending events, would
+  hold up the user's controls.
 
 - **R-ACTIVITY-4** [test] Observing Linux input devices passes on only whether
   input occurred and whether a key or button is held, or that physical input is

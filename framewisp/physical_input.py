@@ -4,7 +4,7 @@ A desktop reports device events; the tracker keeps only what activity reports
 need: whether physical input occurred and whether a key, button or touch is
 held. Keys, buttons and touches, positions and past input stay inside the
 tracker and never appear in its samples or its repr. Samples are not activity
-reports: an attached session is to learn of them only through the reports
+reports: an attached session learns of them only through the reports
 `activity.record` coalesces from them.
 """
 
@@ -138,9 +138,9 @@ class PhysicalInputSource(Protocol):
     """Physical input on a desktop, such as `XorgPhysicalInput`.
 
     `read` returns a sample taken during the call, covering all input since the
-    previous call, or Unavailable once input cannot be observed. It returns within a bounded
-    time, as `ActionGate` calls it with its lock held, which delays the user's
-    controls.
+    previous call, or Unavailable once input cannot be observed. It returns
+    within a bounded time, as `ActionGate` calls it with its lock held, which
+    delays the user's controls.
     """
 
     def read(self) -> InputSample | Unavailable: ...
@@ -175,6 +175,16 @@ class PhysicalInputTracker:
     @property
     def held(self) -> bool:
         return any(self._held.values())
+
+    def holds(self, device_id: int) -> bool:
+        """Return whether one device holds a key, button or touch."""
+        return bool(self._held.get(device_id))
+
+    def set_held(self, device_id: int, held: frozenset[tuple[Pressable, int]]) -> bool:
+        """Correct what a physical device holds; return whether it changed."""
+        before = self._held.get(device_id, set())
+        self._held[device_id] = set(held)
+        return self._held[device_id] != before
 
     def apply(self, event: DeviceEvent) -> bool:
         """Apply an event; return whether it is physical input."""

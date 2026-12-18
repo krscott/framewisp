@@ -2,14 +2,15 @@
 
 ## Xorg
 
-TODO: No desktop share observes physical input yet, and no live GNOME Xorg
-desktop has been checked. Remove this note when an attached session on GNOME
-Xorg applies takeovers from it and has been checked there.
+TODO: No live GNOME Xorg desktop has been checked, including whether its portal
+sends actions through XTEST devices. Remove this note when the
+[live checks](#live-checks) have passed there. Until then, do not rely on
+pauses instead of the emergency shortcuts.
 
 `framewisp.xorg_physical_input` reduces an Xorg display's input to samples
 that say only whether physical input occurred and whether a key, button or
 touch is held (R-TAKEOVER-9 to R-TAKEOVER-11). They are not activity reports:
-an attached session is to receive only the reports that `framewisp.activity`
+an attached session receives only the reports that `framewisp.activity`
 coalesces from them (R-TAKEOVER-8). The detector runs as an ordinary X client,
 without root access or extra permissions.
 
@@ -22,6 +23,13 @@ buttons each device already holds. It ignores devices with the server's
 Each read waits for the X server to answer, so it covers all input handled
 before it. If a read takes longer than 1 second, physical input becomes
 unavailable (R-TAKEOVER-10).
+
+`framewisp.desktop_input` opens the detector once the user has approved an
+attached session (R-TAKEOVER-14). Before asking the X server for input, it
+checks that the server's `XFree86_VT` root window property names the virtual
+terminal that logind gives for the login session being shared. Nested, virtual
+and forwarded X servers are refused, as is a desktop without a virtual
+terminal, such as one on a second seat.
 
 ### Limitations
 
@@ -42,8 +50,75 @@ unavailable (R-TAKEOVER-10).
   another client grabs it, ends observation even if it then recovers. So does
   a backlog of events that takes that long to read, such as after many seconds
   of fast pointer motion without a read.
+- An Xorg server that shares the desktop's virtual terminal, started with
+  `-sharevts`, cannot be told from the desktop's own if `DISPLAY` names it.
 - Xwayland and other displays without XInput 2.2 report physical input as
   unavailable.
+
+### Live checks
+
+Run these yourself on a GNOME Xorg desktop, with a physical keyboard and mouse
+and a scratch text editor on the shared monitor. Never automate user consent.
+Record the GNOME, portal and framewisp versions with the results.
+
+Anything you type or click on that desktop is physical input, including these
+commands. Each takeover pauses actions for 5 seconds, and the third within a
+minute suspends them. Paste commands, then keep your hands off until they end,
+and resume actions first if they are suspended.
+
+1. Configure and test both emergency stop shortcuts described in the README.
+   In a terminal on the desktop, check that `XDG_SESSION_TYPE` is `x11`,
+   `XDG_CURRENT_DESKTOP` includes `GNOME`, and
+   `xprop -root XFree86_VT` and `loginctl show-session "$XDG_SESSION_ID" -p VTNr`
+   give the same number. If `XDG_SESSION_ID` is unset, take the ID of your
+   desktop from `loginctl`.
+2. Run `framewisp SESSION attach`. Confirm the instructions explain that
+   framewisp watches for your input. Type ATTACH, then hold Shift while you
+   approve one monitor. Confirm the terminal prints `Attached:` without saying
+   that your input "will not pause agent actions", and that actions stay
+   resuming until a second after you release Shift.
+3. Take a screenshot with `framewisp SESSION screenshot screen.png` and choose
+   a point `X Y` inside the editor. Save this as a Bash script, run it and touch
+   nothing until it ends. It records all input while it runs.
+
+   ```sh
+   sleep 10
+   events=$(mktemp)
+   xinput test-xi2 --root > "$events" & recorder=$!
+   trap 'kill $recorder; echo "Recorded in $events"' EXIT
+   sleep 1
+   framewisp SESSION move X Y
+   framewisp SESSION click X Y
+   framewisp SESSION scroll X Y down
+   framewisp SESSION drag X Y X2 Y2
+   framewisp SESSION type hello
+   framewisp SESSION key ctrl+a
+   ```
+
+   Confirm that every command succeeded and the attach terminal announced no
+   pause after the first 10 seconds. In the recording, the source of each raw
+   event is the number in parentheses, as in `device: 2 (4)`. Confirm that
+   `xinput list` names each source as an XTEST device. If not, the portal sends
+   actions another way and they will pause themselves. Delete the recording.
+4. Run `sleep 10; framewisp SESSION drag X Y X2 Y2 --duration 20`. During the
+   drag, move the mouse. Confirm the drag is cancelled, its button is released
+   and the terminal announces a pause that ends 5 seconds after you stop. Wait
+   a minute, then repeat with a key press, a click, a scroll, and a touchpad or
+   touchscreen if there is one.
+5. With actions enabled, hold a key for over 15 seconds. Confirm actions become
+   suspended. Resume them with Enter in the attach terminal. Suspend them again
+   and resume with the sharing indicator. Confirm neither gesture starts a
+   pause.
+6. Press each emergency stop shortcut on a separate share. Confirm the share
+   ends and the attach command exits. On a new share, lock the screen and
+   confirm the same.
+7. Run `DISPLAY=:99 framewisp SESSION attach` with a nested server such as
+   `Xephyr :99` running. If attach starts, confirm it says before `Attached:`
+   that your input will not pause actions, and that Enter suspends them.
+
+When all pass, update the GNOME (Xorg) row in
+[sharing indicator verification](sharing-indicator.md) and remove the TODO
+above.
 
 ## Linux input devices
 
@@ -56,14 +131,16 @@ the same samples (R-ACTIVITY-2 to R-ACTIVITY-4), for desktops where an ordinary
 client cannot see all input. It is given open devices; choosing them, opening
 them and noticing unplugged ones is up to its caller. When the kernel drops
 events because they were read too slowly, it counts that as input and reads the
-held keys again.
+held keys again. If reading all devices takes longer than 1 second, physical
+input becomes unavailable (R-ACTIVITY-3).
 
 ### Limitations
 
 - A program that grabs a device, such as a key remapper, hides that device's
-  input, and the kernel does not say so. A key held at that moment counts as
-  held until the device is removed. The caller must handle grabbed devices and
-  also pass the virtual device the program types through.
+  input, and the kernel does not say so. While the device holds a key or button,
+  the next read still notices changes to what it holds, such as that key's
+  release (R-ACTIVITY-2). The caller must handle grabbed devices and also pass
+  the virtual device the program types through.
 - Every device passed counts as physical, so the caller must leave out devices
   that replay software input.
 - Unplugging a device and losing access to it look the same when reading it. The
