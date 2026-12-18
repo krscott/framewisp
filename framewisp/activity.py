@@ -17,7 +17,6 @@ it shares with any other origin of reports.
 """
 
 import math
-from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -102,14 +101,14 @@ def _next_tick(reported: float, now: float) -> float:
 
 @dataclass(frozen=True)
 class ReportSample:
-    """The activity reports that came due since the previous sample, as of `now`."""
+    """The activity reports that came due since the previous sample, as of a
+    `time.monotonic()` time."""
 
-    # A `time.monotonic()` time, no earlier than the previous sample's.
     now: float
     # Oldest first. None comes after `now`, and none due by then is missing.
     reports: tuple[Report, ...]
-    # Whether input after `now` is reported at once. Then every input read so
-    # far is reported, nothing is held, and no report came in the last QUIET
+    # Whether input after `now` is reported at once. Then all input until `now`
+    # is reported, nothing is held, and no report came in the last QUIET
     # seconds.
     quiet: bool
 
@@ -117,37 +116,32 @@ class ReportSample:
 class ReportSource(Protocol):
     """Coalesced physical input, ready to apply without further delay.
 
-    `read` returns the reports due since the previous call, or Unavailable once
-    input cannot be observed. It returns within a bounded time, as `ActionGate`
-    calls it with its lock held, which delays the user's controls.
+    `read` returns a sample whose `now` is during the call, never an earlier
+    one, as `ActionGate` takes its time as the present. It returns Unavailable
+    once it cannot learn of all input until then. It returns within a bounded
+    time, as the gate calls it with its lock held, which delays the user's
+    controls.
     """
 
     def read(self) -> ReportSample | Unavailable: ...
 
 
 class ActivityReporter:
-    """Coalesce a physical input source's samples into activity reports.
+    """Coalesce a physical input source's samples into activity reports."""
 
-    `clock` must be the one that times the source's samples.
-    """
-
-    def __init__(self, source: PhysicalInputSource, clock: Callable[[], float]) -> None:
+    def __init__(self, source: PhysicalInputSource) -> None:
         self._source = source
-        self._clock = clock
         self._state: ActivityState = Quiet()
 
     def read(self) -> ReportSample | Unavailable:
         sample = self._source.read()
         if isinstance(sample, Unavailable):
             return sample
-        reports: tuple[Report, ...] = ()
         # Whether the previous input left a key or button held.
         held = isinstance(self._state, Busy) and self._state.held
         if sample.active or sample.held != held:
             self._state, reports = record(self._state, sample.now, held=sample.held)
-        # Read the clock after the source, so it is no earlier than the sample.
-        now = self._clock()
-        self._state, late = advance(self._state, now)
-        if late is not None:
-            reports = (*reports, late)
-        return ReportSample(now, reports, quiet=isinstance(self._state, Quiet))
+        else:
+            self._state, due = advance(self._state, sample.now)
+            reports = () if due is None else (due,)
+        return ReportSample(sample.now, reports, quiet=isinstance(self._state, Quiet))

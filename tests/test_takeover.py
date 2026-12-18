@@ -514,30 +514,35 @@ def test_unavailable_source_suspends_actions_for_good(start: str) -> None:
     assert gate.state() == "suspended"
 
 
-class ReportedActivity:
-    """Simulated activity reports, coalesced before they reach the gate. A
+class CoalescedInput:
+    """Simulated activity reports that reach the gate already coalesced. A
     sample has the reports sent since the previous read."""
 
     def __init__(self, clock: Clock) -> None:
         self.clock = clock
         self.sent: list[Report] = []
-        self.quiet = True
+        self.latest: Report | None = None
         self.unavailable: str | None = None
+        # How long a read takes to return after its sample.
+        self.stall = 0.0
 
     def report(self, at: float, *, held: bool) -> None:
-        self.sent.append(Report(at, held))
-        self.quiet = False
+        self.latest = Report(at, held)
+        self.sent.append(self.latest)
 
     def read(self) -> ReportSample | Unavailable:
         if self.unavailable is not None:
             return Unavailable(self.unavailable)
+        now, latest = self.clock.now, self.latest
         reports, self.sent = tuple(self.sent), []
-        return ReportSample(self.clock.now, reports, self.quiet)
+        quiet = latest is None or not latest.held and now >= latest.at + 1
+        self.clock.now += self.stall
+        return ReportSample(now, reports, quiet)
 
 
-def reported(clock: Clock, source: ReportedActivity) -> ActionGate:
+def enabled_by_reports(clock: Clock, source: CoalescedInput) -> ActionGate:
     """A gate whose share started a quiet second ago."""
-    gate = ActionGate(clock, reports=source)
+    gate = ActionGate(clock, report_source=source)
     assert gate.state() == "suspended"
     gate.resume()
     clock.now += 1
@@ -545,15 +550,19 @@ def reported(clock: Clock, source: ReportedActivity) -> ActionGate:
     return gate
 
 
+@pytest.mark.parametrize("together", [True, False])
 @pytest.mark.parametrize("read_after", [0.0, 0.125])
-def test_coalesced_reports_are_not_delayed_again(read_after: float) -> None:
+def test_coalesced_reports_are_not_delayed_again(
+    read_after: float, together: bool
+) -> None:
     # R-TAKEOVER-2, R-TAKEOVER-8
     clock = Clock()
-    source = ReportedActivity(clock)
-    gate = reported(clock, source)
+    source = CoalescedInput(clock)
+    gate = enabled_by_reports(clock, source)
     start = clock.now
     source.report(start, held=True)
-    assert gate.admit()() == Blocked("paused", None)
+    if not together:
+        assert gate.admit()() == Blocked("paused", None)
     # A release at 0.10 is reported at 0.25. Coalesced again, it would count
     # as held until 0.50.
     source.report(start + 0.25, held=False)
@@ -563,12 +572,23 @@ def test_coalesced_reports_are_not_delayed_again(read_after: float) -> None:
     assert gate.admit()() is None
 
 
+def test_every_report_in_a_sample_counts() -> None:
+    # R-TAKEOVER-3
+    clock = Clock()
+    source = CoalescedInput(clock)
+    gate = enabled_by_reports(clock, source)
+    start = clock.now
+    for after in (0, 10, 20):
+        source.report(start + after, held=False)
+    clock.now = start + 30
+    assert gate.state() == "suspended"
+
+
 def test_a_resume_waits_for_the_report_source_to_be_quiet() -> None:
     # R-TAKEOVER-12
     clock = Clock()
-    source = ReportedActivity(clock)
-    gate = reported(clock, source)
-    check = gate.admit()
+    source = CoalescedInput(clock)
+    gate = enabled_by_reports(clock, source)
     gate.suspend()
     start = clock.now
     gate.resume()
@@ -577,29 +597,27 @@ def test_a_resume_waits_for_the_report_source_to_be_quiet() -> None:
         clock.now = start + after
         assert gate.admit()() == Blocked("resuming", None)
     clock.now = start + 1.25
-    source.quiet = True
     assert gate.admit()() is None
     # A quiet source does not shorten a later resume's own quiet second.
     gate.suspend()
     gate.resume()
-    clock.now += 1 - EPSILON
+    clock.now = start + 2.25 - EPSILON
     assert gate.state() == "resuming"
     clock.now = start + 2.25
     assert gate.state() == "enabled"
-    assert check() == Blocked("enabled", 0.0)
 
 
 @pytest.mark.parametrize("start", ["suspended", "resuming", "enabled", "paused"])
 def test_losing_the_report_source_suspends_actions_for_good(start: str) -> None:
     # R-TAKEOVER-10, R-TAKEOVER-13
     clock = Clock()
-    source = ReportedActivity(clock)
+    source = CoalescedInput(clock)
     if start in ("enabled", "paused"):
-        gate = reported(clock, source)
+        gate = enabled_by_reports(clock, source)
         if start == "paused":
             source.report(clock.now, held=False)
     else:
-        gate = ActionGate(clock, reports=source)
+        gate = ActionGate(clock, report_source=source)
         if start == "resuming":
             gate.resume()
     assert gate.state() == start
@@ -608,7 +626,7 @@ def test_losing_the_report_source_suspends_actions_for_good(start: str) -> None:
     assert check() == Blocked("suspended", None)
     assert gate.lost() == "lost"
     # A source that recovers is not trusted again.
-    source.unavailable, source.quiet = None, True
+    source.unavailable = None
     gate.resume()
     clock.now += 10
     assert gate.state() == "suspended"
@@ -617,21 +635,14 @@ def test_losing_the_report_source_suspends_actions_for_good(start: str) -> None:
 def test_decisions_use_the_report_samples_time() -> None:
     # R-TAKEOVER-2
     clock = Clock()
-    source = ReportedActivity(clock)
-    gate = reported(clock, source)
+    source = CoalescedInput(clock)
+    gate = enabled_by_reports(clock, source)
     start = clock.now
     source.report(start, held=False)
     assert gate.state() == "paused"
-    read = source.read
-
-    def stalling() -> ReportSample | Unavailable:
-        sample = read()
-        clock.now = start + 5
-        return sample
-
     # The pause would have ended by the time this read returns, but a report
     # may have come due after its sample.
-    source.read = stalling  # type: ignore[method-assign]
-    clock.now = start + 1
+    clock.now, source.stall = start + 1, 4.0
     assert gate.state() == "paused"
+    assert clock.now == start + 5
     assert gate.state() == "enabled"

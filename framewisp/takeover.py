@@ -201,7 +201,7 @@ class ActionGate:
     With a source, every decision first reads it and applies the activity
     reports due by then at their own times, so a check before each input sees
     all input reported by then. The source is either `physical_input`, whose
-    samples are coalesced here, or `reports`, whose reports are already
+    samples are coalesced here, or `report_source`, whose reports are already
     coalesced and are not delayed again. Its times must be `clock`'s. Actions
     then start suspended, to be resumed once the share starts. A resume waits
     until QUIET seconds have passed since it and the source's reports are
@@ -218,16 +218,16 @@ class ActionGate:
         clock: Callable[[], float] = time.monotonic,
         physical_input: PhysicalInputSource | None = None,
         *,
-        reports: ReportSource | None = None,
+        report_source: ReportSource | None = None,
     ) -> None:
         if physical_input is not None:
-            if reports is not None:
-                raise ValueError("Pass either physical_input or reports, not both.")
-            reports = ActivityReporter(physical_input, clock)
+            if report_source is not None:
+                raise ValueError("Pass physical_input or report_source, not both.")
+            report_source = ActivityReporter(physical_input)
         self._clock = clock
         self._lock = Lock()
-        self._source = reports
-        self._state: ActionState = Enabled() if reports is None else Suspended()
+        self._source = report_source
+        self._state: ActionState = Enabled() if report_source is None else Suspended()
         # Whether the latest sample saw a key or button held. Checks sample
         # with it, as a held key counts as input until its release is seen.
         self._held = False
