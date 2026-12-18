@@ -43,8 +43,10 @@ BADGES: dict[ActionStateName, str] = {
         '<path d="M80 96H112" stroke="#ffffff" stroke-width="10"/>'
     ),
     "resuming": (
-        '<circle cx="96" cy="96" r="30" fill="#2f9e44" stroke="#151932" stroke-width="4"/>'
-        '<path d="M86 80L112 96L86 112Z" fill="#ffffff"/>'
+        '<circle cx="96" cy="96" r="30" fill="#3366cc" stroke="#151932" stroke-width="4"/>'
+        '<circle cx="80" cy="96" r="6" fill="#ffffff"/>'
+        '<circle cx="96" cy="96" r="6" fill="#ffffff"/>'
+        '<circle cx="112" cy="96" r="6" fill="#ffffff"/>'
     ),
 }
 # Theme icons for when the logo cannot be rendered.
@@ -52,7 +54,7 @@ FALLBACK_ICONS: dict[ActionStateName, str] = {
     "enabled": "camera-photo",
     "paused": "media-playback-pause",
     "suspended": "process-stop",
-    "resuming": "media-playback-start",
+    "resuming": "appointment-soon",
 }
 UNAVAILABLE = (
     "Sharing indicator unavailable: no compatible tray host or registration failed. "

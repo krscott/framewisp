@@ -2417,7 +2417,7 @@ def test_terminal_resumes_only_on_a_lone_enter_after_a_quiet_delay() -> None:
 
 
 # R-ATTACH-11, R-TAKEOVER-12
-def test_terminal_enter_suspends_a_pending_resume() -> None:
+def test_terminal_enter_cancels_a_resumption() -> None:
     now = 100.0
     # Whether a key is held, and whether input arrived since the last read.
     held, active = False, False
@@ -2447,7 +2447,8 @@ def test_terminal_enter_suspends_a_pending_resume() -> None:
         now = 110.125
         held, active = False, True
         assert gate.state() == "suspended"
-        # Nor does the quiet second after the release's report.
+        # Neither the release's report nor the quiet second after it resumes
+        # actions.
         now = 120.0
         assert gate.state() == "suspended"
     finally:
@@ -3175,7 +3176,7 @@ def test_suspension_cancels_input_in_flight_and_queued_even_after_resume(
         assert "hunter2" not in typing_stderr
         assert "This move action was not sent." in queued_stderr
         for stderr in (typing_stderr, queued_stderr):
-            assert "enabled again" in stderr
+            assert "they are enabled now" in stderr
             assert "take a new screenshot" in stderr
         # Actions admitted after the suspension run, and nothing is replayed.
         moved = framewisp_command(tmp_path, "move", "8", "8")
@@ -3213,7 +3214,7 @@ def test_activity_reports_start_and_pause_attached_actions(
     while (tmp_path / "physical").exists():
         assert time.monotonic() < deadline, "Timed out waiting for the held key"
         time.sleep(0.01)
-    # Actions do not start while a key held at the start is unreported, and
+    # Actions do not start while a key held at the start stays held, and
     # the agent is not told to ask for another resume.
     moving = framewisp_command(tmp_path, "move", "5", "5")
     _, stderr = moving.communicate(timeout=5)
@@ -3221,8 +3222,8 @@ def test_activity_reports_start_and_pause_attached_actions(
     assert "This move action was not sent." in stderr
     assert "do not ask the user to resume them again" in stderr
     assert Client(tmp_path / "session").screenshot(tmp_path / "resuming.png")
-    physical(tmp_path, "release")
     released = time.monotonic()
+    physical(tmp_path, "release")
     output += read_terminal(runner.stdout.fileno(), b"Actions enabled")
     # A quiet second follows the release's report.
     assert time.monotonic() - released >= 1
@@ -3316,7 +3317,7 @@ def test_physical_input_lost_while_starting_never_announces_the_share(
 
 
 # R-ATTACH-11, R-TAKEOVER-12
-def test_terminal_enter_cancels_a_waiting_resume(
+def test_terminal_enter_cancels_a_resumption_in_the_runner(
     tmp_path: Path,
     terminal_process: tuple[subprocess.Popen[bytes], int],
 ) -> None:

@@ -127,13 +127,14 @@ The **action state** that only the user's explicit resume ends.
 _Avoid_: pause (for a suspension), stop
 
 **Resumption**:
-The **action state** after the user's explicit resume, until **physical input**
-stops for a while, when the attached session observes physical input.
+In an **attached session** that observes **physical input**, the **action
+state** after the user approves the **desktop share** or resumes actions, until
+physical input stops for a while.
 _Avoid_: suspension (for a resumption)
 
 **Blocked action**:
 An **action** that an **attached session** refuses or cancels because actions
-are not enabled, or have not been at some point since it was requested.
+are not enabled, or were not at some point since it was requested.
 _Avoid_: interrupted action
 
 ### Input and batches

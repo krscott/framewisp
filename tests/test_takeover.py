@@ -265,7 +265,7 @@ def test_invalid_blocked_reasons_are_rejected(raw: object) -> None:
 @pytest.mark.parametrize(
     "blocked,expected",
     [
-        (Blocked("enabled", 0.0), "enabled again"),
+        (Blocked("enabled", 0.0), "enabled now"),
         (Blocked("paused", 2.5), "idle for 2.5 more seconds"),
         (Blocked("paused", 0.01), "idle for 0.1 more seconds"),
         (Blocked("paused", None), "5 seconds after the user stops"),
@@ -421,7 +421,7 @@ def test_the_first_input_after_actions_start_takes_over_at_once(delay: float) ->
     assert gate.state() == "paused"
 
 
-def test_suspend_cancels_a_pending_resume() -> None:
+def test_suspend_cancels_a_resumption() -> None:
     # R-TAKEOVER-4, R-TAKEOVER-12
     clock = Clock()
     source = Source(clock)

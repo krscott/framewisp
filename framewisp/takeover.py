@@ -161,8 +161,8 @@ class Blocked:
         )
         if self.action_state == "enabled":
             state = (
-                "Actions have been paused or suspended since it was requested, "
-                "and they are enabled again."
+                "Actions were not enabled at some point since it was requested, "
+                "and they are enabled now."
             )
         elif self.action_state == "suspended":
             state = "Actions are suspended until the user resumes them."

@@ -245,7 +245,7 @@ class HeldKey:
 
 
 # R-ATTACH-11, R-ATTACH-12, R-TAKEOVER-12
-def test_indicator_offers_to_suspend_a_waiting_resume(
+def test_indicator_offers_to_suspend_a_resumption(
     buses: tuple[Gio.DBusConnection, Gio.DBusConnection],
 ) -> None:
     item_bus, _client = buses
@@ -336,13 +336,13 @@ def test_each_action_state_has_its_own_icon() -> None:
     }
     assert len({image.tobytes() for image in images.values()}) == 4
     # Enabled shows the plain logo; paused adds an amber badge with dark
-    # pause bars, suspended a red badge with a white bar, and resuming a green
-    # badge with a white triangle.
+    # pause bars, suspended a red badge with a white bar, and resuming a blue
+    # badge with white dots.
     assert images["paused"].getpixel((24, 19)) == (245, 166, 35, 255)
     assert images["paused"].getpixel((21, 24)) == (21, 25, 50, 255)
     assert images["suspended"].getpixel((24, 19)) == (208, 49, 45, 255)
     assert images["suspended"].getpixel((21, 24)) == (255, 255, 255, 255)
-    assert images["resuming"].getpixel((24, 19)) == (47, 158, 68, 255)
+    assert images["resuming"].getpixel((24, 19)) == (51, 102, 204, 255)
     assert images["resuming"].getpixel((24, 24)) == (255, 255, 255, 255)
 
 
