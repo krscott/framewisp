@@ -6,6 +6,8 @@ mouse stand in for physical devices. Nothing here uses the developer's desktop,
 devices, portal, buses or login session.
 """
 
+# pyright: reportMissingModuleSource=false
+
 import os
 import pty
 import signal
