@@ -772,16 +772,18 @@ only to eligible processes.
 - **R-ACTIVITY-5** [test] The Linux input devices framewisp finds for a seat are
   the keyboards, mice, touchpads, touchscreens, tablets and other devices with
   keys that udev assigns to it, as they are plugged in, unplugged or assigned to
-  another seat. They include virtual devices, such as a key remapper's. Game
-  controllers count only if they also have keyboard keys or mouse buttons;
-  sensors do not count. When framewisp cannot follow or inspect a seat's
-  devices, or the seat has a touch device or pen tablet that does not report
-  when it is touched, physical input is unavailable from then on, never idle.
+  another seat. They include virtual devices, such as a key remapper's. Sensors
+  do not count, nor do game controllers, which have at least 2 controller buttons
+  and fewer than 10 keyboard keys. When framewisp cannot follow or inspect a
+  seat's devices, or the seat has a touch device or pen tablet that does not
+  report when it is touched, physical input is unavailable from then on, never
+  idle.
 
   Rationale: Devices at another seat belong to someone else. A key remapper hides
   the real keyboard's input, so only its virtual device shows typing. Playing
-  with a game controller is not taking back the desktop. A missed device or a
-  still finger would otherwise look idle (R-ACTIVITY-3).
+  with a game controller is not taking back the desktop, and desktops that use
+  libinput ignore the same devices. A missed device or a still finger would
+  otherwise look idle (R-ACTIVITY-3).
 
 ## Teaching and lessons (TEACH)
 

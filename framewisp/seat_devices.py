@@ -24,9 +24,15 @@ udev: Any = pyudev
 # udev leaves ID_SEAT unset on the devices of the default seat.
 _DEFAULT_SEAT = "seat0"
 
-# Key and button codes from linux/input-event-codes.h: a keyboard's keys, from
-# KEY_ESC to KEY_DELETE, and the mouse buttons, from BTN_LEFT to BTN_TASK.
-_TYPES_OR_CLICKS = sum(1 << code for code in (*range(1, 112), *range(0x110, 0x118)))
+
+def _codes(*ranges: range) -> int:
+    return sum(1 << code for codes in ranges for code in codes)
+
+
+# Key and button codes from linux/input-event-codes.h: the KEY codes, and the
+# joystick, gamepad and BTN_TRIGGER_HAPPY buttons.
+_KEYS = _codes(range(1, 0x100), range(0x160, 0x220), range(0x230, 0x2C0))
+_GAME_BUTTONS = _codes(range(0x120, 0x140), range(0x2C0, 0x2E8))
 _BTN_TOOL_PEN = 1 << 0x140
 _BTN_TOUCH = 1 << 0x14A
 
@@ -94,11 +100,17 @@ def classify(properties: Mapping[str, str], keys: int) -> Kind | None:
         return "pointer" if keys & _BTN_TOUCH else "unsupported touch"
     if tags & {"MOUSE", "POINTINGSTICK"}:
         return "pointer"
-    if "JOYSTICK" in tags:
-        # A key remapper's virtual device often declares every button, which
-        # makes udev tag it as a joystick. Game controllers can have media keys.
-        return "keys" if keys & _TYPES_OR_CLICKS else None
-    return "keys" if tags & {"KEY", "KEYBOARD", "TABLET"} else None
+    if (
+        "JOYSTICK" in tags
+        and "TABLET" not in tags
+        and (keys & _GAME_BUTTONS).bit_count() >= 2
+        and (keys & _KEYS).bit_count() < 10
+    ):
+        # A game controller. udev also tags some keyboards and key remappers'
+        # virtual devices as joysticks. libinput tells them apart the same way,
+        # so desktops ignore the devices left out here.
+        return None
+    return "keys" if tags & {"KEY", "KEYBOARD", "TABLET", "JOYSTICK"} else None
 
 
 def _uninspected(path: Path) -> Unavailable | None:
@@ -130,7 +142,11 @@ class SeatDevices:
 
     @classmethod
     def open(cls, seat: str) -> "SeatDevices | Unavailable":
-        """Follow the devices of a seat, as logind names it."""
+        """Follow the devices of a seat, as logind names it.
+
+        While udev is still setting up any input device, the first `read`
+        returns `Unavailable`, so try again shortly.
+        """
         if not seat:
             return Unavailable("The login session has no seat.")
         try:
@@ -140,11 +156,9 @@ class SeatDevices:
             monitor.filter_by("input")
             monitor.start()
             devices = cls(seat, monitor)
-            # udev announces the others once it has set them up. pyudev hides
-            # errors while listing, such as having no file descriptors left.
-            for device in context.list_devices(
-                subsystem="input"
-            ).match_is_initialized():
+            # pyudev hides errors while listing, such as having no file
+            # descriptors left.
+            for device in context.list_devices(subsystem="input"):
                 devices._apply(device)
         except (OSError, ValueError):
             return _WATCH_FAILED
@@ -201,8 +215,9 @@ class SeatDevices:
         """Return a device to observe, or None if it is not one of the seat's."""
         properties: Mapping[str, str] = device.properties
         path = Path(device.sys_path)
-        if "UDEV_WORKER_FAILED" in properties:
-            # udev may not have recorded the device's seat or kind.
+        if not device.is_initialized or "UDEV_WORKER_FAILED" in properties:
+            # udev may not know the device's seat or kind yet, or it failed to
+            # record them. The desktop may be using the device even so.
             return _uninspected(path)
         if (properties.get("ID_SEAT") or _DEFAULT_SEAT) != self._seat:
             return None

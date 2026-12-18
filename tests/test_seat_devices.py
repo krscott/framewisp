@@ -11,8 +11,9 @@ import pytest
 from framewisp.physical_input import Unavailable
 from framewisp.seat_devices import Kind, SeatDevices, classify, parse_keys
 
-KEY_Q, KEY_LEFT, KEY_HOMEPAGE = 16, 105, 172
-BTN_0, BTN_LEFT, BTN_RIGHT, BTN_SOUTH = 0x100, 0x110, 0x111, 0x130
+KEY_Q, KEY_HOMEPAGE = 16, 172
+ARROWS, LETTERS = [103, 105, 106, 108], list(range(16, 26))
+BTN_0, BTN_LEFT, BTN_SOUTH, BTN_EAST = 0x100, 0x110, 0x130, 0x131
 BTN_TOOL_PEN, BTN_TOUCH, BTN_STYLUS = 0x140, 0x14A, 0x14B
 
 
@@ -34,14 +35,15 @@ BTN_TOOL_PEN, BTN_TOUCH, BTN_STYLUS = 0x140, 0x14A, 0x14B
         # Buttons or a ring beside a tablet's surface, which udev may not tag as a pad.
         ("TABLET TABLET_PAD", [BTN_0], "keys"),
         ("TABLET", [BTN_0, BTN_STYLUS], "keys"),
-        # Game controllers, the second with media keys.
-        ("JOYSTICK", [BTN_SOUTH], None),
-        ("JOYSTICK KEY", [BTN_SOUTH, KEY_HOMEPAGE], None),
-        # Key remappers' virtual devices.
-        ("JOYSTICK KEY KEYBOARD", [BTN_SOUTH, KEY_Q], "keys"),
-        ("JOYSTICK KEY", [BTN_SOUTH, KEY_LEFT], "keys"),
-        ("JOYSTICK", [BTN_SOUTH, BTN_RIGHT], "keys"),
-        ("JOYSTICK MOUSE", [BTN_SOUTH, BTN_LEFT], "pointer"),
+        # Game controllers: plain, with a media key, and with arrow keys.
+        ("JOYSTICK", [BTN_SOUTH, BTN_EAST], None),
+        ("JOYSTICK KEY", [BTN_SOUTH, BTN_EAST, KEY_HOMEPAGE], None),
+        ("JOYSTICK KEY", [BTN_SOUTH, BTN_EAST, *ARROWS], None),
+        # Key remappers' virtual devices, and a mouse with an odd axis.
+        ("JOYSTICK KEY KEYBOARD", [BTN_SOUTH, BTN_EAST, *LETTERS], "keys"),
+        ("JOYSTICK KEY", [BTN_SOUTH, BTN_EAST, *LETTERS], "keys"),
+        ("JOYSTICK", [BTN_LEFT], "keys"),
+        ("JOYSTICK TABLET", [BTN_SOUTH, BTN_EAST], "keys"),
         # A motion sensor, a laptop lid and the PC speaker.
         ("ACCELEROMETER", [], None),
         ("SWITCH", [], None),

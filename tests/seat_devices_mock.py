@@ -24,6 +24,8 @@ MOCK = cast(Any, UMockdev)
 KEYBOARD = {"ID_INPUT": "1", "ID_INPUT_KEY": "1", "ID_INPUT_KEYBOARD": "1"}
 TOUCHPAD = {"ID_INPUT": "1", "ID_INPUT_TOUCHPAD": "1"}
 TYPING_KEYS = "fffffffffffffffe"
+# BTN_SOUTH and BTN_EAST.
+GAME_BUTTONS = "3000000000000 0 0 0 0"
 
 
 def number(event: int) -> int:
@@ -109,7 +111,7 @@ def test_lists_only_the_seats_devices(seats: Seats) -> None:
     seats.plug(1, KEYBOARD)
     seats.plug(2, {**KEYBOARD, "ID_SEAT": "seat0"})
     seats.plug(3, {**KEYBOARD, "ID_SEAT": "seat1"})
-    seats.plug(4, {"ID_INPUT": "1", "ID_INPUT_JOYSTICK": "1"}, keys="0")
+    seats.plug(4, {"ID_INPUT": "1", "ID_INPUT_JOYSTICK": "1"}, keys=GAME_BUTTONS)
     devices = follow()
     assert sorted(changes(devices), key=repr) == [joined(1), joined(2)]
     assert changes(devices) == []
@@ -117,13 +119,13 @@ def test_lists_only_the_seats_devices(seats: Seats) -> None:
     assert changes(follow("seat2")) == []
 
 
-def test_waits_until_udev_has_set_a_device_up(seats: Seats) -> None:
+def test_device_that_udev_has_not_set_up_is_unavailable(seats: Seats) -> None:
     # R-ACTIVITY-5
-    path = seats.plug(1, KEYBOARD, initialized=False)
-    devices = follow()
-    assert changes(devices) == []
-    seats.testbed.uevent(path, "add")
-    assert changes(devices) == [joined(1)]
+    seats.plug(1, KEYBOARD)
+    path = seats.plug(2, KEYBOARD, initialized=False)
+    assert isinstance(follow().read(), Unavailable)
+    seats.unplug(path)
+    assert changes(follow()) == [joined(1)]
 
 
 def test_follows_plugging_and_unplugging(seats: Seats) -> None:

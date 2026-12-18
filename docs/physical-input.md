@@ -153,7 +153,8 @@ unavailable (R-ACTIVITY-3).
 - A still finger on a touchscreen or touchpad that does not report `BTN_TOUCH`
   looks idle, so physical input is unavailable on a seat that has one. The same
   goes for a pen tablet.
-- A device that udev has not finished setting up is not observed until it has.
+- Observation cannot start while udev is still setting up an input device, at any
+  seat. The caller should try again shortly.
 - A pen near its tablet counts only when it moves, touches or presses a button.
   Other axes than pointer position and wheels, such as joysticks, hats and touch
   rings, do not count.
