@@ -35,6 +35,20 @@ def packet(*events: tuple[int, int, int]) -> bytes:
 
 
 @dataclass
+class Clock:
+    """A clock that only tests advance."""
+
+    now: float = 100.0
+
+    def __call__(self) -> float:
+        return self.now
+
+    def advance(self, seconds: float) -> None:
+        self.now += seconds
+        assert self.now < 110, "Reading never ends."
+
+
+@dataclass
 class UdevDevice:
     """What udev recorded or announced about an event device."""
 
@@ -83,6 +97,9 @@ class Computer:
         # Open devices and the writing ends of their pipes.
         self.opened: dict[int, tuple[Input, int]] = {}
         self.denied = False
+        self.fstat_error: BaseException | None = None
+        self.before_poll: Callable[[], None] = lambda: None
+        self.before_read: Callable[[], None] = lambda: None
         self.before_open: Callable[[], None] = lambda: None
         self.after_open: Callable[[], None] = lambda: None
         self.announced: list[UdevDevice] = []
@@ -155,6 +172,7 @@ class Computer:
     def poll(self, timeout: float) -> UdevDevice | None:
         if self.overflowed:
             raise OSError(errno.ENOBUFS, "No buffer space available")
+        self.before_poll()
         if not self.announced:
             return None
         os.read(self.monitor, 1)
@@ -182,12 +200,15 @@ class Computer:
         return fd
 
     def fstat(self, fd: int) -> SimpleNamespace:
+        if self.fstat_error is not None:
+            raise self.fstat_error
         device, _ = self.opened[fd]
         number = device.udev.device_number
         return SimpleNamespace(st_mode=stat.S_IFCHR | 0o660, st_rdev=number)
 
     def read(self, fd: int, size: int) -> bytes:
         assert size <= 64 * 1024
+        self.before_read()
         device, _ = self.opened[fd]
         device.reads += 1
         if device.error is not None:
@@ -238,6 +259,10 @@ def start() -> SeatPhysicalInput:
     source = SeatPhysicalInput.open("seat0")
     assert isinstance(source, SeatPhysicalInput), source
     return source
+
+
+def start_timed(computer: Computer, clock: Clock) -> SeatPhysicalInput:
+    return SeatPhysicalInput(SeatDevices("seat0", None, computer), clock=clock)
 
 
 def observe(source: SeatPhysicalInput) -> tuple[bool, bool]:
@@ -511,6 +536,100 @@ def test_a_device_that_cannot_be_opened_is_unavailable(computer: Computer) -> No
     computer.denied = True
     assert isinstance(source.read(), Unavailable)
     assert not computer.opened
+
+
+@pytest.mark.parametrize("unplug", [False, True])
+def test_a_device_that_cannot_be_identified_is_closed(
+    computer: Computer, unplug: bool
+) -> None:
+    # R-ACTIVITY-3, R-ACTIVITY-6: only unplugging it is no failure.
+    computer.plug(1)
+    with start() as source:
+        observe(source)
+        mouse = computer.plug(2, MOUSE)
+        computer.fstat_error = OSError(errno.EIO, "Simulated")
+        if unplug:
+            computer.after_open = lambda: computer.unplug(mouse)
+            assert observe(source) == (False, False)
+        else:
+            assert isinstance(source.read(), Unavailable)
+            assert not computer.opened
+        assert computer.descriptors(mouse) == 0
+        assert (mouse.reads, mouse.ioctls) == (0, [])
+
+
+def test_endless_announcements_are_unavailable(computer: Computer) -> None:
+    # R-ACTIVITY-3
+    keyboard, clock = computer.plug(1), Clock()
+    source = start_timed(computer, clock)
+    observe(source)
+    began = clock.now
+
+    def announce() -> None:
+        clock.advance(0.125)
+        computer.announce(keyboard, "change")
+
+    computer.before_poll = announce
+    lost = source.read()
+    assert isinstance(lost, Unavailable)
+    assert clock.now - began == 1.125
+    assert not computer.opened
+    # It stays unavailable.
+    computer.before_poll = lambda: None
+    assert source.read() is lost
+
+
+def test_devices_that_keep_being_replugged_are_unavailable(computer: Computer) -> None:
+    # R-ACTIVITY-3: each batch of changes ends, but another follows.
+    computer.plug(1)
+    clock = Clock()
+    source = start_timed(computer, clock)
+    observe(source)
+    began = clock.now
+    mouse = computer.plug(2, MOUSE)
+
+    def replug() -> None:
+        nonlocal mouse
+        clock.advance(0.125)
+        computer.unplug(mouse)
+        mouse = computer.plug(2, MOUSE)
+
+    computer.after_open = replug
+    lost = source.read()
+    assert isinstance(lost, Unavailable)
+    assert clock.now - began == 1.125
+    assert not computer.opened
+    computer.after_open = lambda: None
+    assert source.read() is lost
+
+
+def test_one_batch_of_slow_devices_is_unavailable(computer: Computer) -> None:
+    # R-ACTIVITY-3
+    clock = Clock()
+    for event in range(1, 20):
+        computer.plug(event)
+    computer.after_open = lambda: clock.advance(0.125)
+    source = start_timed(computer, clock)
+    began = clock.now
+    assert isinstance(source.read(), Unavailable)
+    assert clock.now - began == 1.125
+    assert not computer.opened
+
+
+def test_following_and_reading_devices_share_1_second(computer: Computer) -> None:
+    # R-ACTIVITY-3
+    computer.plug(1)
+    clock = Clock()
+    with start_timed(computer, clock) as source:
+        computer.after_open = lambda: clock.advance(0.5)
+        computer.before_read = lambda: clock.advance(0.25)
+        assert observe(source) == (False, False)
+        # The limit applies to each read, not to all of them.
+        computer.plug(2, MOUSE)
+        assert observe(source) == (False, False)
+        computer.plug(3, MOUSE)
+        assert isinstance(source.read(), Unavailable)
+        assert not computer.opened
 
 
 def test_closes_devices_on_unexpected_errors(

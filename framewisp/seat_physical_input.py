@@ -18,7 +18,12 @@ import struct
 import time
 from collections.abc import Callable
 
-from framewisp.evdev_physical_input import AbsoluteAxis, EvdevPhysicalInput
+from framewisp.evdev_physical_input import (
+    READ_TIMEOUT,
+    TIMED_OUT,
+    AbsoluteAxis,
+    EvdevPhysicalInput,
+)
 from framewisp.physical_input import InputSample, Unavailable
 from framewisp.seat_devices import Left, SeatDevice, SeatDevices, unplugged
 
@@ -69,11 +74,16 @@ class _Descriptor:
             fd = os.open(device.node, os.O_RDONLY | os.O_NONBLOCK)
         except OSError:
             return None
-        status = os.fstat(fd)
-        if not stat.S_ISCHR(status.st_mode) or status.st_rdev != device.number:
-            os.close(fd)
-            return None
-        return cls(fd, device)
+        confirmed = False
+        try:
+            status = os.fstat(fd)
+            confirmed = stat.S_ISCHR(status.st_mode) and status.st_rdev == device.number
+        except OSError:
+            pass
+        finally:
+            if not confirmed:
+                os.close(fd)
+        return cls(fd, device) if confirmed else None
 
     @property
     def closed(self) -> bool:
@@ -156,10 +166,13 @@ class SeatPhysicalInput:
     one thread at a time.
     """
 
-    def __init__(self, seat: SeatDevices) -> None:
+    def __init__(
+        self, seat: SeatDevices, *, clock: Callable[[], float] = time.monotonic
+    ) -> None:
+        self._clock = clock
         # Why observation ended, once it has. That also frees udev's monitor.
         self._seat: SeatDevices | Unavailable = seat
-        self._input = EvdevPhysicalInput()
+        self._input = EvdevPhysicalInput(clock=clock)
         self._descriptors: dict[int, _Descriptor] = {}
         # Readable when the seat's devices changed or any of them has events.
         self._ready = select.epoll()
@@ -186,9 +199,13 @@ class SeatPhysicalInput:
         self.close()
 
     def read(self) -> InputSample | Unavailable:
-        """Apply the seat's device changes, then all input its devices have queued."""
+        """Apply the seat's device changes, then all input its devices have queued.
+
+        Both together may take READ_TIMEOUT seconds.
+        """
+        deadline = self._clock() + READ_TIMEOUT
         try:
-            sample = self._follow() or self._input.read()
+            sample = self._follow(deadline) or self._input.read(deadline=deadline)
         except BaseException:
             # Changes to the seat's devices may be lost.
             self.close()
@@ -209,15 +226,21 @@ class SeatPhysicalInput:
         self._descriptors.clear()
         self._ready.close()
 
-    def _follow(self) -> Unavailable | None:
+    def _follow(self, deadline: float) -> Unavailable | None:
         """Open and close devices as they join and leave the seat."""
         if isinstance(self._seat, Unavailable):
             return self._seat
+
+        def expired() -> bool:
+            return self._clock() > deadline
+
         # Opening devices takes a while, in which others can leave the seat.
-        while changes := self._seat.read():
+        while changes := self._seat.read(expired):
             if isinstance(changes, Unavailable):
                 return changes
             for change in changes:
+                if expired():
+                    return TIMED_OUT
                 if isinstance(change, Left):
                     self._leave(change.number)
                     continue

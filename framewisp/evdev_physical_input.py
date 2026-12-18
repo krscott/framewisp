@@ -33,6 +33,7 @@ from framewisp.physical_input import (
 # Seconds that one `read` may take in total. Callers hold up the user's controls
 # meanwhile, but a brief stall must not end observation.
 READ_TIMEOUT = 1.0
+TIMED_OUT = Unavailable(f"Reading input devices took over {READ_TIMEOUT:g} s.")
 
 # struct input_event: seconds, microseconds, type, code and value.
 _EVENT = struct.Struct("@llHHi")
@@ -146,14 +147,19 @@ class EvdevPhysicalInput:
         self._devices.pop(device_id, None)
         self._tracker.apply(DeviceRemoved(device_id))
 
-    def read(self) -> InputSample | Unavailable:
-        """Apply all input the devices have queued."""
+    def read(self, *, deadline: float | None = None) -> InputSample | Unavailable:
+        """Apply all input the devices have queued.
+
+        A caller whose own work counts towards READ_TIMEOUT passes the `clock`
+        time at which that ends.
+        """
+        if deadline is None:
+            deadline = self._clock() + READ_TIMEOUT
         if not self._devices:
             self._lose("No input devices are observed.")
-        start = self._clock()
         active = False
         for device_id, observed in self._devices.items():
-            while self._lost is None and self._clock() - start <= READ_TIMEOUT:
+            while self._lost is None and self._clock() <= deadline:
                 data = observed.device.read()
                 if data is None:
                     self._lose("An input device could not be read.")
@@ -168,8 +174,8 @@ class EvdevPhysicalInput:
                         active |= self._sync(device_id)
                     break
         now = self._clock()
-        if now - start > READ_TIMEOUT:
-            self._lose(f"Reading input devices took over {READ_TIMEOUT:g} s.")
+        if self._lost is None and now > deadline:
+            self._lost = TIMED_OUT
         if self._lost is not None:
             return self._lost
         return InputSample(now, active, self._tracker.held)

@@ -141,8 +141,9 @@ readable. While input is held, it also reads about every 250 ms, because a grab
 can hide the release.
 
 When the kernel drops events because they were read too slowly, the detector
-counts that as input and reads the held keys again. If reading all devices takes
-longer than 1 second, physical input becomes unavailable (R-ACTIVITY-3).
+counts that as input and reads the held keys again. If following
+the seat's device changes and reading all devices takes longer than 1 second in
+total, physical input becomes unavailable (R-ACTIVITY-3).
 
 ### Limitations
 

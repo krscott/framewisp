@@ -752,10 +752,10 @@ only to eligible processes.
   otherwise block actions until the device is removed.
 
 - **R-ACTIVITY-3** [test] When framewisp fails to read a Linux input device it
-  observes, has none to read, or takes over 1 second to read them all, it reports
-  physical input as unavailable from then on, never as idle. Input the kernel
-  dropped counts as physical input, and framewisp then reads again which keys and
-  buttons are held.
+  observes, has none to read, or takes over 1 second to follow which devices the
+  seat has and read them all, it reports physical input as unavailable from then
+  on, never as idle. Input the kernel dropped counts as physical input, and
+  framewisp then reads again which keys and buttons are held.
 
   Rationale: As on Xorg (R-TAKEOVER-10), treating a blind spot as idle would let
   actions run over the user, and a missed release would block actions forever.

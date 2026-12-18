@@ -108,6 +108,10 @@ def seats() -> Seats:
     return seats
 
 
+def never() -> bool:
+    return False
+
+
 def follow(seat: str = "seat0") -> SeatDevices:
     devices = SeatDevices.open(seat)
     assert isinstance(devices, SeatDevices), devices
@@ -115,7 +119,7 @@ def follow(seat: str = "seat0") -> SeatDevices:
 
 
 def changes(devices: SeatDevices) -> list[Change]:
-    found = devices.read()
+    found = devices.read(never)
     assert isinstance(found, list), found
     return found
 
@@ -149,7 +153,7 @@ def test_device_that_udev_has_not_set_up_is_unavailable(seats: Seats) -> None:
     # R-ACTIVITY-5
     seats.plug(1, KEYBOARD)
     path = seats.plug(2, KEYBOARD, initialized=False)
-    assert isinstance(follow().read(), Unavailable)
+    assert isinstance(follow().read(never), Unavailable)
     seats.unplug(path)
     assert changes(follow()) == [joined(1)]
 
@@ -232,12 +236,12 @@ def test_unsupported_touch_device_is_unavailable(seats: Seats) -> None:
     path = seats.plug(1, {**TOUCHPAD, "ID_SEAT": "seat1"}, keys="10000 0 0 0 0")
     assert changes(devices) == []
     seats.reassign(path, "seat0")
-    lost = devices.read()
+    lost = devices.read(never)
     assert isinstance(lost, Unavailable)
     assert "touch device" in lost.reason
     assert "event1" not in lost.reason
     seats.unplug(path)
-    assert devices.read() == lost
+    assert devices.read(never) == lost
     assert changes(follow()) == []
 
 
@@ -251,13 +255,13 @@ def test_failed_udev_event_is_unavailable(seats: Seats) -> None:
         seats.testbed.set_property(path, tag, "")
     seats.testbed.set_property(path, "UDEV_WORKER_FAILED", "1")
     seats.testbed.uevent(path, "change")
-    assert isinstance(devices.read(), Unavailable)
+    assert isinstance(devices.read(never), Unavailable)
 
 
 def test_device_that_cannot_be_inspected_is_unavailable(seats: Seats) -> None:
     # R-ACTIVITY-5
     seats.plug(1, KEYBOARD, keys=None)
-    assert isinstance(follow().read(), Unavailable)
+    assert isinstance(follow().read(never), Unavailable)
 
 
 def test_unreadable_device_does_not_look_unplugged(seats: Seats) -> None:
@@ -267,6 +271,6 @@ def test_unreadable_device_does_not_look_unplugged(seats: Seats) -> None:
     parent = Path(seats.testbed.get_root_dir() + path).parent
     parent.chmod(0)
     try:
-        assert isinstance(devices.read(), Unavailable)
+        assert isinstance(devices.read(never), Unavailable)
     finally:
         parent.chmod(0o755)

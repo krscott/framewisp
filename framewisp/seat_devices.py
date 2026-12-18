@@ -9,7 +9,7 @@ about the seat's devices.
 """
 
 import struct
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -41,6 +41,7 @@ _BTN_TOUCH = 1 << 0x14A
 _LONG_BITS = 8 * struct.calcsize("l")
 
 _WATCH_FAILED = Unavailable("The seat's input devices could not be followed.")
+_WATCH_TIMED_OUT = Unavailable("Following the seat's input devices took too long.")
 _INSPECT_FAILED = Unavailable("An input device could not be inspected.")
 _TOUCH_UNSEEN = Unavailable(
     "The seat has a touch device that does not report when it is touched."
@@ -181,13 +182,18 @@ class SeatDevices:
     def fileno(self) -> int:
         return int(self._monitor.fileno())
 
-    def read(self) -> list[Change] | Unavailable:
+    def read(self, expired: Callable[[], bool]) -> list[Change] | Unavailable:
         """Return the changes since the last call in order, without waiting.
 
-        The first call reports every device the seat has.
+        The first call reports every device the seat has. Announcements can
+        arrive as fast as they are read, so `expired` says when to give up,
+        which makes the seat's devices unavailable.
         """
         try:
             while self._lost is None:
+                if expired():
+                    self._lost = _WATCH_TIMED_OUT
+                    break
                 # Raises if the kernel dropped events because too many were
                 # queued. pyudev turns EINVAL into ValueError.
                 device = self._monitor.poll(0)
