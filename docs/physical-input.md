@@ -1,4 +1,6 @@
-# Physical input on Xorg
+# Physical input
+
+## Xorg
 
 TODO: No desktop share observes physical input yet, and no live GNOME Xorg
 desktop has been checked. Remove this note when an attached session on GNOME
@@ -21,7 +23,7 @@ Each read waits for the X server to answer, so it covers all input handled
 before it. If a read takes longer than 1 second, physical input becomes
 unavailable (R-TAKEOVER-10).
 
-## Limitations
+### Limitations
 
 - Input from XTEST devices is ignored, including xdotool, remote-control
   tools and on-screen keyboards that type through XTEST. XTEST input aimed at
@@ -42,3 +44,35 @@ unavailable (R-TAKEOVER-10).
   of fast pointer motion without a read.
 - Xwayland and other displays without XInput 2.2 report physical input as
   unavailable.
+
+## Linux input devices
+
+TODO: Nothing opens input devices yet, and only simulated events have been
+checked. Remove this note when a service observes a seat's devices and has been
+checked with real ones.
+
+`framewisp.evdev_physical_input` reduces the events of a seat's evdev devices to
+the same samples (R-ACTIVITY-2 to R-ACTIVITY-4), for desktops where an ordinary
+client cannot see all input. It is given open devices; choosing them, opening
+them and noticing unplugged ones is up to its caller. When the kernel drops
+events because they were read too slowly, it counts that as input and reads the
+held keys again.
+
+### Limitations
+
+- A program that grabs a device, such as a key remapper, hides that device's
+  input, and the kernel does not say so. A key held at that moment counts as
+  held until the device is removed. The caller must handle grabbed devices and
+  also pass the virtual device the program types through.
+- Every device passed counts as physical, so the caller must leave out devices
+  that replay software input.
+- Unplugging a device and losing access to it look the same when reading it. The
+  caller must confirm an unplug, or physical input becomes unavailable.
+- Relative motion is measured in device counts, so a high-resolution mouse
+  counts after a shorter movement.
+- A finger or palm resting on a touchpad counts as a held button.
+- A still finger on a touchscreen or touchpad that does not report `BTN_TOUCH`
+  looks idle, so the caller must not observe a seat that has one.
+- A pen near its tablet counts only when it moves, touches or presses a button.
+  Other axes than pointer position and wheels, such as joysticks, hats and touch
+  rings, do not count.
