@@ -566,8 +566,9 @@ or suspending the computer also ends the desktop share, as reported by
 systemd-logind, and so does losing contact with logind during the share.
 Framewisp watches the login session of the attach terminal, or the user's only
 graphical login session when the terminal runs outside one. When it cannot
-tell which login session that is, as for an ssh login, or logind is
-unavailable, the terminal says that locking will not stop the share. Desktops
+tell which login session that is, as for an ssh login, the terminal says that
+locking will not stop the share, though suspending still does. When logind is
+unavailable, the terminal says that neither will stop the share. Desktops
 that lock without telling logind go unnoticed; on COSMIC, framewisp also
 checks the locker's lock file.
 Disconnecting cancels ongoing input and releases framewisp's held keys and buttons. Your app stays

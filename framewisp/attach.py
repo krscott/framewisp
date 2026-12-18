@@ -802,9 +802,14 @@ def _share_desktop(
                 # The desktop directory is in the validated XDG_RUNTIME_DIR.
                 login = watch_login_session(stop, directory.parent)
                 if isinstance(login, Unwatched):
+                    watch = login.sleep
+                    unseen = (
+                        "Locking the screen, switching users or sleeping"
+                        if watch is None
+                        else "Locking the screen or switching users"
+                    )
                     print(
-                        "Locking the screen, switching users or sleeping will not "
-                        f"stop this desktop share: {login.reason}.",
+                        f"{unseen} will not stop this desktop share: {login.reason}.",
                         file=sys.stderr,
                         flush=True,
                     )

@@ -315,13 +315,49 @@ def test_away_at_start_refuses(
     ],
     ids=["ssh", "ambiguous", "unplaced"],
 )
-def test_unknown_desktop_is_unwatched(
+def test_unknown_desktop_still_stops_for_sleep(
     address: str, tmp_path: Path, logind: FakeLogind, reason: str
 ) -> None:
+    stop = Event()
     with serving(address, logind):
-        result = watch_login_session(Event(), tmp_path)
-    assert isinstance(result, Unwatched)
-    assert reason in result.reason
+        result = watch_login_session(stop, tmp_path)
+        assert isinstance(result, Unwatched)
+        assert reason in result.reason
+        assert result.sleep is not None
+        try:
+            # No login session is guessed, so none of their events count.
+            for login in logind.sessions:
+                emit(logind, login.path, SESSION, "Lock")
+                changed(logind, login.id, LockedHint=GLib.Variant("b", True))
+                (tmp_path / f"cosmic-greeter-{login.id}.lock").touch()
+            emit(
+                logind,
+                MANAGER_PATH,
+                MANAGER,
+                "PrepareForSleep",
+                GLib.Variant("b", False),
+            )
+            assert not until(stop, 0.5)
+            sleep(logind, tmp_path)
+            assert until(stop)
+        finally:
+            result.sleep.close()
+    assert result.sleep.left == "The computer is preparing to sleep."
+    assert result.sleep.bus.is_closed()
+
+
+# R-ATTACH-13
+def test_closed_sleep_watch_ignores_sleep(address: str, tmp_path: Path) -> None:
+    logind = FakeLogind((DESKTOP,))
+    stop = Event()
+    with serving(address, logind):
+        result = watch_login_session(stop, tmp_path)
+        assert isinstance(result, Unwatched)
+        assert result.sleep is not None
+        result.sleep.close()
+        sleep(logind, tmp_path)
+        assert not until(stop, 0.2)
+    assert result.sleep.left is None
 
 
 # R-ATTACH-13
@@ -332,6 +368,15 @@ def test_without_system_bus_is_unwatched(
     result = watch_login_session(Event(), tmp_path)
     assert isinstance(result, Unwatched)
     assert result.reason.startswith("cannot connect to the system bus")
+    assert result.sleep is None
+
+
+# R-ATTACH-13
+def test_without_logind_is_unwatched(address: str, tmp_path: Path) -> None:
+    result = watch_login_session(Event(), tmp_path)
+    assert isinstance(result, Unwatched)
+    assert result.reason.startswith("cannot query logind")
+    assert result.sleep is None
 
 
 # R-ATTACH-13
@@ -397,6 +442,34 @@ def test_lock_stops_a_desktop_share(
     if teaching:
         lesson = json.loads((tmp_path / "lesson/lesson.json").read_text())
         assert lesson["status"] == "complete"
+
+
+# R-ATTACH-13
+def test_sleep_stops_a_share_from_an_unknown_desktop(
+    address: str, runtime_dir: Path, tmp_path: Path
+) -> None:
+    # The runner is in no login session, and so its desktop is unknown.
+    logind = FakeLogind((DESKTOP,))
+    with serving(address, logind):
+        runner = start_runner(tmp_path, False)
+        try:
+            wait_file(tmp_path / "waiting")
+            (tmp_path / "approve").touch()
+            assert runner.stdout is not None
+            read_terminal(runner.stdout.fileno(), b"Attached:")
+            sleep(logind, runtime_dir)
+            stdout, stderr = runner.communicate(timeout=5)
+        finally:
+            if runner.poll() is None:
+                runner.kill()
+            runner.wait(timeout=5)
+    assert runner.returncode == 0, stderr
+    assert (
+        "Locking the screen or switching users will not stop this desktop share: "
+        "the process is in no login session" in stderr
+    )
+    assert "Stopped sharing: The computer is preparing to sleep." in stderr
+    assert stdout.endswith("Your apps and desktop are still running.\n")
 
 
 # R-ATTACH-13

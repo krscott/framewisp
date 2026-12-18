@@ -3,9 +3,11 @@
 The share watches the login session whose desktop its runner serves, as
 activity reports place a process (R-ACTIVITY-1). logind signals when that login
 session is asked to lock, is reported locked, stops being the active one on its
-seat or ends, and when the computer prepares to sleep. logind advertises a
-login session's State as emitting changes but never sends them, so the watch
-also reads it every second.
+seat or ends, and when the computer prepares to sleep. Sleep concerns every
+login session, so the share watches for it whenever logind runs, even when it
+cannot tell which login session to watch. logind advertises a login session's
+State as emitting changes but never sends them, so the watch also reads it
+every second.
 
 Desktops that lock without telling logind go unnoticed, except COSMIC: its
 locker keeps $XDG_RUNTIME_DIR/cosmic-greeter-$XDG_SESSION_ID.lock while it locks
@@ -52,49 +54,58 @@ LOCK_FILE_INTERVAL = 250
 
 
 @dataclass(frozen=True)
-class Unwatched:
-    """The share cannot watch its login session, and why."""
+class WatchedSession:
+    """The login session a watch follows: its logind object path and the file
+    COSMIC's locker keeps while it locks or is locked."""
 
-    reason: str
+    path: str
+    lock_file: Path
 
 
 class LoginSessionWatch:
-    """Sets `stop` once the user leaves the watched login session."""
+    """Sets `stop` once the user leaves the watched login session, if any, or
+    the computer prepares to sleep."""
 
     def __init__(
-        self, stop: Event, bus: Gio.DBusConnection, path: str, lock_file: Path
+        self, stop: Event, bus: Gio.DBusConnection, session: WatchedSession | None
     ) -> None:
         self.stop = stop
         self.bus = bus
-        self.path = path
-        self.lock_file = lock_file
         # Why the watch set `stop`.
         self.left: str | None = None
         self.closed = False
         self.reading = False
         self.subscriptions = [
             bus.signal_subscribe(
-                LOGIND, SESSION, "Lock", path, None, Gio.DBusSignalFlags.NONE,
-                _on(self.locking), None,
-            ),
-            bus.signal_subscribe(
-                LOGIND, "org.freedesktop.DBus.Properties", "PropertiesChanged",
-                path, SESSION, Gio.DBusSignalFlags.NONE, _on(self.changed), None,
-            ),
-            bus.signal_subscribe(
-                LOGIND, MANAGER, "SessionRemoved", MANAGER_PATH, None,
-                Gio.DBusSignalFlags.NONE, _on(self.removed), None,
-            ),
-            bus.signal_subscribe(
                 LOGIND, MANAGER, "PrepareForSleep", MANAGER_PATH, None,
                 Gio.DBusSignalFlags.NONE, _on(self.sleeping), None,
             ),
         ]  # fmt: skip
+        self.timers: list[int] = []
+        if session is not None:
+            path = session.path
+            self.subscriptions += [
+                bus.signal_subscribe(
+                    LOGIND, SESSION, "Lock", path, None, Gio.DBusSignalFlags.NONE,
+                    _on(self.locking), None,
+                ),
+                bus.signal_subscribe(
+                    LOGIND, "org.freedesktop.DBus.Properties", "PropertiesChanged",
+                    path, SESSION, Gio.DBusSignalFlags.NONE, _on(self.changed), None,
+                ),
+                bus.signal_subscribe(
+                    LOGIND, MANAGER, "SessionRemoved", MANAGER_PATH, None,
+                    Gio.DBusSignalFlags.NONE,
+                    _on(lambda parameters: self.removed(path, parameters)), None,
+                ),
+            ]  # fmt: skip
+            self.timers = [
+                GLib.timeout_add(STATE_INTERVAL, lambda: self.read(path)),
+                GLib.timeout_add(
+                    LOCK_FILE_INTERVAL, lambda: self.check_lock_file(session.lock_file)
+                ),
+            ]
         self.closing = bus.connect("closed", self.disconnected)
-        self.timers = [
-            GLib.timeout_add(STATE_INTERVAL, self.read),
-            GLib.timeout_add(LOCK_FILE_INTERVAL, self.check_lock_file),
-        ]
 
     def leave(self, reason: str) -> None:
         if self.closed:
@@ -116,9 +127,9 @@ class LoginSessionWatch:
         elif values.get("LockedHint") is True:
             self.leave(AWAY["locked"])
 
-    def removed(self, parameters: GLib.Variant) -> None:
+    def removed(self, watched: str, parameters: GLib.Variant) -> None:
         _, path = parameters.unpack()
-        if path == self.path:
+        if path == watched:
             self.leave(AWAY["ended"])
 
     def sleeping(self, parameters: GLib.Variant) -> None:
@@ -127,20 +138,22 @@ class LoginSessionWatch:
             self.leave("The computer is preparing to sleep.")
 
     def disconnected(self, *_args: object) -> None:
-        self.leave("Lost the system bus, so a lock could no longer end this share.")
+        self.leave(
+            "Lost the system bus, so framewisp can no longer watch for locks or sleep."
+        )
 
-    def check_lock_file(self) -> bool:
-        if self.lock_file.exists():
-            self.leave(LOCK_FILE.format(self.lock_file))
+    def check_lock_file(self, lock_file: Path) -> bool:
+        if lock_file.exists():
+            self.leave(LOCK_FILE.format(lock_file))
         return True
 
-    def read(self) -> bool:
+    def read(self, path: str) -> bool:
         """Read the login session's State and LockedHint, unless a read is pending."""
         if not self.reading and not self.bus.is_closed():
             self.reading = True
             self.bus.call(
                 LOGIND,
-                self.path,
+                path,
                 "org.freedesktop.DBus.Properties",
                 "GetAll",
                 GLib.Variant("(s)", (SESSION,)),
@@ -176,6 +189,18 @@ class LoginSessionWatch:
         _close(self.bus)
 
 
+@dataclass(frozen=True)
+class Unwatched:
+    """The share cannot watch its login session, and why.
+
+    `sleep` still ends the share when the computer prepares to sleep; it is
+    None without a system bus or logind.
+    """
+
+    reason: str
+    sleep: LoginSessionWatch | None
+
+
 def watch_login_session(
     stop: Event, runtime_dir: Path
 ) -> LoginSessionWatch | Unwatched:
@@ -183,7 +208,8 @@ def watch_login_session(
 
     Signals and timers run on the default main context. Raise RuntimeError when
     that login session is already locked, inactive or ended, or cannot be
-    checked.
+    checked. When it cannot tell which login session that is, watch only for
+    sleep.
     """
     try:
         address = Gio.dbus_address_get_for_bus_sync(Gio.BusType.SYSTEM, None)
@@ -195,20 +221,20 @@ def watch_login_session(
             None,
         )
     except GLib.Error as error:
-        return Unwatched(f"cannot connect to the system bus: {error.message}")
+        return Unwatched(f"cannot connect to the system bus: {error.message}", None)
     # Our PID as /proc shows it, which `place` requires logind to see too.
     placement = place(bus, int(Path("/proc/self").readlink().name))
     login = placement if isinstance(placement, Ineligible) else served_login(placement)
     if isinstance(login, Ineligible):
-        _close(bus)
-        return Unwatched(login.reason)
+        return _sleep_only(stop, bus, login.reason)
     if not login.seat and login.type not in GRAPHICAL:
-        _close(bus)
-        return Unwatched(
-            "the terminal's login session, such as an ssh login, has no desktop"
+        return _sleep_only(
+            stop,
+            bus,
+            "the terminal's login session, such as an ssh login, has no desktop",
         )
     lock_file = runtime_dir / f"cosmic-greeter-{login.id}.lock"
-    watch = LoginSessionWatch(stop, bus, login.path, lock_file)
+    watch = LoginSessionWatch(stop, bus, WatchedSession(login.path, lock_file))
     # The bus registers the watch's subscriptions before it routes this later
     # call to logind, so no change after the read goes unnoticed.
     # The login session may be the terminal's or the desktop's.
@@ -228,6 +254,30 @@ def watch_login_session(
         watch.close()
         raise RuntimeError(reason)
     return watch
+
+
+def _sleep_only(stop: Event, bus: Gio.DBusConnection, reason: str) -> Unwatched:
+    """Watch `bus` for sleep alone, unless logind is not running there."""
+    watch = LoginSessionWatch(stop, bus, None)
+    # Ask after subscribing, so logind cannot start unnoticed in between.
+    try:
+        (running,) = bus.call_sync(
+            "org.freedesktop.DBus",
+            "/org/freedesktop/DBus",
+            "org.freedesktop.DBus",
+            "NameHasOwner",
+            GLib.Variant("(s)", (LOGIND,)),
+            GLib.VariantType("(b)"),
+            Gio.DBusCallFlags.NONE,
+            TIMEOUT,
+            None,
+        ).unpack()
+    except GLib.Error:
+        running = False
+    if not running:
+        watch.close()
+        return Unwatched(reason, None)
+    return Unwatched(reason, watch)
 
 
 def _close(bus: Gio.DBusConnection) -> None:
