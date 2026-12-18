@@ -715,10 +715,11 @@ investigate or ask; never invent a rationale.
 ## Activity reports (ACTIVITY)
 
 TODO: Nothing sends activity reports yet, so tests check eligibility directly,
-find synthetic input devices, feed simulated events to their detector and read
-one client's reports directly. Nothing yet refuses a seat's second client or
-closes its devices (R-ACTIVITY-7). Remove this note when a service observes a
-seat's devices and sends activity reports only to eligible processes.
+find and open synthetic input devices, feed simulated events to their detector
+and read one client's reports directly. Nothing yet refuses a seat's second
+client or closes the seat's devices when its client disconnects (R-ACTIVITY-7).
+Remove this note when a service observes a seat's devices and sends activity
+reports only to eligible processes.
 
 - **R-ACTIVITY-1** [test] Only a local process may receive activity reports,
   and only while it runs as the user of a login session that is a local,
@@ -753,10 +754,10 @@ seat's devices and sends activity reports only to eligible processes.
   otherwise block actions until the device is removed.
 
 - **R-ACTIVITY-3** [test] When framewisp fails to read a Linux input device it
-  observes, has none to read, or takes over 1 second to read them all, it reports
-  physical input as unavailable from then on, never as idle. Input the kernel
-  dropped counts as physical input, and framewisp then reads again which keys and
-  buttons are held.
+  observes, has none to read, or takes over 1 second to follow which devices the
+  seat has and read them all, it reports physical input as unavailable from then
+  on, never as idle. Input the kernel dropped counts as physical input, and
+  framewisp then reads again which keys and buttons are held.
 
   Rationale: As on Xorg (R-TAKEOVER-10), treating a blind spot as idle would let
   actions run over the user, and a missed release would block actions forever.
@@ -786,6 +787,16 @@ seat's devices and sends activity reports only to eligible processes.
   with a game controller is not taking back the desktop, and desktops that use
   libinput ignore the same devices. A missed device or a still finger would
   otherwise look idle (R-ACTIVITY-3).
+
+- **R-ACTIVITY-6** [test] framewisp reads input from a Linux input device only
+  after opening it and then checking that it is still the device found and still
+  at the seat. It stops reading a device once udev announces that it left the
+  seat. Unplugging a device it reads, or that device leaving the seat, does not
+  make physical input unavailable while the seat has others.
+
+  Rationale: Another device, perhaps at someone else's seat, can take over an
+  unplugged device's name before framewisp opens it. Keyboards and mice come and
+  go in normal use, which must not end observation.
 
 - **R-ACTIVITY-7** [test] The activity service has at most one client per seat,
   an attached session's runner. It refuses another while the first is connected,
