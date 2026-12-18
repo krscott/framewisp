@@ -412,7 +412,7 @@ ANNOUNCEMENTS: dict[ActionStateName, str] = {
     "resuming": (
         f"Actions resuming: they are enabled once you stop using the desktop for "
         f'{QUIET:g} second. Press Enter here or choose "Suspend actions" in the '
-        "sharing indicator to keep them suspended."
+        "sharing indicator to suspend them."
     ),
 }
 
@@ -857,6 +857,11 @@ def _share_desktop(
                             )
                         if stop.is_set():
                             raise portal.interruption("Stopped while starting.")
+                        if teaching is None:
+                            # Physical input during approval is not a takeover.
+                            # The indicator then starts by showing the
+                            # resumption.
+                            gate.resume()
                         indicator = SharingIndicator(
                             portal.bus, stop, gate if teaching is None else None
                         )
@@ -866,8 +871,6 @@ def _share_desktop(
                             indicator.close()
                             print(UNAVAILABLE, file=sys.stderr, flush=True)
                         if teaching is None:
-                            # Physical input during approval is not a takeover.
-                            gate.resume()
                             # Reading the source can take a while.
                             check_observing()
                             if stop.is_set():

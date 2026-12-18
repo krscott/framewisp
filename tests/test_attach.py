@@ -3242,7 +3242,7 @@ def test_activity_reports_start_and_pause_attached_actions(
         started = time.monotonic()
         physical(tmp_path, "move")
         _, stderr = typing.communicate(timeout=5)
-        # Reported within 250 ms and checked while the command waits.
+        # Reported at once and checked while the command waits.
         assert time.monotonic() - started < 1
     finally:
         if typing.poll() is None:
@@ -3303,7 +3303,7 @@ def test_suspending_a_pending_resume_announces_the_suspension(
 
 # R-TAKEOVER-10, R-TAKEOVER-13
 @pytest.mark.parametrize("runner", ["physical-input"], indirect=True)
-# Starting reads the source for the sharing indicator, then to resume.
+# Starting reads the source to resume, then for the sharing indicator.
 @pytest.mark.parametrize("reads", ["0", "1"])
 def test_physical_input_lost_while_starting_never_announces_the_share(
     tmp_path: Path, runner: subprocess.Popen[str], reads: str

@@ -340,7 +340,10 @@ def test_actions_start_a_quiet_second_after_the_share_starts() -> None:
     assert gate.admit()() is None
 
 
-def test_a_key_held_at_the_start_waits_for_its_release_and_a_quiet_second() -> None:
+@pytest.mark.parametrize("polled", [True, False])
+def test_a_key_held_at_the_start_waits_for_its_release_and_a_quiet_second(
+    polled: bool,
+) -> None:
     # R-TAKEOVER-12
     clock = Clock()
     source = Source(clock, held=True)
@@ -350,11 +353,13 @@ def test_a_key_held_at_the_start_waits_for_its_release_and_a_quiet_second() -> N
     clock.now = 102.125
     source.input(held=False)
     assert gate.state() == "resuming"
-    # The release is reported on the grid that started with the hold.
-    clock.now = 102.25
-    assert gate.state() == "resuming"
-    clock.now = 103.25 - EPSILON
-    assert gate.state() == "resuming"
+    if polled:
+        # The release is reported on the grid that started with the hold.
+        clock.now = 102.25
+        assert gate.state() == "resuming"
+        clock.now = 103.25 - EPSILON
+        assert gate.state() == "resuming"
+    # Unpolled, one decision applies the release's report and its quiet second.
     clock.now = 103.25
     check = gate.admit()
     assert check() is None
@@ -403,6 +408,31 @@ def test_input_read_after_a_resume_restarts_its_wait(read_at: float) -> None:
     clock.now = read_at + QUIET - EPSILON
     assert gate.state() == "resuming"
     clock.now = read_at + QUIET
+    assert gate.state() == "enabled"
+
+
+@pytest.mark.parametrize("polled", [True, False])
+def test_a_report_pending_at_a_resume_delays_its_quiet_second(polled: bool) -> None:
+    # R-TAKEOVER-12
+    clock = Clock()
+    source = Source(clock)
+    gate = enabled(clock, source)
+    gate.suspend()
+    clock.now = 109.75
+    source.input()
+    assert gate.state() == "suspended"
+    # Reported on the grid at 110, after the resume.
+    clock.now = 109.875
+    source.input()
+    assert gate.state() == "suspended"
+    clock.now = 109.9
+    gate.resume()
+    if polled:
+        clock.now = 110.9
+        assert gate.state() == "resuming"
+    clock.now = 111.0 - EPSILON
+    assert gate.state() == "resuming"
+    clock.now = 111.0
     assert gate.state() == "enabled"
 
 
