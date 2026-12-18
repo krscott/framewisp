@@ -14,7 +14,7 @@ from framewisp.seat_devices import Kind, SeatDevices, classify, parse_keys
 KEY_Q, KEY_HOMEPAGE = 16, 172
 ARROWS, LETTERS = [103, 105, 106, 108], list(range(16, 26))
 BTN_0, BTN_LEFT, BTN_SOUTH, BTN_EAST = 0x100, 0x110, 0x130, 0x131
-BTN_TOOL_PEN, BTN_TOUCH, BTN_STYLUS = 0x140, 0x14A, 0x14B
+BTN_TOOL_PEN, BTN_TOOL_RUBBER, BTN_TOUCH, BTN_STYLUS = 0x140, 0x141, 0x14A, 0x14B
 
 
 @pytest.mark.parametrize(
@@ -31,6 +31,7 @@ BTN_TOOL_PEN, BTN_TOUCH, BTN_STYLUS = 0x140, 0x14A, 0x14B
         ("TOUCHPAD", [BTN_LEFT], "unsupported touch"),
         ("TOUCHSCREEN", [], "unsupported touch"),
         ("TABLET", [BTN_TOOL_PEN, BTN_STYLUS], "unsupported touch"),
+        ("TABLET", [BTN_TOOL_RUBBER, BTN_STYLUS], "unsupported touch"),
         ("KEY KEYBOARD TOUCHPAD", [KEY_Q], "unsupported touch"),
         # Buttons or a ring beside a tablet's surface, which udev may not tag as a pad.
         ("TABLET TABLET_PAD", [BTN_0], "keys"),
@@ -97,7 +98,7 @@ def test_follows_synthetic_devices() -> None:
     wrapper = shutil.which("umockdev-wrapper")
     assert wrapper, "Install umockdev to run this test."
     path = Path(__file__).with_name("seat_devices_mock.py")
-    command = [wrapper, sys.executable, "-m", "pytest", "-p", "no:cacheprovider"]
+    command = [wrapper, sys.executable, "-m", "pytest", "-x", "-p", "no:cacheprovider"]
     result = subprocess.run(
         [*command, str(path)], capture_output=True, text=True, timeout=60
     )

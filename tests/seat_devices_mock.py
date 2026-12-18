@@ -20,6 +20,9 @@ from gi.repository import UMockdev  # type: ignore[attr-defined]  # noqa: E402
 
 # PyGObject's stubs do not cover it.
 MOCK = cast(Any, UMockdev)
+# Freeing any testbed ends the redirection, even while a newer one is in use, so
+# later tests would see the computer's own devices. Keep them all.
+TESTBEDS: list[Any] = []
 
 KEYBOARD = {"ID_INPUT": "1", "ID_INPUT_KEY": "1", "ID_INPUT_KEYBOARD": "1"}
 TOUCHPAD = {"ID_INPUT": "1", "ID_INPUT_TOUCHPAD": "1"}
@@ -42,6 +45,10 @@ class Seats:
     """The computer's synthetic input devices."""
 
     testbed: Any
+
+    @property
+    def listing(self) -> Path:
+        return Path(self.testbed.get_root_dir(), "sys/class/input")
 
     def plug(
         self,
@@ -85,13 +92,18 @@ class Seats:
     def unplug(self, path: str) -> None:
         self.testbed.uevent(path, "remove")
         self.testbed.remove_device(str(Path(path).parent))
+        # Unlike the kernel, umockdev removes it along with the last device.
+        self.listing.mkdir(exist_ok=True)
 
 
 @pytest.fixture
 def seats() -> Seats:
     testbed = MOCK.Testbed.new()
+    TESTBEDS.append(testbed)
     assert MOCK.in_mock_environment(), "umockdev is not preloaded"
-    return Seats(testbed)
+    seats = Seats(testbed)
+    seats.listing.mkdir(parents=True)
+    return seats
 
 
 def follow(seat: str = "seat0") -> SeatDevices:
@@ -117,6 +129,12 @@ def test_lists_only_the_seats_devices(seats: Seats) -> None:
     assert changes(devices) == []
     assert changes(follow("seat1")) == [joined(3)]
     assert changes(follow("seat2")) == []
+
+
+def test_devices_that_cannot_be_listed_are_unavailable(seats: Seats) -> None:
+    # R-ACTIVITY-5
+    seats.listing.rmdir()
+    assert isinstance(SeatDevices.open("seat0"), Unavailable)
 
 
 def test_device_that_udev_has_not_set_up_is_unavailable(seats: Seats) -> None:

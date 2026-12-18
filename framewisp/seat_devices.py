@@ -33,13 +33,14 @@ def _codes(*ranges: range) -> int:
 # joystick, gamepad and BTN_TRIGGER_HAPPY buttons.
 _KEYS = _codes(range(1, 0x100), range(0x160, 0x220), range(0x230, 0x2C0))
 _GAME_BUTTONS = _codes(range(0x120, 0x140), range(0x2C0, 0x2E8))
-_BTN_TOOL_PEN = 1 << 0x140
+# BTN_TOOL_PEN to BTN_TOOL_AIRBRUSH, including the eraser.
+_PENS = _codes(range(0x140, 0x145))
 _BTN_TOUCH = 1 << 0x14A
 
 # sysfs prints capabilities as hexadecimal C longs, highest first.
 _LONG_BITS = 8 * struct.calcsize("l")
 
-_WATCH_FAILED = Unavailable("Changes to the seat's input devices could not be read.")
+_WATCH_FAILED = Unavailable("The seat's input devices could not be followed.")
 _INSPECT_FAILED = Unavailable("An input device could not be inspected.")
 _TOUCH_UNSEEN = Unavailable(
     "The seat has a touch device that does not report when it is touched."
@@ -94,7 +95,7 @@ def classify(properties: Mapping[str, str], keys: int) -> Kind | None:
     }
     # udev also tags the buttons, rings and dials beside a tablet's surface as a
     # tablet. They declare neither a pen nor touch.
-    pen = "TABLET" in tags and keys & (_BTN_TOOL_PEN | _BTN_TOUCH)
+    pen = "TABLET" in tags and keys & (_PENS | _BTN_TOUCH)
     if pen or tags & {"TOUCHPAD", "TOUCHSCREEN"}:
         # Without BTN_TOUCH, a still finger or pen would look idle.
         return "pointer" if keys & _BTN_TOUCH else "unsupported touch"
@@ -108,7 +109,8 @@ def classify(properties: Mapping[str, str], keys: int) -> Kind | None:
     ):
         # A game controller. udev also tags some keyboards and key remappers'
         # virtual devices as joysticks. libinput tells them apart the same way,
-        # so desktops ignore the devices left out here.
+        # so desktops ignore the devices left out here. Its other rule, for 4
+        # well-known keys, is also udev's, which then omits the joystick tag.
         return None
     return "keys" if tags & {"KEY", "KEYBOARD", "TABLET", "JOYSTICK"} else None
 
@@ -144,8 +146,8 @@ class SeatDevices:
     def open(cls, seat: str) -> "SeatDevices | Unavailable":
         """Follow the devices of a seat, as logind names it.
 
-        While udev is still setting up any input device, the first `read`
-        returns `Unavailable`, so try again shortly.
+        While any input device is being plugged in or unplugged, this or the
+        first `read` can return `Unavailable`, so try again shortly.
         """
         if not seat:
             return Unavailable("The login session has no seat.")
@@ -156,11 +158,10 @@ class SeatDevices:
             monitor.filter_by("input")
             monitor.start()
             devices = cls(seat, monitor)
-            # pyudev hides errors while listing, such as having no file
-            # descriptors left.
-            for device in context.list_devices(subsystem="input"):
-                devices._apply(device)
-        except (OSError, ValueError):
+            # pyudev's own listing hides errors.
+            for path in Path("/sys/class/input").iterdir():
+                devices._apply(udev.Devices.from_name(context, "input", path.name))
+        except (OSError, ValueError, udev.DeviceNotFoundError):
             return _WATCH_FAILED
         return devices
 
