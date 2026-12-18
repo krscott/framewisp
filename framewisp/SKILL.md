@@ -684,7 +684,9 @@ Screenshots and streams keep working. Do not retry blindly: the user may have
 changed the desktop, so take a new screenshot before choosing the next action,
 and check the effect of earlier actions before repeating any. While actions are
 suspended, tell the user what you were about to do and wait for them to say they
-resumed; do not probe by repeating actions.
+resumed; do not probe by repeating actions. When `action_state` is
+`resuming`, the user already resumed them: wait a few seconds and take a new
+screenshot before acting, without asking the user to resume again.
 
 If a click lands at the previous pointer position, stop sending input and
 ask whether the user started the share with `--low-latency`. This shortens

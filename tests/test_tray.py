@@ -17,6 +17,7 @@ from PIL import Image
 from test_attach import input_without_bus, request, stub_portal
 
 from framewisp.desktop import stop_sharing
+from framewisp.physical_input import InputSample
 from framewisp.portal import dispatch_events
 from framewisp.takeover import ActionGate
 from framewisp.tray import (
@@ -26,6 +27,7 @@ from framewisp.tray import (
     MENU_PATH,
     RESUME,
     STATE,
+    STATES,
     STOP,
     SUSPEND,
     WATCHER,
@@ -235,6 +237,30 @@ def title(bus: Gio.DBusConnection, destination: str) -> str:
     )
 
 
+class HeldKey:
+    """A physical input source that sees a key held from the start."""
+
+    def read(self) -> InputSample:
+        return InputSample(time.monotonic(), False, True)
+
+
+# R-ATTACH-11, R-ATTACH-12, R-TAKEOVER-12
+def test_indicator_offers_to_suspend_a_resumption(
+    buses: tuple[Gio.DBusConnection, Gio.DBusConnection],
+) -> None:
+    item_bus, _client = buses
+    gate = ActionGate(physical_input=HeldKey())
+    gate.resume()
+    assert gate.state() == "resuming"
+    indicator = SharingIndicator(item_bus, Event(), gate)
+    try:
+        assert indicator.items[STATE]["label"].unpack() == STATES["resuming"]
+        assert indicator.items[SUSPEND]["visible"].unpack()
+        assert not indicator.items[RESUME]["visible"].unpack()
+    finally:
+        indicator.close()
+
+
 # R-ATTACH-11, R-ATTACH-12, R-TAKEOVER-4
 def test_menu_suspends_and_resumes_actions(
     buses: tuple[Gio.DBusConnection, Gio.DBusConnection],
@@ -308,13 +334,16 @@ def test_each_action_state_has_its_own_icon() -> None:
         )
         for state, pixmap in icon_pixmaps().items()
     }
-    assert len({image.tobytes() for image in images.values()}) == 3
+    assert len({image.tobytes() for image in images.values()}) == 4
     # Enabled shows the plain logo; paused adds an amber badge with dark
-    # pause bars, and suspended a red badge with a white bar.
+    # pause bars, suspended a red badge with a white bar, and resuming a blue
+    # badge with white dots.
     assert images["paused"].getpixel((24, 19)) == (245, 166, 35, 255)
     assert images["paused"].getpixel((21, 24)) == (21, 25, 50, 255)
     assert images["suspended"].getpixel((24, 19)) == (208, 49, 45, 255)
     assert images["suspended"].getpixel((21, 24)) == (255, 255, 255, 255)
+    assert images["resuming"].getpixel((24, 19)) == (51, 102, 204, 255)
+    assert images["resuming"].getpixel((24, 24)) == (255, 255, 255, 255)
 
 
 def test_no_host_diagnostic(
