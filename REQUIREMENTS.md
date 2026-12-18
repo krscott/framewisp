@@ -559,11 +559,11 @@ investigate or ask; never invent a rationale.
   Framewisp places the share's runner as it places processes for activity
   reports (R-ACTIVITY-1), except that the runner's own login session counts
   unless it has neither a seat nor a graphical desktop, as for an ssh login.
-  When it cannot place the runner, the share still starts, the terminal says
-  that locking will not stop it, and preparing to sleep still stops it, as
-  does losing the system bus. When the system bus or logind is unavailable, the
-  share still starts and the terminal says that neither locking nor sleeping
-  will stop it. A login session also counts as locked while COSMIC's locker has
+  When logind runs but cannot place the runner, the share still starts, the
+  terminal says that locking will not stop it, and preparing to sleep still
+  stops it, as does losing the system bus. When the system bus or logind is
+  unavailable, the share still starts and the terminal says that neither
+  locking nor sleeping will stop it. A login session also counts as locked while COSMIC's locker has
   its lock file in the runtime directory.
 
   Rationale: The user expects locking, switching users, logging out or sleeping

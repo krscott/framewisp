@@ -191,8 +191,8 @@ class LoginSessionWatch:
 class Unwatched:
     """The share cannot watch its login session, and why.
 
-    `sleep` still ends the share when the computer prepares to sleep; it is
-    None without a system bus or logind.
+    `sleep` still ends the share when the computer prepares to sleep or the
+    system bus drops; it is None without a system bus or logind.
     """
 
     reason: str
