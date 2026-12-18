@@ -789,8 +789,8 @@ only to eligible processes.
 - **R-ACTIVITY-6** [test] framewisp reads input from a Linux input device only
   after opening it and then checking that it is still the device found and still
   at the seat. It stops reading a device once udev announces that it left the
-  seat. Unplugging a device, or a device leaving the seat, does not make physical
-  input unavailable while the seat has others.
+  seat. Unplugging a device it reads, or that device leaving the seat, does not
+  make physical input unavailable while the seat has others.
 
   Rationale: Another device, perhaps at someone else's seat, can take over an
   unplugged device's name before framewisp opens it. Keyboards and mice come and

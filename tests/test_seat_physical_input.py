@@ -431,6 +431,7 @@ def test_never_uses_a_device_that_took_over_the_number(computer: Computer) -> No
     # R-ACTIVITY-6
     computer.plug(1)
     with start() as source:
+        observe(source)
         mouse = computer.plug(2, MOUSE)
         others: list[Input] = []
 
@@ -452,6 +453,7 @@ def test_never_uses_a_device_that_left_the_seat(computer: Computer) -> None:
     # R-ACTIVITY-6
     computer.plug(1)
     with start() as source:
+        observe(source)
         mouse = computer.plug(2, MOUSE)
         computer.after_open = lambda: computer.reassign(mouse, "seat1")
         assert observe(source) == (False, False)
@@ -485,6 +487,7 @@ def test_ignores_a_device_unplugged_before_it_is_opened(computer: Computer) -> N
     # R-ACTIVITY-6
     computer.plug(1)
     with start() as source:
+        observe(source)
         mouse = computer.plug(2, MOUSE)
         computer.before_open = lambda: computer.unplug(mouse)
         assert observe(source) == (False, False)
