@@ -7,6 +7,7 @@ from devices the server marks with the "XTEST Device" property, so it never
 counts. Xwayland sees only input sent to its own clients, so it is refused.
 """
 
+import select
 import struct
 import time
 from collections.abc import Iterator
@@ -16,6 +17,7 @@ from Xlib import X
 from Xlib import display as xdisplay
 from Xlib import error as xerror
 from Xlib.ext import ge, xinput
+from Xlib.protocol import request as xrequest
 from Xlib.protocol import rq
 
 from framewisp.physical_input import (
@@ -37,6 +39,10 @@ from framewisp.physical_input import (
 
 # Raw touch events need XInput 2.2; raw events carry their source since 2.1.
 XI_VERSION = (2, 2)
+# Seconds that `open`, once connected, or one `read` may wait for the X server in
+# total. Callers hold up the user's controls meanwhile, but a server that is only
+# slow, such as while it probes a new monitor, must not end observation.
+ANSWER_TIMEOUT = 1.0
 
 _DEVICE_CHANGED = 1
 _HIERARCHY_CHANGED = 11
@@ -156,13 +162,53 @@ class _QueryDeviceState(rq.ReplyRequest):  # type: ignore[misc]
     )
 
 
+# The public Display wraps its connection, leaving no way to bound its waits.
+class _Connection(
+    xdisplay._BaseDisplay  # type: ignore[misc]  # pyright: ignore[reportPrivateUsage]
+):
+    """An X connection that never waits for the server past a deadline.
+
+    It is for one thread at a time, and every request that has a reply must be
+    awaited before the next one.
+    """
+
+    def __init__(self, name: str | None) -> None:
+        self.allow_wait()
+        super().__init__(name)
+        self.add_extension_event(ge.GenericEventCode, ge.GenericEvent)
+
+    def allow_wait(self) -> None:
+        """Let the requests from now on wait ANSWER_TIMEOUT seconds in total."""
+        self._deadline = time.monotonic() + ANSWER_TIMEOUT
+
+    def send_and_recv(
+        self,
+        flush: bool = False,
+        event: bool = False,
+        request: int | None = None,
+        recv: bool = False,
+    ) -> None:
+        # python-xlib does all its I/O here. It would wait for a reply without a
+        # limit, but `recv` makes it only send and receive what it can at once.
+        # It wants send_recv_lock held, and releases it.
+        super().send_and_recv(flush=flush, event=event, request=request, recv=True)
+        while request is not None and self.sent_requests:
+            unsent = [self.socket] if self.data_send else []
+            remaining = max(0.0, self._deadline - time.monotonic())
+            readable, writable, _ = select.select([self.socket], unsent, [], remaining)
+            if not (readable or writable):
+                raise TimeoutError(
+                    f"The X server did not answer within {ANSWER_TIMEOUT:g} s."
+                )
+            self.send_recv_lock.acquire()
+            super().send_and_recv(request=request, recv=True)
+
+
 def _device_held(
-    display: xdisplay.Display, opcode: int, device_id: int
+    connection: _Connection, opcode: int, device_id: int
 ) -> frozenset[tuple[Pressable, int]]:
     """Return the keys and buttons a device holds; raise XError if it is gone."""
-    state = _QueryDeviceState(
-        display=display.display, opcode=opcode, deviceid=device_id
-    )
+    state = _QueryDeviceState(display=connection, opcode=opcode, deviceid=device_id)
     return decode_device_state(state.state, int(state.classes))
 
 
@@ -187,20 +233,20 @@ class XorgPhysicalInput:
     `Unavailable`; open a new instance to observe again.
     """
 
-    def __init__(self, display: xdisplay.Display, opcode: int) -> None:
-        self._display = display
+    def __init__(self, connection: _Connection, opcode: int) -> None:
+        self._connection = connection
         self._opcode = opcode
         # python-xlib raises once the connection is lost; event loops still
         # need the descriptor to unregister it.
-        self._fileno = int(display.fileno())
-        self._xtest = int(display.intern_atom("XTEST Device"))
-        screen = display.screen()
+        self._fileno = int(connection.fileno())
+        self._xtest = int(connection.get_atom("XTEST Device"))
+        screen = connection.info.roots[connection.default_screen]
         self._root = screen.root
         self._tracker = PhysicalInputTracker(
             int(screen.width_in_pixels), int(screen.height_in_pixels)
         )
         self._lost: Unavailable | None = None
-        display.set_error_handler(self._failed)
+        connection.set_error_handler(self._failed)
 
     @classmethod
     def open(cls, name: str | None = None) -> "XorgPhysicalInput | Unavailable":
@@ -210,26 +256,21 @@ class XorgPhysicalInput:
         before it counts once it moves or ends.
         """
         try:
-            display = xdisplay.Display(name)
+            connection = _Connection(name)
         except (xerror.DisplayError, xerror.ConnectionClosedError, OSError) as error:
             return Unavailable(f"Could not connect to the X display: {error}")
         try:
-            opcode = _xinput_opcode(display)
+            opcode = _xinput_opcode(connection)
             if isinstance(opcode, Unavailable):
-                _close(display)
+                _close(connection)
                 return opcode
-            # Parse XInput's generic events here: python-xlib decodes device
-            # change events with the wrong layout.
-            parsed = getattr(display.display, "ge_event_data", {})
-            for key in [key for key in parsed if key[0] == opcode]:
-                del parsed[key]
-            source = cls(display, opcode)
+            source = cls(connection, opcode)
             source._start()
         except (xerror.XError, xerror.ConnectionClosedError, OSError) as error:
-            _close(display)
+            _close(connection)
             return Unavailable(f"Could not observe X input devices: {error}")
         if source._lost is not None:
-            _close(display)
+            _close(connection)
             return source._lost
         return source
 
@@ -237,7 +278,7 @@ class XorgPhysicalInput:
         return self._fileno
 
     def close(self) -> None:
-        _close(self._display)
+        _close(self._connection)
 
     def __enter__(self) -> "XorgPhysicalInput":
         return self
@@ -248,15 +289,19 @@ class XorgPhysicalInput:
     def read(self) -> InputSample | Unavailable:
         """Apply all input the X server handled before this call.
 
-        Waits for one round trip to the X server.
+        Waits for the X server to answer, at most ANSWER_TIMEOUT seconds in
+        total. A server that takes longer cannot vouch that the user is idle,
+        so coverage is then lost.
         """
         if self._lost is not None:
             return self._lost
         active = False
         try:
-            self._display.sync()
-            while self._display.pending_events():
-                for change in self._changes(self._display.next_event()):
+            self._connection.allow_wait()
+            # Any reply follows the events of all input handled before it.
+            xrequest.GetInputFocus(display=self._connection)
+            while self._connection.pending_events():
+                for change in self._changes(self._connection.next_event()):
                     active |= self._tracker.apply(change)
         except (xerror.ConnectionClosedError, OSError) as error:
             self._lost = Unavailable(f"Lost the X display connection: {error}")
@@ -271,7 +316,7 @@ class XorgPhysicalInput:
 
     def _start(self) -> None:
         xinput.XISelectEvents(
-            display=self._display.display,
+            display=self._connection,
             opcode=self._opcode,
             window=self._root,
             masks=[(xinput.AllDevices, _EVENT_MASK)],
@@ -280,7 +325,7 @@ class XorgPhysicalInput:
         # Devices are listed after selecting their events, so input between
         # the two is replayed onto the listed state rather than lost.
         reply = xinput.XIQueryDevice(
-            display=self._display.display,
+            display=self._connection,
             opcode=self._opcode,
             deviceid=xinput.AllDevices,
         )
@@ -295,20 +340,20 @@ class XorgPhysicalInput:
             info = self._describe(device_id)
             if info is None:
                 return DeviceRemoved(device_id)
-            held = _device_held(self._display, self._opcode, device_id)
+            held = _device_held(self._connection, self._opcode, device_id)
         except xerror.XError:
             return DeviceRemoved(device_id)
         return DeviceAdded(device_id, info, held)
 
     def _describe(self, device_id: int) -> Device | None:
         reply = xinput.XIQueryDevice(
-            display=self._display.display, opcode=self._opcode, deviceid=device_id
+            display=self._connection, opcode=self._opcode, deviceid=device_id
         )
         infos = [info for info in reply.devices if info.use in _SLAVES]
         if not infos:
             return None
         injected = xinput.XIGetProperty(
-            display=self._display.display,
+            display=self._connection,
             opcode=self._opcode,
             deviceid=device_id,
             property=self._xtest,
@@ -347,20 +392,25 @@ class XorgPhysicalInput:
                 yield decoded
 
 
-def _xinput_opcode(display: xdisplay.Display) -> int | Unavailable:
+def _extension(connection: _Connection, name: str) -> int | None:
+    """Return an extension's major opcode, or None if the server lacks it."""
+    info = xrequest.QueryExtension(display=connection, name=name)
+    return int(info.major_opcode) if info.present else None
+
+
+def _xinput_opcode(connection: _Connection) -> int | Unavailable:
     """Return XInput's opcode, or why this display cannot report physical input."""
     xwayland = Unavailable(
         "This X display is Xwayland, which sees only input sent to X apps. "
         "Physical input cannot be observed there."
     )
-    if display.query_extension("XWAYLAND") is not None:
+    if _extension(connection, "XWAYLAND") is not None:
         return xwayland
-    info = display.query_extension("XInputExtension")
-    if info is None:
+    opcode = _extension(connection, "XInputExtension")
+    if opcode is None:
         return Unavailable("The X server lacks the XInput extension.")
-    opcode = int(info.major_opcode)
     version = xinput.XIQueryVersion(
-        display=display.display,
+        display=connection,
         opcode=opcode,
         major_version=XI_VERSION[0],
         minor_version=XI_VERSION[1],
@@ -372,7 +422,7 @@ def _xinput_opcode(display: xdisplay.Display) -> int | Unavailable:
             f"{XI_VERSION[0]}.{XI_VERSION[1]}."
         )
     devices = xinput.XIQueryDevice(
-        display=display.display, opcode=opcode, deviceid=xinput.AllDevices
+        display=connection, opcode=opcode, deviceid=xinput.AllDevices
     ).devices
     # Xwayland without the extension still names its devices this way.
     if any(str(device.name).startswith("xwayland-") for device in devices):
@@ -380,8 +430,8 @@ def _xinput_opcode(display: xdisplay.Display) -> int | Unavailable:
     return opcode
 
 
-def _close(display: xdisplay.Display) -> None:
+def _close(connection: _Connection) -> None:
     try:
-        display.close()
+        connection.close()
     except (xerror.ConnectionClosedError, OSError):
         pass

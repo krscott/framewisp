@@ -17,6 +17,10 @@ copy of each event from the device that produced it and reads which keys and
 buttons each device already holds. It ignores devices with the server's
 `XTEST Device` property, which carry the portal's actions on GNOME Xorg.
 
+Each read waits for the X server to answer, so it covers all input handled
+before it. If the server takes longer than 1 second, physical input becomes
+unavailable (R-TAKEOVER-10).
+
 ## Limitations
 
 - Input from XTEST devices is ignored, including xdotool, remote-control
@@ -32,5 +36,7 @@ buttons each device already holds. It ignores devices with the server's
   as pen pressure, do not count.
 - A device the server cannot describe counts as physical, so takeovers may
   start from it but its input is never missed.
+- An X server that stalls for over 1 second, then recovers, still ends
+  observation.
 - Xwayland and other displays without XInput 2.2 report physical input as
   unavailable.

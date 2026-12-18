@@ -137,7 +137,8 @@ class PhysicalInputSource(Protocol):
     """Physical input on a desktop, such as `XorgPhysicalInput`.
 
     `read` returns a sample covering all input since the previous call, or
-    Unavailable once input cannot be observed.
+    Unavailable once input cannot be observed. It waits only for a bounded time,
+    as `ActionGate` calls it with its lock held, which delays the user's controls.
     """
 
     def read(self) -> InputSample | Unavailable: ...
