@@ -110,8 +110,8 @@ shell.
 _Avoid_: session (for a login session), user session
 
 **Action state**:
-Whether an **attached session** may send **actions** now: enabled, paused or
-suspended. Viewing continues in every action state, and none ends the
+Whether an **attached session** may send **actions** now: enabled, paused,
+suspended or resuming. Viewing continues in every action state, and none ends the
 **desktop share** as a stop does.
 
 **Takeover**:
@@ -123,13 +123,17 @@ The **action state** after a **takeover**, which ends once **physical input**
 stops for a while.
 
 **Suspension**:
-The **action state** that only the user's explicit resume ends, once the
-**physical input** that came with the resume is reported and nothing is held.
+The **action state** that only the user's explicit resume ends.
 _Avoid_: pause (for a suspension), stop
+
+**Resumption**:
+The **action state** after the user's explicit resume, until **physical input**
+stops for a while, when the attached session observes physical input.
+_Avoid_: suspension (for a resumption)
 
 **Blocked action**:
 An **action** that an **attached session** refuses or cancels because actions
-are paused or suspended, or have been since it was requested.
+are not enabled, or have not been at some point since it was requested.
 _Avoid_: interrupted action
 
 ### Input and batches

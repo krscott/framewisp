@@ -125,7 +125,10 @@ class ActivityReporter:
         return report
 
     @property
-    def settled(self) -> bool:
-        """Whether every input read so far is reported and nothing is held."""
-        state = self._state
-        return isinstance(state, Quiet) or (state.due is None and not state.held)
+    def quiet(self) -> bool:
+        """Whether the next input is reported at once, as of the latest advance.
+
+        Then every input read so far is reported, nothing is held, and no
+        report came in the last QUIET seconds.
+        """
+        return isinstance(self._state, Quiet)

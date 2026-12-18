@@ -370,8 +370,8 @@ screenshots. Clicks and desktop screenshots have a 15-second socket timeout.
 On a session failure, catch `framewisp.errors.SessionError`. A failed click
 may already have reached the app, so avoid automatically retrying it. When an
 attached session blocks an action, its `blocked` attribute gives the
-`action_state` and `retry_after` seconds, or `None` when only the user can
-resume actions.
+`action_state` and `retry_after` seconds, or `None` when it depends on the
+user.
 
 See the [click latency benchmark](docs/input-latency.md#click-to-visible-change)
 to compare the client with separate CLI invocations.

@@ -2374,7 +2374,7 @@ def test_terminal_resumes_only_on_a_lone_enter_after_a_quiet_delay() -> None:
     gate = ActionGate(lambda: now)
     master, slave = pty.openpty()
 
-    def press(typed: bytes, at: float) -> ActionStateName | None:
+    def press(typed: bytes, at: float) -> ActionStateName:
         nonlocal now
         now = at
         if typed:
@@ -2382,10 +2382,8 @@ def test_terminal_resumes_only_on_a_lone_enter_after_a_quiet_delay() -> None:
             wait_readable(slave)
             # Let the terminal deliver every line of a burst.
             time.sleep(0.02)
-        state = gate.state()
-        # Without a physical input source, actions start and resume at once.
-        assert state is not None
-        control.poll(state)
+        control.poll(gate.state())
+        # Without a physical input source, actions resume at once.
         return gate.state()
 
     try:
@@ -2441,7 +2439,7 @@ def test_terminal_enter_suspends_a_pending_resume() -> None:
         # The indicator resumes while a key is held.
         held = active = True
         gate.resume()
-        assert gate.state() is None
+        assert gate.state() == "resuming"
         os.write(master, b"\n")
         wait_readable(slave)
         control.poll(gate.state())
@@ -2449,8 +2447,8 @@ def test_terminal_enter_suspends_a_pending_resume() -> None:
         now = 110.125
         held, active = False, True
         assert gate.state() == "suspended"
-        # The release's report does not resume actions.
-        now = 110.25
+        # Nor does the quiet second after the release's report.
+        now = 120.0
         assert gate.state() == "suspended"
     finally:
         os.close(master)
@@ -3201,7 +3199,8 @@ def physical(tmp_path: Path, kind: str) -> None:
     (tmp_path / "physical.tmp").replace(tmp_path / "physical")
 
 
-# R-TAKEOVER-1, R-TAKEOVER-5, R-TAKEOVER-12
+# R-ATTACH-12, R-TAKEOVER-1, R-TAKEOVER-5, R-TAKEOVER-6, R-TAKEOVER-7,
+# R-TAKEOVER-12
 @pytest.mark.parametrize("runner", ["physical-input"], indirect=True)
 def test_activity_reports_start_and_pause_attached_actions(
     tmp_path: Path, runner: subprocess.Popen[str]
@@ -3209,19 +3208,25 @@ def test_activity_reports_start_and_pause_attached_actions(
     physical(tmp_path, "press")
     (tmp_path / "approve").touch()
     assert runner.stdout is not None
-    output = read_terminal(runner.stdout.fileno(), b"Attached:")
+    output = read_terminal(runner.stdout.fileno(), b"Actions resuming")
     deadline = time.monotonic() + 5
     while (tmp_path / "physical").exists():
         assert time.monotonic() < deadline, "Timed out waiting for the held key"
         time.sleep(0.01)
-    # Actions do not start while a key held at the start is unreported.
+    # Actions do not start while a key held at the start is unreported, and
+    # the agent is not told to ask for another resume.
     moving = framewisp_command(tmp_path, "move", "5", "5")
     _, stderr = moving.communicate(timeout=5)
     assert moving.returncode == 1
     assert "This move action was not sent." in stderr
+    assert "do not ask the user to resume them again" in stderr
+    assert Client(tmp_path / "session").screenshot(tmp_path / "resuming.png")
     physical(tmp_path, "release")
+    released = time.monotonic()
     output += read_terminal(runner.stdout.fileno(), b"Actions enabled")
-    assert b"suspended" not in output and b"paused" not in output
+    # A quiet second follows the release's report.
+    assert time.monotonic() - released >= 1
+    assert b"Actions suspended" not in output and b"paused" not in output
     # The release that started actions is not a takeover.
     moving = framewisp_command(tmp_path, "move", "6", "6")
     _, stderr = moving.communicate(timeout=5)
