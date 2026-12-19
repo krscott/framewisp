@@ -34,6 +34,7 @@ from framewisp.activity_access import (
     TIMEOUT,
     Away,
     Ineligible,
+    LoginSession,
     away,
     get_all,
     place,
@@ -56,10 +57,10 @@ LOCK_FILE_INTERVAL = 250
 
 @dataclass(frozen=True)
 class WatchedSession:
-    """The login session a watch follows: its logind object path and the file
-    COSMIC's locker keeps while it locks or is locked."""
+    """The login session a watch follows, as it was when the watch started, and
+    the file COSMIC's locker keeps while it locks or is locked."""
 
-    path: str
+    login: LoginSession
     lock_file: Path
 
 
@@ -85,7 +86,7 @@ class LoginSessionWatch:
         ]  # fmt: skip
         self.timers: list[int] = []
         if session is not None:
-            path = session.path
+            path = session.login.path
             self.subscriptions += [
                 bus.signal_subscribe(
                     LOGIND, SESSION, "Lock", path, None, Gio.DBusSignalFlags.NONE,
@@ -247,9 +248,7 @@ def watch_login_session(
             bus,
             "the terminal's login session, such as an ssh login, has no desktop",
         )
-    session = WatchedSession(
-        login.path, runtime_dir / f"cosmic-greeter-{login.id}.lock"
-    )
+    session = WatchedSession(login, runtime_dir / f"cosmic-greeter-{login.id}.lock")
     watch = LoginSessionWatch(stop, bus, session)
     # The bus registers the watch's subscriptions before it routes this later
     # call to logind, so no change after the read goes unnoticed.
@@ -322,7 +321,7 @@ def _away_now(
     """Return why the user is away from `session` or it cannot be checked, or
     None while present. Block until logind answers or TIMEOUT passes."""
     try:
-        reason = _check(get_all(bus, session.path, SESSION), messages)
+        reason = _check(get_all(bus, session.login.path, SESSION), messages)
     except GLib.Error as error:
         return f"Cannot check your login session for locks: {error.message}"
     if reason is None and session.lock_file.exists():

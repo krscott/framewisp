@@ -16,6 +16,7 @@ from gi.repository import Gio, GLib
 from PIL import Image
 from test_attach import input_without_bus, request, stub_portal
 
+from framewisp.activity import ActivityReporter
 from framewisp.desktop import stop_sharing
 from framewisp.physical_input import InputSample
 from framewisp.portal import dispatch_events
@@ -249,7 +250,8 @@ def test_indicator_offers_to_suspend_a_resumption(
     buses: tuple[Gio.DBusConnection, Gio.DBusConnection],
 ) -> None:
     item_bus, _client = buses
-    gate = ActionGate(physical_input=HeldKey())
+    gate = ActionGate()
+    gate.start_observing(ActivityReporter(HeldKey()))
     gate.resume()
     assert gate.state() == "resuming"
     indicator = SharingIndicator(item_bus, Event(), gate)

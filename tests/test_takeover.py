@@ -3,10 +3,11 @@
 import json
 import math
 from dataclasses import asdict
+from threading import Event, Thread
 
 import pytest
 
-from framewisp.activity import QUIET
+from framewisp.activity import QUIET, ActivityReporter, Report, ReportSample
 from framewisp.physical_input import InputSample, Unavailable
 from framewisp.takeover import (
     ActionGate,
@@ -314,7 +315,8 @@ class Source:
 def enabled(clock: Clock, source: Source) -> ActionGate:
     """A gate whose share started a quiet second ago, as the attached runner
     starts it."""
-    gate = ActionGate(clock, source)
+    gate = ActionGate(clock)
+    gate.start_observing(ActivityReporter(source))
     gate.resume()
     clock.now += QUIET
     assert gate.state() == "enabled"
@@ -325,7 +327,8 @@ def test_actions_start_a_quiet_second_after_the_share_starts() -> None:
     # R-TAKEOVER-6, R-TAKEOVER-12
     clock = Clock()
     source = Source(clock)
-    gate = ActionGate(clock, source)
+    gate = ActionGate(clock)
+    gate.start_observing(ActivityReporter(source))
     early = gate.admit()
     assert gate.state() == "suspended"
     gate.resume()
@@ -347,7 +350,8 @@ def test_a_key_held_at_the_start_waits_for_its_release_and_a_quiet_second(
     # R-TAKEOVER-12
     clock = Clock()
     source = Source(clock, held=True)
-    gate = ActionGate(clock, source)
+    gate = ActionGate(clock)
+    gate.start_observing(ActivityReporter(source))
     gate.resume()
     assert gate.state() == "resuming"
     clock.now = 102.125
@@ -501,7 +505,8 @@ def test_unavailable_source_suspends_actions_for_good(start: str) -> None:
     if start == "enabled":
         gate = enabled(clock, source)
     else:
-        gate = ActionGate(clock, source)
+        gate = ActionGate(clock)
+        gate.start_observing(ActivityReporter(source))
         if start == "resuming":
             gate.resume()
     assert gate.state() == start
@@ -512,3 +517,184 @@ def test_unavailable_source_suspends_actions_for_good(start: str) -> None:
     gate.resume()
     clock.now += 10
     assert gate.state() == "suspended"
+
+
+class CoalescedInput:
+    """Simulated activity reports that reach the gate already coalesced. A
+    sample has the reports sent since the previous read."""
+
+    def __init__(self, clock: Clock) -> None:
+        self.clock = clock
+        self.sent: list[Report] = []
+        self.latest: Report | None = None
+        self.unavailable: str | None = None
+        # How long a read takes to return after its sample.
+        self.stall = 0.0
+
+    def report(self, at: float, *, held: bool) -> None:
+        self.latest = Report(at, held)
+        self.sent.append(self.latest)
+
+    def read(self) -> ReportSample | Unavailable:
+        if self.unavailable is not None:
+            return Unavailable(self.unavailable)
+        now, latest = self.clock.now, self.latest
+        reports, self.sent = tuple(self.sent), []
+        quiet = latest is None or not latest.held and now >= latest.at + 1
+        self.clock.now += self.stall
+        return ReportSample(now, reports, quiet)
+
+
+def enabled_by_reports(clock: Clock, source: CoalescedInput) -> ActionGate:
+    """A gate whose share started a quiet second ago."""
+    gate = ActionGate(clock)
+    gate.start_observing(source)
+    assert gate.state() == "suspended"
+    gate.resume()
+    clock.now += 1
+    assert gate.state() == "enabled"
+    return gate
+
+
+@pytest.mark.parametrize("together", [True, False])
+@pytest.mark.parametrize("read_after", [0.0, 0.125])
+def test_coalesced_reports_are_not_delayed_again(
+    read_after: float, together: bool
+) -> None:
+    # R-TAKEOVER-2, R-TAKEOVER-8
+    clock = Clock()
+    source = CoalescedInput(clock)
+    gate = enabled_by_reports(clock, source)
+    start = clock.now
+    source.report(start, held=True)
+    if not together:
+        assert gate.admit()() == Blocked("paused", None)
+    # A release at 0.10 is reported at 0.25. Coalesced again, it would count
+    # as held until 0.50.
+    source.report(start + 0.25, held=False)
+    clock.now = start + 0.25 + read_after
+    assert gate.admit()() == Blocked("paused", 5.0 - read_after)
+    clock.now = start + 5.25
+    assert gate.admit()() is None
+
+
+def test_every_report_in_a_sample_counts() -> None:
+    # R-TAKEOVER-3
+    clock = Clock()
+    source = CoalescedInput(clock)
+    gate = enabled_by_reports(clock, source)
+    start = clock.now
+    for after in (0, 10, 20):
+        source.report(start + after, held=False)
+    clock.now = start + 30
+    assert gate.state() == "suspended"
+
+
+def test_a_resume_waits_for_the_report_source_to_be_quiet() -> None:
+    # R-TAKEOVER-12
+    clock = Clock()
+    source = CoalescedInput(clock)
+    gate = enabled_by_reports(clock, source)
+    gate.suspend()
+    start = clock.now
+    gate.resume()
+    source.report(start + 0.25, held=False)
+    for after in (0.25, 1.0, 1.25 - EPSILON):
+        clock.now = start + after
+        assert gate.admit()() == Blocked("resuming", None)
+    clock.now = start + 1.25
+    assert gate.admit()() is None
+    # A quiet source does not shorten a later resume's own quiet second.
+    gate.suspend()
+    gate.resume()
+    clock.now = start + 2.25 - EPSILON
+    assert gate.state() == "resuming"
+    clock.now = start + 2.25
+    assert gate.state() == "enabled"
+
+
+@pytest.mark.parametrize("start", ["suspended", "resuming", "enabled", "paused"])
+def test_losing_the_report_source_suspends_actions_for_good(start: str) -> None:
+    # R-TAKEOVER-10, R-TAKEOVER-13
+    clock = Clock()
+    source = CoalescedInput(clock)
+    if start in ("enabled", "paused"):
+        gate = enabled_by_reports(clock, source)
+        if start == "paused":
+            source.report(clock.now, held=False)
+    else:
+        gate = ActionGate(clock)
+        gate.start_observing(source)
+        if start == "resuming":
+            gate.resume()
+    assert gate.state() == start
+    check = gate.admit()
+    source.unavailable = "lost"
+    assert check() == Blocked("suspended", None)
+    assert gate.lost() == "lost"
+    # A source that recovers is not trusted again.
+    source.unavailable = None
+    gate.resume()
+    clock.now += 10
+    assert gate.state() == "suspended"
+
+
+def test_decisions_use_the_report_samples_time() -> None:
+    # R-TAKEOVER-2
+    clock = Clock()
+    source = CoalescedInput(clock)
+    gate = enabled_by_reports(clock, source)
+    start = clock.now
+    source.report(start, held=False)
+    assert gate.state() == "paused"
+    # The pause would have ended by the time this read returns, but a report
+    # may have come due after its sample.
+    clock.now, source.stall = start + 1, 4.0
+    assert gate.state() == "paused"
+    assert clock.now == start + 5
+    assert gate.state() == "enabled"
+
+
+def test_observing_blocks_actions_admitted_before_it() -> None:
+    # R-TAKEOVER-12: a client can connect while the user approves the share.
+    clock = Clock()
+    gate = ActionGate(clock)
+    early = gate.admit()
+    gate.start_observing(ActivityReporter(Source(clock)))
+    gate.resume()
+    clock.now += QUIET
+    assert gate.state() == "enabled"
+    assert early() == Blocked("enabled", 0.0)
+
+
+def test_stopping_observation_waits_for_a_read_and_ends_reading() -> None:
+    clock = Clock()
+    reading, finish = Event(), Event()
+
+    class Slow(Source):
+        reads = 0
+
+        def read(self) -> InputSample | Unavailable:
+            self.reads += 1
+            if self.reads > 1:
+                reading.set()
+                assert finish.wait(5)
+            return super().read()
+
+    source = Slow(clock)
+    gate = ActionGate(clock)
+    gate.start_observing(ActivityReporter(source))
+    gate.resume()
+    checking = Thread(target=gate.state, daemon=True)
+    stopping = Thread(target=gate.stop_observing, daemon=True)
+    checking.start()
+    assert reading.wait(5)
+    stopping.start()
+    stopping.join(timeout=0.1)
+    assert stopping.is_alive()
+    finish.set()
+    stopping.join(timeout=5)
+    assert not stopping.is_alive()
+    gate.resume()
+    assert gate.state() == "suspended"
+    assert source.reads == 2

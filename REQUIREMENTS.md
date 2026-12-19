@@ -489,10 +489,13 @@ investigate or ask; never invent a rationale.
   the desktop.
 
 - **R-ATTACH-5** [test] Before the user confirms, `attach` explains continuous
-  viewing and names `framewisp --stop-sharing` and Ctrl+C as ways to stop.
+  viewing and names `framewisp --stop-sharing` and Ctrl+C as ways to stop. On
+  GNOME on Xorg, it also explains that framewisp watches for physical input
+  (R-TAKEOVER-14) and that this does not replace the ways to stop.
 
   Rationale: The user needs to know how to end the desktop share before
-  granting it, whether or not a sharing indicator appears.
+  granting it, whether or not a sharing indicator appears, and must consent to
+  being watched.
 
 - **R-ATTACH-6** [manual: On each supported desktop, allow the sharing
   indicator if the desktop requires it, then run `attach`. Check that the
@@ -578,11 +581,6 @@ investigate or ask; never invent a rationale.
 
 ## Takeovers (TAKEOVER)
 
-TODO: No desktop share observes physical input yet, so tests give attached
-sessions simulated physical input and check the Xorg physical input detector on
-its own. Remove this note when an attached session receives activity reports
-from a detector and its tests cover each requirement.
-
 - **R-TAKEOVER-1** [test] Physical input while actions are enabled is a
   takeover, which pauses the attached session's actions or, under
   R-TAKEOVER-3, suspends them.
@@ -664,11 +662,14 @@ from a detector and its tests cover each requirement.
   jittery sensor is not the user taking back the desktop.
 
 - **R-TAKEOVER-10** [test] When framewisp cannot observe physical input,
-  including on Xwayland or after losing the X server connection, it reports
-  physical input as unavailable, never as idle.
+  including on Xwayland, after losing its connection to the X server or the
+  activity service, or when reading from either takes over 1 second, it reports
+  physical input as unavailable, never as idle. The same holds when the activity
+  service gives an invalid answer, or no current one within that second.
 
   Rationale: Xwayland sees only input sent to its own clients. Treating a
-  blind spot as idle would let actions run over the user.
+  blind spot as idle would let actions run over the user. Waiting longer for a
+  stalled server would also hold up the user's controls.
 
 - **R-TAKEOVER-11** [test] Observing physical input on an Xorg desktop passes on
   only whether input occurred and whether a key, button or touch is held. It
@@ -697,10 +698,28 @@ from a detector and its tests cover each requirement.
   Rationale: Without observation, the user's input would no longer pause
   actions (R-TAKEOVER-10), and the user may not notice.
 
+- **R-TAKEOVER-14** [test] An attached session observes physical input only on
+  GNOME on Xorg, only from the local X server on the virtual terminal of the
+  login session whose desktop it shares (R-ATTACH-13), only if that is a login
+  session of the user's that may receive activity reports (R-ACTIVITY-1), and
+  only from when the user approves the share until it ends. When it cannot, the
+  share still starts: before `Attached:`, the terminal says that physical input
+  will not pause actions, why, and how to suspend them. Teaching sessions never
+  observe physical input.
+
+  Rationale: `DISPLAY` can name another X server, such as a nested or forwarded
+  one. Watching it would reveal input the user did not agree to share, and
+  would miss input on the desktop that actions reach. A user who cannot rely on
+  pauses must learn it before an agent can act.
+
 ## Activity reports (ACTIVITY)
 
-TODO: Nothing sends activity reports yet, so tests check eligibility directly.
-Remove this note when a service sends them only to eligible processes.
+TODO: Nothing sends activity reports yet, so tests check eligibility directly,
+find and open synthetic input devices, feed simulated events to their detector
+and serve clients over socket pairs with simulated devices. Nothing yet notices
+when a connected client may no longer receive activity reports (R-ACTIVITY-1).
+Remove this note when a service observes a seat's devices and sends activity
+reports only to eligible processes.
 
 - **R-ACTIVITY-1** [test] Only a local process may receive activity reports,
   and only while it runs as the user of a login session that is a local,
@@ -718,6 +737,88 @@ Remove this note when a service sends them only to eligible processes.
   the user's own processes, even from a remote login, are not a boundary. A seat
   counts as locked only when its desktop reports that to logind, which some
   desktops, such as COSMIC, do not.
+
+- **R-ACTIVITY-2** [test] On a seat's Linux input devices, physical input is any
+  key or button press or release, turning a wheel, or pointer motion of 5 units
+  from one device within 250 ms. A unit is one count of relative motion, or
+  1/1920 of a device's width or 1/1080 of its height for absolute motion.
+  Touching a touchscreen or touchpad, or a tablet with a pen, counts as holding
+  a button. Keys and buttons already held when framewisp starts observing a
+  device count as held, until they are released or the device is removed. While a
+  device holds any, framewisp checks at each read which ones it still holds, and
+  any change counts as physical input.
+
+  Rationale: As on Xorg (R-TAKEOVER-9), a nudged desk or a jittery sensor is not
+  the user taking back the desktop, but a deliberate touch is. A program that
+  grabs a device, such as a key remapper, can hide a release, which would
+  otherwise block actions until the device is removed.
+
+- **R-ACTIVITY-3** [test] When framewisp fails to read a Linux input device it
+  observes, has none to read, or takes over 1 second to follow which devices the
+  seat has and read them all, it reports physical input as unavailable from then
+  on, never as idle. Input the kernel dropped counts as physical input, and
+  framewisp then reads again which keys and buttons are held.
+
+  Rationale: As on Xorg (R-TAKEOVER-10), treating a blind spot as idle would let
+  actions run over the user, and a missed release would block actions forever.
+  Waiting longer, such as for a device that never stops sending events, would
+  hold up the user's controls.
+
+- **R-ACTIVITY-4** [test] Observing Linux input devices passes on only whether
+  input occurred and whether a key or button is held, or that physical input is
+  unavailable and why. It never exposes or logs which device, keys or buttons
+  are used, where the pointer is, or past input.
+
+  Rationale: Activity reports need no more, and anything more would make
+  framewisp a keylogger for the whole seat.
+
+- **R-ACTIVITY-5** [test] The Linux input devices framewisp finds for a seat are
+  the keyboards, mice, touchpads, touchscreens, tablets and other devices with
+  keys that udev assigns to it, as they are plugged in, unplugged or assigned to
+  another seat. They include virtual devices, such as a key remapper's. Sensors
+  do not count, nor do game controllers, which have at least 2 controller buttons
+  and fewer than 10 keyboard keys. When framewisp cannot follow or inspect a
+  seat's devices, or the seat has a touch device or pen tablet that does not
+  report when it is touched, physical input is unavailable from then on, never
+  idle.
+
+  Rationale: Devices at another seat belong to someone else. A key remapper hides
+  the real keyboard's input, so only its virtual device shows typing. Playing
+  with a game controller is not taking back the desktop, and desktops that use
+  libinput ignore the same devices. A missed device or a still finger would
+  otherwise look idle (R-ACTIVITY-3).
+
+- **R-ACTIVITY-6** [test] framewisp reads input from a Linux input device only
+  after opening it and then checking that it is still the device found and still
+  at the seat. It stops reading a device once udev announces that it left the
+  seat. Unplugging a device it reads, or that device leaving the seat, does not
+  make physical input unavailable while the seat has others.
+
+  Rationale: Another device, perhaps at someone else's seat, can take over an
+  unplugged device's name before framewisp opens it. Keyboards and mice come and
+  go in normal use, which must not end observation.
+
+- **R-ACTIVITY-7** [test] The activity service has at most one client per seat,
+  an attached session's runner. It refuses another while the first is connected,
+  and stops observing the seat as soon as its client disconnects. The client
+  gets every activity report that comes due while it is connected, once. If it
+  has more than 64 unread reports, the service ends the connection when the
+  client next asks for them, and not before. Whenever the service starts
+  observing a seat, that counts as an activity report under R-TAKEOVER-8, so
+  input in the next second is not reported at once.
+
+  Rationale: A user shares their desktop with one session at a time, so one
+  client is enough. Connecting again and again must not reveal the timing of
+  individual keystrokes, nor may cutting off a client as input arrives. A client
+  that missed reports could take the user for idle.
+
+- **R-ACTIVITY-8** [test] The activity service ends the connection of a client
+  that has not asked for activity reports for 30 seconds, whether or not there
+  was input and however many reports are unread (R-ACTIVITY-7).
+
+  Rationale: A stuck runner must not keep a seat from the next one, but a runner
+  that pauses briefly must not lose its desktop share. Ending the connection
+  earlier or later because of input would show when it occurred.
 
 ## Teaching and lessons (TEACH)
 
