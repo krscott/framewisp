@@ -178,19 +178,24 @@ buildPythonPackage {
     xlib
     # Finds a seat's input devices.
     pyudev
-    # TODO: use pywayland directly when nixpkgs includes 0.4.19's image capture bindings.
-    (pywayland.overridePythonAttrs (old: rec {
-      version = "0.4.19";
-      format = "pyproject";
-      build-system = [ setuptools ];
-      postBuild = "";
-      nativeBuildInputs = old.nativeBuildInputs ++ [ wayland-protocols ];
-      src = fetchPypi {
-        inherit (old) pname;
-        inherit version;
-        hash = "sha256-nYR49bDfNUAzPM+FpV/os0FQssKMaFgF3p/6hViYVJ4=";
-      };
-    }))
+    # TODO: Drop the fallback when the flake's nixpkgs pin includes PyWayland 0.4.19.
+    (
+      if lib.versionAtLeast pywayland.version "0.4.19" then
+        pywayland
+      else
+        pywayland.overridePythonAttrs (old: rec {
+          version = "0.4.19";
+          format = "pyproject";
+          build-system = [ setuptools ];
+          postBuild = "";
+          nativeBuildInputs = old.nativeBuildInputs ++ [ wayland-protocols ];
+          src = fetchPypi {
+            inherit (old) pname;
+            inherit version;
+            hash = "sha256-nYR49bDfNUAzPM+FpV/os0FQssKMaFgF3p/6hViYVJ4=";
+          };
+        })
+    )
   ];
 
   nativeCheckInputs = [
