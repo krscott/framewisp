@@ -25,18 +25,18 @@ def listen(
     serve: Callable[[socket.socket], object],
     *,
     stop: int,
-    limit: int = MAX_CONNECTIONS,
 ) -> None:
     """Serve the connections to `listener` until `stop` is readable.
 
     `stop` is a descriptor, such as an eventfd or one end of a pipe. `serve` runs
-    on its own thread for each connection and must return soon after the
-    connection is shut down. The connection closes once it returns or raises.
-    Beyond `limit` connections, new ones are closed at once.
+    on its own thread for each connection and must return once it notices that the
+    connection was shut down. The connection closes when it returns or raises.
+    Beyond MAX_CONNECTIONS, new connections are closed at once.
 
     Before returning, this ends every connection and waits for its `serve` call.
-    It does the same before raising when it cannot accept a connection or start
-    its thread, as when the service runs out of descriptors.
+    That takes as long as any access check in progress, which can be many seconds
+    when logind is slow. It does the same before raising when it cannot accept a
+    connection or start its thread, as when the service runs out of descriptors.
     """
     connections: dict[socket.socket, Thread] = {}
     lock = Lock()
@@ -61,16 +61,17 @@ def listen(
         while not any(fd == stop for fd, _ in ready.poll()):
             connection, _ = listener.accept()
             with lock:
-                if len(connections) >= limit:
+                if len(connections) >= MAX_CONNECTIONS:
                     connection.close()
                     continue
                 thread = Thread(target=run, args=(connection,))
+                connections[connection] = thread
                 try:
                     thread.start()
                 except RuntimeError:
+                    del connections[connection]
                     connection.close()
                     raise
-                connections[connection] = thread
     finally:
         with lock:
             for connection in connections:

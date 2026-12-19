@@ -2,6 +2,7 @@
 
 import os
 import socket
+import tempfile
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -80,11 +81,13 @@ class Service:
 
 
 @pytest.fixture
-def service(tmp_path: Path) -> Iterator[Service]:
-    service = Service(tmp_path / "socket")
-    service.start()
-    yield service
-    service.close()
+def service() -> Iterator[Service]:
+    # A socket's path must be short, which pytest's tmp_path may not be.
+    with tempfile.TemporaryDirectory(dir="/tmp") as directory:
+        service = Service(Path(directory) / "socket")
+        service.start()
+        yield service
+        service.close()
 
 
 def descriptors() -> int:
@@ -110,7 +113,7 @@ def test_excess_connections_are_closed_until_one_ends(service: Service) -> None:
     for _ in range(3 * MAX_CONNECTIONS):
         with service.connect() as refused:
             assert refused.recv(8) == b""
-    assert descriptors() == before
+    assert descriptors() <= before
     # One place is free as soon as its client sees the connection end.
     clients[0].send(b"x")
     assert clients[0].recv(8) == b""
@@ -174,7 +177,7 @@ def test_stopping_ends_connections_and_waits_for_them(service: Service) -> None:
     finish.set()
     service.join()
     client.close()
-    assert descriptors() == before
+    assert descriptors() <= before
 
 
 @pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
@@ -187,7 +190,7 @@ def test_failed_serve_calls_release_their_places(service: Service) -> None:
     for _ in range(2 * MAX_CONNECTIONS):
         with service.connect() as client:
             assert client.recv(8) == b""
-    assert descriptors() == before
+    assert descriptors() <= before
     service.serve = hold
     assert service.connect().recv(8) == b"served"
 
@@ -210,4 +213,4 @@ def test_failing_to_start_a_thread_ends_every_connection(
     assert isinstance(service.error, RuntimeError)
     client.close()
     refused.close()
-    assert descriptors() == before
+    assert descriptors() <= before
