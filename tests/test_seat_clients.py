@@ -153,7 +153,7 @@ def test_seats_are_independent(service: SimulatedService) -> None:
     # R-ACTIVITY-7
     first, first_ended, _ = service.attach()
     other, other_ended, _ = service.attach(OTHER_SEAT)
-    service.clients.revoke(ACCESS.seat)
+    service.clients.revoke(ACCESS.login_session)
     first_ended.result(WAIT)
     assert isinstance(first.read(), Unavailable)
     assert isinstance(other.read(), ReportSample)
@@ -271,14 +271,14 @@ def test_revoking_access_ends_the_connection(service: SimulatedService) -> None:
     client, ended = service.connect()
     client.send(b"\x01")
     assert client.recv(1024)
-    service.clients.revoke(ACCESS.seat)
+    service.clients.revoke(ACCESS.login_session)
     # The client is cut off before the service's thread notices.
     with pytest.raises(BrokenPipeError):
         client.send(b"\x01")
     ended.result(WAIT)
     assert service.opened[0][1].closed.is_set()
     # The seat has no client now, and the next one is checked again.
-    service.clients.revoke(ACCESS.seat)
+    service.clients.revoke(ACCESS.login_session)
     service.attach()
 
 
@@ -300,7 +300,7 @@ def test_revocation_during_the_last_check_opens_no_devices(
     service: SimulatedService,
 ) -> None:
     # R-ACTIVITY-1
-    service.checked = lambda: service.clients.revoke(ACCESS.seat)
+    service.checked = lambda: service.clients.revoke(ACCESS.login_session)
     _, ended = service.connect()
     assert ended.result(WAIT) == "The connection ended before the client was served."
     assert not service.opened
@@ -323,7 +323,7 @@ def test_client_cut_off_while_starting_causes_no_further_reads_or_answers(
         if disconnect:
             client.close()
         else:
-            service.clients.revoke(ACCESS.seat)
+            service.clients.revoke(ACCESS.login_session)
 
     read = SimulatedDevices.read
 

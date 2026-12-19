@@ -4,16 +4,12 @@
 handles one connection until it ends and needs its own thread, so that neither
 checking another client nor another seat's devices can delay an answer.
 
-Nothing uses this yet. Its caller must:
+`serve` checks access only when a connection starts. Use the `SeatClients` of an
+`access_watch.AccessWatch`, which cuts off clients that lose access later.
 
-- Accept the connections, and limit how many it serves at once. Each one takes a
-  thread while it is checked, even if it is then refused.
-- Call `revoke` whenever the seat's client might no longer pass `check_peer`. Its
-  login session may be locked, switched away or ended, or its user may start
-  another graphical one. `serve` checks access only when a connection starts.
-- While it cannot tell when to call `revoke`, make `check` refuse every client,
-  then revoke every seat's client. `revoke` alone misses a connection that does
-  not have its seat yet.
+Nothing uses this yet. Its caller must accept the connections, and limit how many
+it serves at once. Each one takes a thread while it is checked, even if it is then
+refused.
 """
 
 import math
@@ -22,11 +18,12 @@ import socket
 import time
 from collections.abc import Callable, Generator
 from contextlib import closing, contextmanager
+from dataclasses import dataclass
 from threading import Lock
 from typing import Protocol
 
 from framewisp.activity import INTERVAL
-from framewisp.activity_access import Eligible, Ineligible, check_peer
+from framewisp.activity_access import Eligible, Ineligible
 from framewisp.activity_transport import answer
 from framewisp.physical_input import PhysicalInputSource, Unavailable
 from framewisp.seat_reports import SeatReports
@@ -54,6 +51,12 @@ class SeatSource(PhysicalInputSource, Protocol):
     def close(self) -> None: ...
 
 
+@dataclass(frozen=True)
+class _Client:
+    sock: socket.socket
+    access: Eligible
+
+
 class SeatClients:
     """The one client of each seat, and the devices opened for it.
 
@@ -65,30 +68,30 @@ class SeatClients:
         self,
         open_source: Callable[[str], SeatSource | Unavailable],
         *,
-        check: Callable[[socket.socket], Eligible | Ineligible] = check_peer,
+        check: Callable[[socket.socket], Eligible | Ineligible],
     ) -> None:
         self._open_source = open_source
         self._check = check
         self._lock = Lock()
-        # The connection that holds each seat.
-        self._clients: dict[str, socket.socket] = {}
+        # The client that holds each seat.
+        self._clients: dict[str, _Client] = {}
 
     def serve(self, sock: socket.socket) -> str:
         """Serve the client connected to `sock`, then close it.
 
         Blocks until the connection ends and returns why. The reason is for the
         service: the client only sees the connection end. By then its devices are
-        closed and its seat is free. After `revoke`, the reason reads as if the
-        client had disconnected.
+        closed and its seat is free. When the client was cut off, the reason reads
+        as if it had disconnected.
         """
         with sock:
             access = self._check(sock)
             if isinstance(access, Ineligible):
                 return access.reason
-            with self._claim(access.seat, sock) as claimed:
+            with self._claim(_Client(sock, access)) as claimed:
                 if not claimed:
                     return "The seat already has a client."
-                # `revoke` could not find this connection before it had the seat.
+                # This connection could not be cut off before it had the seat.
                 current = self._check(sock)
                 if isinstance(current, Ineligible):
                     return current.reason
@@ -102,25 +105,45 @@ class SeatClients:
                 with closing(source):
                     return _report(sock, source)
 
-    def revoke(self, seat: str) -> None:
-        """Cut off the seat's client, if any, from another thread.
+    def revoke(self, login_session: str) -> None:
+        """Cut off the login session's client, if any, from another thread.
 
         The client gets no answer sent after this returns. Its `serve` call then
         closes the devices and returns. The client may connect again, which checks
-        its access again.
+        its access again. A connection that does not have its seat yet is missed,
+        but is checked again once it does.
+        """
+        self._cut_off(lambda client: client.access.login_session == login_session)
+
+    def revoke_all(self) -> None:
+        """Cut off every client, as `revoke` does."""
+        self._cut_off(lambda _: True)
+
+    def recheck(self) -> None:
+        """Cut off each client whose access is no longer what it was.
+
+        It waits for `check`, but `revoke` and `serve` do not wait for it.
         """
         with self._lock:
-            sock = self._clients.get(seat)
-            if sock is not None:
-                # Unlike closing it, this wakes `serve` and cannot free the
-                # descriptor while `serve` uses it.
-                sock.shutdown(socket.SHUT_RDWR)
+            clients = list(self._clients.values())
+        for client in clients:
+            if self._check(client.sock) != client.access:
+                self._cut_off(lambda other: other is client)
+
+    def _cut_off(self, lost: Callable[[_Client], bool]) -> None:
+        with self._lock:
+            for client in self._clients.values():
+                if lost(client):
+                    # Unlike closing it, this wakes `serve` and cannot free the
+                    # descriptor while `serve` uses it.
+                    client.sock.shutdown(socket.SHUT_RDWR)
 
     @contextmanager
-    def _claim(self, seat: str, sock: socket.socket) -> Generator[bool]:
-        """Hold the seat for `sock`, or yield False if another connection does."""
+    def _claim(self, client: _Client) -> Generator[bool]:
+        """Hold the seat for `client`, or yield False if another one does."""
+        seat = client.access.seat
         with self._lock:
-            claimed = self._clients.setdefault(seat, sock) is sock
+            claimed = self._clients.setdefault(seat, client) is client
         try:
             yield claimed
         finally:
@@ -130,7 +153,7 @@ class SeatClients:
 
 
 def _hung_up(sock: socket.socket) -> bool:
-    """Whether the client disconnected or `revoke` cut it off."""
+    """Whether the client disconnected or was cut off."""
     poll = select.poll()
     # An empty mask still reports a hangup.
     poll.register(sock, 0)
