@@ -113,13 +113,11 @@ class Ineligible:
     reason: str
 
 
-def check_peer(
-    sock: socket.socket, bus: Gio.DBusConnection | None = None
-) -> Eligible | Ineligible:
+def check_peer(sock: socket.socket, bus: Gio.DBusConnection) -> Eligible | Ineligible:
     """Check the process connected to `sock` against logind on `bus`.
 
-    `bus` defaults to the system bus. Eligibility holds at the time of the
-    check; the caller must check again when login sessions change.
+    Eligibility holds at the time of the check; the caller must check again when
+    login sessions change.
     """
     if sock.family != socket.AF_UNIX:
         return Ineligible("the peer is not connected through a local Unix socket")
@@ -220,11 +218,9 @@ class _Incomplete(Exception):
     """logind left out a property or gave it an unexpected type."""
 
 
-def place(bus: Gio.DBusConnection | None, pid: int) -> Placement | Ineligible:
-    """Ask logind on `bus`, by default the system bus, where process `pid` runs."""
+def place(bus: Gio.DBusConnection, pid: int) -> Placement | Ineligible:
+    """Ask logind on `bus` where process `pid` runs."""
     try:
-        if bus is None:
-            bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
         # Peer PIDs come from /proc/self/fdinfo, in the namespace /proc shows.
         if _bus_pid(bus) != int(Path("/proc/self").readlink().name):
             return Ineligible("the checker is in another PID namespace than the bus")
