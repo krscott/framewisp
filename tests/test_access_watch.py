@@ -179,16 +179,18 @@ def test_signals_cut_off_only_their_login_session(
         logind.session_pids[child.pid] = OTHER_SEAT.id
         reports, ended = service.attach()
         other = service.serve(connection.dup())
+        # It has its seat once its devices are open.
+        deadline = time.monotonic() + WAIT
+        while len(service.opened) < 2:
+            assert time.monotonic() < deadline
+            time.sleep(0.001)
         # logind still reports both login sessions as present.
         announce(logind, OTHER_SEAT.path)
-        while not other.done():
-            # The other client may not have had its seat yet.
-            time.sleep(0.01)
-            announce(logind, OTHER_SEAT.path)
-            assert isinstance(reports.read(), ReportSample)
+        assert other.result(WAIT) == "The client ended the connection."
+        assert isinstance(reports.read(), ReportSample)
         assert not ended.done()
         announce(logind, DESKTOP.path)
-        ended.result(WAIT)
+        assert ended.result(WAIT) == "The client ended the connection."
         assert isinstance(reports.read(), Unavailable)
         assert all(devices.closed.is_set() for devices in service.opened)
         # It may connect again, as logind reports its login session as present.
