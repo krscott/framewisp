@@ -42,6 +42,11 @@ MANAGER = "org.freedesktop.login1.Manager"
 SESSION = "org.freedesktop.login1.Session"
 USER = "org.freedesktop.login1.User"
 GRAPHICAL = frozenset({"x11", "wayland", "mir"})
+# What a D-Bus service answers for an object that does not exist: systemd's the
+# first and GDBus's the second.
+NO_OBJECT = frozenset(
+    f"org.freedesktop.DBus.Error.{name}" for name in ("UnknownObject", "UnknownMethod")
+)
 # Milliseconds to wait for each logind reply before refusing the peer.
 TIMEOUT = 5000
 
@@ -239,10 +244,15 @@ def place(bus: Gio.DBusConnection | None, pid: int) -> Placement | Ineligible:
                 "the process is in no login session or user's service manager"
             )
         user = get_all(bus, path, USER)
-        logins = tuple(
-            _login_session(bus, login) for _, login in _value(user, "Sessions", "a(so)")
-        )
-        return InServiceManager(uid=_value(user, "UID", "u"), login_sessions=logins)
+        logins: list[LoginSession] = []
+        for _, path in _value(user, "Sessions", "a(so)"):
+            try:
+                logins.append(_login_session(bus, path))
+            except GLib.Error as error:
+                # One that was removed after logind listed it serves no desktop.
+                if Gio.dbus_error_get_remote_error(error) not in NO_OBJECT:
+                    raise
+        return InServiceManager(_value(user, "UID", "u"), tuple(logins))
     except GLib.Error as error:
         return Ineligible(f"cannot query logind: {error.message}")
     except _Incomplete as error:

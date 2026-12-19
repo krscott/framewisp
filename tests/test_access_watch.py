@@ -378,16 +378,20 @@ def test_slow_logind_delays_neither_reports_nor_signals(logind: FakeLogind) -> N
 # R-ACTIVITY-10
 @pytest.mark.usefixtures("checks_often")
 @pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
-def test_failing_to_check_clients_ends_access_for_good(
-    logind: FakeLogind, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("method", ["_receive_signals", "_recheck"])
+def test_failing_to_watch_ends_access_for_good(
+    logind: FakeLogind, monkeypatch: pytest.MonkeyPatch, method: str
 ) -> None:
+    attached = Event()
+
+    def fail(_: AccessWatch) -> None:
+        attached.wait(WAIT)
+        raise RuntimeError("bug")
+
+    monkeypatch.setattr(AccessWatch, method, fail)
     with running() as service:
         _, ended = service.attach()
-
-        def fail(_sock: socket.socket, _bus: object) -> Eligible | Ineligible:
-            raise RuntimeError("bug")
-
-        monkeypatch.setattr(access_watch, "check_peer", fail)
+        attached.set()
         ended.result(WAIT)
         assert service.was_lost.wait(WAIT)
         assert service.refusal() == service.lost[0]

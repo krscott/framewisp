@@ -78,8 +78,8 @@ class AccessWatch:
         manager = get_all(bus, MANAGER_PATH, MANAGER).unpack()
         self._sleeping: bool = manager["PreparingForSleep"]
         self._threads = [
-            Thread(target=target, daemon=True)
-            for target in (self._receive_signals, self._recheck)
+            Thread(target=self._run, args=(work,), daemon=True)
+            for work in (self._receive_signals, self._recheck)
         ]
         for thread in self._threads:
             thread.start()
@@ -116,16 +116,19 @@ class AccessWatch:
         if self._end(reason):
             self._on_lost(reason)
 
+    def _run(self, work: Callable[[], None]) -> None:
+        try:
+            work()
+        finally:
+            self._lose("framewisp stopped watching its clients' access.")
+
     def _receive_signals(self) -> None:
         while not self._stop.is_set():
             self._context.iteration(True)
 
     def _recheck(self) -> None:
-        try:
-            while not self._stop.wait(CHECK_INTERVAL):
-                self.clients.recheck()
-        finally:
-            self._lose("framewisp stopped checking its clients' access.")
+        while not self._stop.wait(CHECK_INTERVAL):
+            self.clients.recheck()
 
     def _signal(
         self,

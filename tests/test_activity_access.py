@@ -123,6 +123,8 @@ class FakeLogind:
     # The D-Bus type it gives VTNr, which is "u" in logind, or None to omit it.
     vt_type: str | None = "u"
     preparing_for_sleep: bool = False
+    # IDs of login sessions it still lists but has removed.
+    removed: frozenset[str] = frozenset()
     # The connection it serves on, for emitting signals.
     bus: Gio.DBusConnection | None = None
 
@@ -162,6 +164,8 @@ class FakeLogind:
         self.bus = bus
         bus.register_object(MANAGER_PATH, manager, self.method, self.property, None)
         for item in self.sessions:
+            if item.id in self.removed:
+                continue
             bus.register_object(item.path, session, None, self.property, None)
         bus.register_object(user_path(UID), user, None, self.property, None)
 
@@ -365,6 +369,25 @@ def test_peer_in_service_manager(address: str, bus: Gio.DBusConnection) -> None:
         with serving(address, logind):
             result = check_peer(connection, bus)
     assert result == Eligible(uid=UID, login_session=DESKTOP.path, seat="seat0")
+
+
+# R-ACTIVITY-1
+@needs_pidfd
+@pytest.mark.parametrize("gone", [SSH, DESKTOP], ids=["other", "desktop"])
+def test_login_session_removed_during_check(
+    address: str, bus: Gio.DBusConnection, gone: LoginSession
+) -> None:
+    """logind can list a login session that is gone by the time it is read."""
+    with peer() as (connection, child):
+        logind = FakeLogind(
+            (DESKTOP, SSH), user_pids={child.pid: UID}, removed=frozenset({gone.id})
+        )
+        with serving(address, logind):
+            result = check_peer(connection, bus)
+    if gone is SSH:
+        assert result == Eligible(UID, login_session=DESKTOP.path, seat="seat0")
+    else:
+        assert isinstance(result, Ineligible)
 
 
 # R-ACTIVITY-1
