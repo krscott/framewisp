@@ -36,7 +36,9 @@ from framewisp.activity_access import (
     Ineligible,
     LoginSession,
     away,
+    close_bus,
     get_all,
+    open_system_bus,
     place,
     served_login,
 )
@@ -201,7 +203,7 @@ class LoginSessionWatch:
         for subscription in self.subscriptions:
             self.bus.signal_unsubscribe(subscription)
         self.bus.disconnect(self.closing)
-        _close(self.bus)
+        close_bus(self.bus)
 
 
 @dataclass(frozen=True)
@@ -227,14 +229,7 @@ def watch_login_session(
     sleep.
     """
     try:
-        address = Gio.dbus_address_get_for_bus_sync(Gio.BusType.SYSTEM, None)
-        bus = Gio.DBusConnection.new_for_address_sync(
-            address,
-            Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT
-            | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION,
-            None,
-            None,
-        )
+        bus = open_system_bus()
     except GLib.Error as error:
         return Unwatched(f"cannot connect to the system bus: {error.message}", None)
     # Our PID as /proc shows it, which `place` requires logind to see too.
@@ -289,13 +284,6 @@ def _sleep_only(stop: Event, bus: Gio.DBusConnection, reason: str) -> Unwatched:
         watch.close()
         return Unwatched(reason, None)
     return Unwatched(reason, watch)
-
-
-def _close(bus: Gio.DBusConnection) -> None:
-    try:
-        bus.close_sync(None)
-    except GLib.Error:
-        pass  # Already closed.
 
 
 def _on(handle: Callable[[GLib.Variant], None]) -> Callable[..., None]:

@@ -716,10 +716,9 @@ investigate or ask; never invent a rationale.
 
 TODO: Nothing sends activity reports yet, so tests check eligibility directly,
 find and open synthetic input devices, feed simulated events to their detector
-and serve clients over socket pairs with simulated devices. Nothing yet notices
-when a connected client may no longer receive activity reports (R-ACTIVITY-1).
-Remove this note when a service observes a seat's devices and sends activity
-reports only to eligible processes.
+and serve clients over socket pairs with simulated devices. Remove this note
+when a service observes a seat's devices and sends activity reports only to
+eligible processes.
 
 - **R-ACTIVITY-1** [test] Only a local process may receive activity reports,
   and only while it runs as the user of a login session that is a local,
@@ -819,6 +818,21 @@ reports only to eligible processes.
   Rationale: A stuck runner must not keep a seat from the next one, but a runner
   that pauses briefly must not lose its desktop share. Ending the connection
   earlier or later because of input would show when it occurred.
+
+- **R-ACTIVITY-10** [test] The activity service ends a client's connection when
+  its login session is asked to lock, is reported locked, stops being the active
+  one on its seat or ends, and when the client otherwise may no longer receive
+  activity reports (R-ACTIVITY-1). This leaves clients on other seats connected.
+  When the computer prepares to sleep, the service ends every connection and
+  refuses new ones until the computer has woken up. It accepts clients only once
+  it can follow logind. When it loses logind or the system bus, it ends every
+  connection and refuses new ones until it is restarted. Waiting for logind to
+  answer does not delay activity reports.
+
+  Rationale: A client's access can end long after it connected, and the service
+  must not reveal when the next person uses the seat. Without logind, the service
+  cannot tell when that happens. A slow logind must not end an attached session
+  by holding up its reports.
 
 ## Teaching and lessons (TEACH)
 

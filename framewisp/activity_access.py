@@ -96,6 +96,7 @@ class Eligible:
     """The peer may receive activity reports for this login session and seat."""
 
     uid: int
+    # The login session's object path on logind's bus.
     login_session: str
     seat: str
 
@@ -199,7 +200,7 @@ def _judge(uid: int, login: LoginSession) -> Eligible | Ineligible:
     reason = away(login.state, login.locked)
     if reason is not None:
         return Ineligible(AWAY_REASONS[reason])
-    return Eligible(uid=uid, login_session=login.id, seat=login.seat)
+    return Eligible(uid=uid, login_session=login.path, seat=login.seat)
 
 
 def _pidfd_pid(pidfd: int) -> int:
@@ -246,6 +247,24 @@ def place(bus: Gio.DBusConnection | None, pid: int) -> Placement | Ineligible:
         return Ineligible(f"cannot query logind: {error.message}")
     except _Incomplete as error:
         return Ineligible(f"logind gave no valid {error}")
+
+
+def open_system_bus() -> Gio.DBusConnection:
+    """Open a connection to the system bus that only the caller uses."""
+    return Gio.DBusConnection.new_for_address_sync(
+        Gio.dbus_address_get_for_bus_sync(Gio.BusType.SYSTEM, None),
+        Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT
+        | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION,
+        None,
+        None,
+    )
+
+
+def close_bus(bus: Gio.DBusConnection) -> None:
+    try:
+        bus.close_sync(None)
+    except GLib.Error:
+        pass  # Already closed.
 
 
 def _bus_pid(bus: Gio.DBusConnection) -> int:

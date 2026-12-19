@@ -82,7 +82,9 @@ OTHER_SEAT = replace(DESKTOP, id="5", path=session_path("5"), seat="seat1")
     ],
 )
 def test_eligible(placement: Placement) -> None:
-    assert decide(UID, placement) == Eligible(uid=UID, login_session="3", seat="seat0")
+    assert decide(UID, placement) == Eligible(
+        uid=UID, login_session=DESKTOP.path, seat="seat0"
+    )
 
 
 # R-ACTIVITY-1
@@ -120,6 +122,7 @@ class FakeLogind:
     on_lookup: Callable[[], None] = lambda: None
     # The D-Bus type it gives VTNr, which is "u" in logind, or None to omit it.
     vt_type: str | None = "u"
+    preparing_for_sleep: bool = False
     # The connection it serves on, for emitting signals.
     bus: Gio.DBusConnection | None = None
 
@@ -137,6 +140,7 @@ class FakeLogind:
               <method name="GetUserByPID">
                 <arg type="u" direction="in"/><arg type="o" direction="out"/>
               </method>
+              <property name="PreparingForSleep" type="b" access="read"/>
             </interface>
             <interface name="{SESSION}">
               <property name="Id" type="s" access="read"/>
@@ -156,7 +160,7 @@ class FakeLogind:
             </node>""")
         manager, session, user = node.interfaces
         self.bus = bus
-        bus.register_object(MANAGER_PATH, manager, self.method, None, None)
+        bus.register_object(MANAGER_PATH, manager, self.method, self.property, None)
         for item in self.sessions:
             bus.register_object(item.path, session, None, self.property, None)
         bus.register_object(user_path(UID), user, None, self.property, None)
@@ -188,6 +192,8 @@ class FakeLogind:
     def property(
         self, bus: Gio.DBusConnection, sender: str, path: str, interface: str, name: str
     ) -> GLib.Variant:
+        if interface == MANAGER:
+            return GLib.Variant("b", self.preparing_for_sleep)
         if interface == USER:
             sessions = [(item.id, item.path) for item in self.sessions]
             return {
@@ -348,7 +354,7 @@ def test_peer_in_login_session(
         logind = FakeLogind((DESKTOP,), session_pids={child.pid: "3"}, vt_type=vt_type)
         with serving(address, logind):
             result = check_peer(connection, bus)
-    assert result == Eligible(uid=UID, login_session="3", seat="seat0")
+    assert result == Eligible(uid=UID, login_session=DESKTOP.path, seat="seat0")
 
 
 # R-ACTIVITY-1
@@ -358,7 +364,7 @@ def test_peer_in_service_manager(address: str, bus: Gio.DBusConnection) -> None:
         logind = FakeLogind((SERVICE_MANAGER, DESKTOP, SSH), user_pids={child.pid: UID})
         with serving(address, logind):
             result = check_peer(connection, bus)
-    assert result == Eligible(uid=UID, login_session="3", seat="seat0")
+    assert result == Eligible(uid=UID, login_session=DESKTOP.path, seat="seat0")
 
 
 # R-ACTIVITY-1
