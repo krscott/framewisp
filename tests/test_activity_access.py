@@ -388,6 +388,7 @@ def test_login_session_removed_during_check(
         assert result == Eligible(UID, login_session=DESKTOP.path, seat="seat0")
     else:
         assert isinstance(result, Ineligible)
+        assert "0 graphical login sessions" in result.reason
 
 
 # R-ACTIVITY-1
