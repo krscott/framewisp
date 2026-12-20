@@ -166,6 +166,10 @@ def changed(name: str, value: str) -> Announce:
     return announce
 
 
+LOCKED = changed("LockedHint", "true")
+UNLOCKED = changed("LockedHint", "false")
+
+
 def removed(logind: FakeLogind, path: str) -> None:
     emit(logind, MANAGER_PATH, MANAGER, "SessionRemoved", f"('x', objectpath '{path}')")
 
@@ -211,7 +215,7 @@ def attach_once_allowed(service: Service) -> None:
 
 # R-ACTIVITY-10
 @pytest.mark.usefixtures("signals_only")
-@pytest.mark.parametrize("cleared_by", [changed("LockedHint", "false"), removed])
+@pytest.mark.parametrize("cleared_by", [UNLOCKED, removed])
 def test_lock_request_refuses_its_login_session_until_unlocked(
     logind: FakeLogind, cleared_by: Announce
 ) -> None:
@@ -227,7 +231,7 @@ def test_lock_request_refuses_its_login_session_until_unlocked(
 
         emit(logind, DESKTOP.path, SESSION, "Unlock", "@() ()")
         changed("Active", "true")(logind, DESKTOP.path)
-        changed("LockedHint", "true")(logind, DESKTOP.path)
+        LOCKED(logind, DESKTOP.path)
         cleared_by(logind, OTHER_SEAT.path)
         # The service handles signals in order, so then it has handled those above.
         removed(logind, OTHER_SEAT.path)
@@ -235,6 +239,38 @@ def test_lock_request_refuses_its_login_session_until_unlocked(
         assert "asked to lock" in service.refusal()
 
         cleared_by(logind, DESKTOP.path)
+        attach_once_allowed(service)
+
+
+# R-ACTIVITY-10
+@pytest.mark.usefixtures("signals_only")
+@pytest.mark.parametrize(
+    "before",
+    [
+        (lock,),
+        # The unlock of an earlier lock is reported only after the next request.
+        (LOCKED, lock),
+        (lock, LOCKED, lock),
+        # A repeated request, before the desktop locked.
+        (lock, lock),
+    ],
+    ids=["unseen", "unrequested", "requested", "repeated"],
+)
+def test_unlock_reported_before_the_requested_lock_admits_no_one(
+    logind: FakeLogind, before: tuple[Announce, ...]
+) -> None:
+    with peer() as (connection, child), running() as service:
+        logind.session_pids[child.pid] = OTHER_SEAT.id
+        other = service.serve_silent(connection.dup())
+        for announce in (*before, UNLOCKED):
+            announce(logind, DESKTOP.path)
+        # The service handles signals in order, so then it has handled those above.
+        removed(logind, OTHER_SEAT.path)
+        other.result(WAIT)
+        assert "asked to lock" in service.refusal()
+
+        LOCKED(logind, DESKTOP.path)
+        UNLOCKED(logind, DESKTOP.path)
         attach_once_allowed(service)
 
 
@@ -383,14 +419,14 @@ def test_losing_the_bus_ends_access_for_good(logind: FakeLogind) -> None:
 # R-ACTIVITY-10
 @pytest.mark.usefixtures("signals_only")
 @pytest.mark.parametrize("passed", [0, 1])
-@pytest.mark.parametrize("cause", ["logind", "sleep", "lock"])
+@pytest.mark.parametrize("cause", ["logind", "sleep", "lock", "stale unlock"])
 def test_check_that_passes_after_access_ended_admits_no_one(
     logind: FakeLogind, monkeypatch: pytest.MonkeyPatch, passed: int, cause: str
 ) -> None:
     """End access while a connection's first or second check is in flight."""
     checking, answer = Event(), Event()
     # The checks of a client on another seat, then those of the connection.
-    other = replace(ACCESS, seat=OTHER_SEAT.seat)
+    other = replace(ACCESS, login_session=OTHER_SEAT.path, seat=OTHER_SEAT.seat)
     results = [other, other, ACCESS, ACCESS]
 
     def check(_sock: socket.socket, _bus: object) -> Eligible | Ineligible:
@@ -416,6 +452,10 @@ def test_check_that_passes_after_access_ended_admits_no_one(
             sleep(logind, True)
         else:
             lock(logind, DESKTOP.path)
+            if cause == "stale unlock":
+                UNLOCKED(logind, DESKTOP.path)
+            # Once this ends the other client, the service has handled those above.
+            removed(logind, OTHER_SEAT.path)
         other_ended.result(WAIT)
         answer.set()
         ended.result(WAIT)

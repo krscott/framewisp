@@ -14,9 +14,13 @@ client in the user's service manager serves. So every client's access is checked
 again each second, apart from the threads that answer clients and that receive
 signals, since logind may answer slowly or not at all.
 
-A login session that was asked to lock is refused until logind reports it unlocked,
-since the desktop may lock later or never report it. If the desktop never tells
-logind, only a new login or a service restart ends that.
+A login session that was asked to lock is refused until logind has reported it locked
+and then unlocked, since the desktop may lock later or never report it. An unlock
+reported before that lock may belong to an earlier one, so it changes nothing.
+
+logind reports only changes. So if the login session is already locked when asked,
+unlocking it is not enough: it must be locked and unlocked once more. If the desktop
+never tells logind, only a new login or a service restart ends the refusal.
 
 logind does not keep LockedHint when it restarts, and the desktop sets it only when
 that changes. So login sessions that began before logind started are refused.
@@ -30,6 +34,7 @@ as COSMIC. So does a request from before the service started.
 import socket
 from collections.abc import Callable
 from threading import Event, Lock, Thread
+from typing import Literal
 
 from gi.repository import Gio, GLib
 
@@ -77,8 +82,9 @@ class AccessWatch:
         # Why no client is admitted any more.
         self._ended: str | None = None
         # The login sessions, by object path, that were asked to lock and have not
-        # been reported unlocked since.
-        self._asked_to_lock: set[str] = set()
+        # been reported locked and then unlocked since, and which of the two they
+        # wait for.
+        self._asked_to_lock: dict[str, Literal["locked", "unlocked"]] = {}
         self._stop = Event()
         bus.connect("closed", lambda *_: self._lose("Lost the system bus."))
         for sender, name, arg0 in (
@@ -136,7 +142,8 @@ class AccessWatch:
         if path in self._asked_to_lock:
             return Ineligible(
                 "the login session was asked to lock and logind has not reported it "
-                "unlocked since; lock and unlock it, or log out and in again"
+                "locked and then unlocked since; lock and unlock it, or log out and "
+                "in again"
             )
         return access
 
@@ -183,15 +190,20 @@ class AccessWatch:
         match name, parameters.unpack():
             case "Lock", _:
                 # Refuse new clients before cutting off the others, as in `_end`.
-                self._asked_to_lock.add(path)
+                self._asked_to_lock[path] = "locked"
                 self.clients.revoke(path)
             case "PropertiesChanged", (_, changed, _):
-                if changed.get("LockedHint") is False:
-                    self._asked_to_lock.discard(path)
+                match self._asked_to_lock.get(path), changed.get("LockedHint"):
+                    case "locked", True:
+                        self._asked_to_lock[path] = "unlocked"
+                    case "unlocked", False:
+                        del self._asked_to_lock[path]
+                    case _:
+                        pass
                 if changed.get("LockedHint") or changed.get("Active") is False:
                     self.clients.revoke(path)
             case "SessionRemoved", (_, removed):
-                self._asked_to_lock.discard(removed)
+                self._asked_to_lock.pop(removed, None)
                 self.clients.revoke(removed)
             case "PrepareForSleep", (sleeping,):
                 # Refuse new clients before cutting off the others, as in `_end`.
