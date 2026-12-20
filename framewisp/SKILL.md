@@ -687,9 +687,10 @@ suspended, tell the user what you were about to do and wait for them to say they
 resumed; do not probe by repeating actions. When `action_state` is
 `resuming`, the user already resumed them: wait a few seconds and take a new
 screenshot before acting, without asking the user to resume again. On GNOME on
-Xorg, the user's own keyboard, mouse or touch input pauses your actions. When
-`action_state` is `paused`, wait `retry_after` seconds, or a few seconds if it is
-`None`, then take a new screenshot before acting.
+Xorg, and on COSMIC on Wayland if the activity service is installed, the user's
+own keyboard, mouse or touch input pauses your actions. When `action_state` is
+`paused`, wait `retry_after` seconds, or a few seconds if it is `None`, then take
+a new screenshot before acting.
 
 If a click lands at the previous pointer position, stop sending input and
 ask whether the user started the share with `--low-latency`. This shortens
