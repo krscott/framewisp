@@ -833,7 +833,8 @@ eligible processes.
   activity reports (R-ACTIVITY-1). This leaves clients on other seats connected.
   After a login session is asked to lock, the service refuses its new connections
   until logind has reported it locked and then unlocked, or the service restarts.
-  If it was already locked when asked, it must be locked and unlocked once more.
+  If it was already locked when asked, unlocking it is not enough: it must then be
+  locked and unlocked once more.
   The service refuses a login session unless that began after logind last started,
   so when logind restarts the user must log in again.
   When the computer prepares to sleep, the service ends every connection and

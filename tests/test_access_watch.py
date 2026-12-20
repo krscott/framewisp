@@ -183,7 +183,7 @@ def sleep(logind: FakeLogind, sleeping: bool) -> None:
 @pytest.mark.usefixtures("signals_only")
 @pytest.mark.parametrize(
     "announce",
-    [changed("LockedHint", "true"), changed("Active", "false"), removed],
+    [LOCKED, changed("Active", "false"), removed],
     ids=["locked", "inactive", "removed"],
 )
 def test_signals_cut_off_only_their_login_session(
@@ -305,7 +305,7 @@ def test_returning_signals_cut_off_no_one(logind: FakeLogind) -> None:
     with running() as service:
         reports, _ = service.attach()
         changed("Active", "true")(logind, DESKTOP.path)
-        changed("LockedHint", "false")(logind, DESKTOP.path)
+        UNLOCKED(logind, DESKTOP.path)
         changed("IdleHint", "true")(logind, DESKTOP.path)
         sleep(logind, False)
         for _ in range(20):
