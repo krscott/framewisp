@@ -122,9 +122,8 @@ above.
 
 ## Linux input devices
 
-TODO: Nothing uses this yet, and no real devices have been checked. Remove this
-note when a service observes a seat's devices and has been checked with real
-ones.
+TODO: No real devices have been checked. Remove this note when the activity
+service has been checked with real ones.
 
 `framewisp.evdev_physical_input` reduces the events of a seat's evdev devices to
 the same samples (R-ACTIVITY-2 to R-ACTIVITY-4), for desktops where an ordinary
@@ -135,6 +134,9 @@ reports each one that joins or leaves the seat, without opening any.
 reading, then checks with udev that it is still the same device at the same seat
 before using it (R-ACTIVITY-6). Its caller must be allowed to open the seat's
 devices and must first check that it may observe the seat.
+
+`python -m framewisp.activity_service` is that caller: the activity service, which
+systemd starts with a socket (R-ACTIVITY-11).
 
 The caller reads once at the start, then whenever the source's descriptor is
 readable. While input is held, it also reads about every 250 ms, because a grab
