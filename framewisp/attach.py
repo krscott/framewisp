@@ -28,6 +28,7 @@ from gi.repository import GLib
 
 from framewisp.actions import InputAction
 from framewisp.activity import QUIET, ActivityReporter
+from framewisp.activity_transport import RemoteReports
 from framewisp.connection import (
     TEACHING_COMMANDS,
     AttachedScreenshot,
@@ -46,7 +47,7 @@ from framewisp.desktop_capture import (
     CaptureError,
     save_screenshot,
 )
-from framewisp.desktop_input import gnome_xorg, observe_desktop
+from framewisp.desktop_input import cosmic_wayland, gnome_xorg, observe_desktop
 from framewisp.input_log import input_error
 from framewisp.keys import physical_keys
 from framewisp.login_watch import LoginSessionWatch, Unwatched, watch_login_session
@@ -557,10 +558,19 @@ def attach_session(
         if gnome_xorg():
             print(
                 "While sharing, framewisp watches this desktop for your own keyboard, mouse and touch input\n"
-                "and pauses agent actions while you use it. It does not log which keys or buttons you use,\n"
-                "or where you point. It ignores slow pointer motion and input sent by programs, such as\n"
-                "on-screen keyboards. This does not replace the stop shortcuts above. If it cannot watch,\n"
-                "this terminal says so before it says Attached.",
+                "and pauses agent actions while you use it. It ignores slow pointer motion and input sent\n"
+                "by programs, such as on-screen keyboards."
+            )
+        elif cosmic_wayland():
+            print(
+                "While sharing, framewisp watches your seat's keyboards, mice and touch devices through the\n"
+                "activity service, if it is installed, and pauses agent actions while you use them.\n"
+                "It ignores slow pointer motion."
+            )
+        if gnome_xorg() or cosmic_wayland():
+            print(
+                "It does not log which keys or buttons you use, or where you point. If it cannot watch,\n"
+                "this terminal says so before it says Attached. This does not replace the stop shortcuts above.",
                 flush=True,
             )
     if x11_desktop():
@@ -636,7 +646,7 @@ def _share_desktop(
     metadata_path = session_dir / "session.json"
     wrote_metadata = False
     watch: LoginSessionWatch | None = None
-    physical_input: XorgPhysicalInput | None = None
+    physical_input: XorgPhysicalInput | RemoteReports | None = None
     # Why an attached session does not observe physical input.
     unobserved: str | None = None
     capture_descriptor: int | None = None
@@ -658,11 +668,23 @@ def _share_desktop(
 
     def check_observing() -> None:
         lost = gate.lost()
-        if lost is not None:
-            raise RuntimeError(
-                "Physical input can no longer be observed, so actions cannot "
-                f"pause for you: {lost}"
-            )
+        if lost is None:
+            return
+        # The activity service also ends the connection when the user leaves the
+        # login session, which must end the share as a stop does.
+        if watch is not None:
+            watch.check()
+        if stop.is_set():
+            assert portal is not None
+            raise portal.interruption("Stopped sharing.")
+        raise RuntimeError(
+            "Physical input can no longer be observed, so actions cannot "
+            f"pause for you: {lost}"
+        )
+
+    def interrupted() -> bool:
+        dispatch_events()
+        return stop.is_set()
 
     def announce_ready() -> None:
         ready.set()
@@ -910,12 +932,17 @@ def _share_desktop(
                         else:
                             # Open it only now: during approval nothing would
                             # read it, and the input would pile up.
-                            opened = observe_desktop(watch)
+                            opened = observe_desktop(watch, interrupted)
                             if isinstance(opened, Unavailable):
                                 unobserved = opened.reason
                             else:
                                 physical_input = opened
-                                gate.start_observing(ActivityReporter(physical_input))
+                                gate.start_observing(
+                                    # The service already coalesced its reports.
+                                    physical_input
+                                    if isinstance(physical_input, RemoteReports)
+                                    else ActivityReporter(physical_input)
+                                )
                             # Physical input during approval is not a takeover.
                             # The indicator then starts by showing the
                             # resumption.

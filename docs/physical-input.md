@@ -122,8 +122,10 @@ above.
 
 ## Linux input devices
 
-TODO: No real devices have been checked. Remove this note when the activity
-service has been checked with real ones.
+TODO: No real devices have been checked, nor whether actions sent through COSMIC's
+portal stay out of the seat's devices, as they would otherwise pause themselves.
+Remove this note when an attached session on COSMIC has been checked with the
+activity service and real devices.
 
 `framewisp.evdev_physical_input` reduces the events of a seat's evdev devices to
 the same samples (R-ACTIVITY-2 to R-ACTIVITY-4), for desktops where an ordinary
@@ -137,6 +139,18 @@ devices and must first check that it may observe the seat.
 
 `python -m framewisp.activity_service` is that caller: the activity service, which
 systemd starts with a socket (R-ACTIVITY-11).
+
+On COSMIC on Wayland, an attached session uses the service if an administrator has
+installed it (R-TAKEOVER-14). Nothing else turns it on. Once the user has approved
+the share, `framewisp.activity_client` connects to `/run/framewisp-activity.sock`.
+It first checks that root owns the socket and `/run`, that no one else can write to
+`/run`, and that root, as systemd, listens on the socket. The service itself may run
+as another user.
+
+The service can take up to 10 seconds to give its first answer, as it may have to
+start. If it refuses the session or does not answer by then, the share starts
+without pauses and the terminal says so. The service does not say why it refused;
+one reason is that another program of the user's already uses it for the seat.
 
 The caller reads once at the start, then whenever the source's descriptor is
 readable. While input is held, it also reads about every 250 ms, because a grab
@@ -160,12 +174,12 @@ does not tell logind when it locks. A lock request through logind still ends the
 current connection, but a process of the user can connect again and receive activity
 reports while the screen is locked (R-ACTIVITY-10).
 
-So an attached session's runner, once it uses the service, must:
+So an attached session's runner:
 
-- connect only after the user approved the desktop share;
-- end the share when the login session locks, which includes COSMIC's lock file, or
+- connects only after the user approved the desktop share;
+- ends the share when the login session locks, which includes COSMIC's lock file, or
   when it can no longer watch for that (R-ATTACH-13);
-- end the share when it loses the service (R-TAKEOVER-13), and never reconnect by
+- ends the share when it loses the service (R-TAKEOVER-13), and never reconnects by
   itself. The user must attach again, which asks for approval again.
 
 ### Limitations

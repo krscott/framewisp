@@ -500,6 +500,7 @@ import threading
 import time
 import weakref
 from pathlib import Path
+import framewisp.activity_client as activity_client
 import framewisp.attach as attach
 import framewisp.desktop_capture as desktop_capture
 import framewisp.login_watch as login_watch
@@ -507,6 +508,9 @@ from framewisp.portal import DesktopPortal
 from framewisp.physical_input import InputSample, Unavailable
 from framewisp.takeover import ActionGate
 from gi.repository import Gio, GLib
+# Never reach the developer's own activity service.
+activity_client.SOCKET = Path(os.environ['XDG_RUNTIME_DIR']) / 'activity.sock'
+activity_client.OWNER = os.getuid()
 class PhysicalInput:
     # Simulated physical input: each 'physical' file is one input. Reading
     # fails once 'lose-activity' exists and has allowed the number of
@@ -527,12 +531,12 @@ class PhysicalInput:
     def close(self):
         (root / 'source-closed').touch()
 original_observe_desktop = attach.observe_desktop
-def observe_desktop(watch):
+def observe_desktop(watch, interrupted):
     assert (root / 'approve').exists()
     (root / 'observing').touch()
     while (root / 'hold-observing').exists():
         time.sleep(.01)
-    return PhysicalInput() if (root / 'physical-input').exists() else original_observe_desktop(watch)
+    return PhysicalInput() if (root / 'physical-input').exists() else original_observe_desktop(watch, interrupted)
 attach.observe_desktop = observe_desktop
 class Gate(ActionGate):
     def __init__(self):
@@ -853,6 +857,7 @@ def private_xdg_runtime_dir(monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
         # Never send X11 releases to the developer's real display.
         monkeypatch.setenv("XDG_SESSION_TYPE", "wayland")
         monkeypatch.setenv("WAYLAND_DISPLAY", "framewisp-test-unused")
+        monkeypatch.delenv("XDG_CURRENT_DESKTOP", raising=False)
         yield Path(directory)
 
 
@@ -2277,8 +2282,8 @@ def test_terminal_names_stop_methods_before_confirmation(
     assert b"framewisp --stop-sharing" in printed
     assert b"Ctrl+C" in printed
     assert b"continuously view" in printed and b"keep frames" in printed
-    # Only GNOME on Xorg observes physical input.
-    assert b"watches this desktop" not in printed
+    # Only GNOME on Xorg and COSMIC on Wayland observe physical input.
+    assert b"framewisp watches" not in printed
     assert not (tmp_path / "waiting").exists()
 
 

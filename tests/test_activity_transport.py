@@ -246,6 +246,54 @@ def test_silent_service_ends_observation(
     assert answer(service, Samples(ReportSample(1, (), quiet=True))) is not None
 
 
+def test_first_answer_may_take_longer_and_keeps_its_reports(pair: Pair) -> None:
+    client, service = pair
+    # When it starts, when the first answer arrives, then a normal read.
+    reports = RemoteReports(client, clock=Clock(10, 13, 13, 13.01))
+    service.send(encode(11, (11, 1)))
+    assert reports.start(lambda: False) is None
+    service.send(encode(13, (12, 0), quiet=1))
+    # The first answer is too old to act on, but its report is not lost.
+    assert reports.read() == ReportSample(
+        13, (Report(11, held=True), Report(12, held=False)), quiet=True
+    )
+    # Later reads have the usual deadline.
+    assert service.recv(8) == service.recv(8) == REQUEST
+    service.send(encode(13.01, quiet=1))
+    assert reports.read() == ReportSample(13.01, (), quiet=True)
+
+
+def test_gives_up_on_a_first_answer_that_never_comes(
+    pair: Pair, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(activity_transport, "START_TIMEOUT", 0.1)
+    client, _ = pair
+    reports = RemoteReports(client)
+    lost = reports.start(lambda: False)
+    assert lost == Unavailable("The activity service took over 0.1 s.")
+    assert client.fileno() == -1
+    assert reports.read() == lost
+
+
+def test_stops_waiting_for_the_first_answer_when_interrupted(pair: Pair) -> None:
+    client, _ = pair
+    began = time.monotonic()
+    assert isinstance(RemoteReports(client).start(lambda: True), Unavailable)
+    assert time.monotonic() - began < 1
+    assert client.fileno() == -1
+
+
+@pytest.mark.parametrize("data", [None, b"", encode(1)])
+def test_starts_only_with_a_valid_answer(pair: Pair, data: bytes | None) -> None:
+    client, service = pair
+    if data is None:
+        service.close()
+    else:
+        service.send(data)
+    assert isinstance(RemoteReports(client).start(lambda: False), Unavailable)
+    assert client.fileno() == -1
+
+
 def test_disconnected_service_ends_observation(pair: Pair) -> None:
     # R-TAKEOVER-10
     client, service = pair
