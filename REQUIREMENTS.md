@@ -820,6 +820,14 @@ reports only to eligible processes.
   that pauses briefly must not lose its desktop share. Ending the connection
   earlier or later because of input would show when it occurred.
 
+- **R-ACTIVITY-9** [test] The activity service handles up to 16 connections at
+  once, counting those whose access it is still checking, and none delays the
+  others. It closes any further connection at once.
+
+  Rationale: Checking one client can take seconds, during which an attached
+  session must still notice physical input. Any local user may be able to
+  connect, so a burst of connections must not exhaust the service.
+
 ## Teaching and lessons (TEACH)
 
 - **R-TEACH-1** [test] Teaching requests screen sharing without requesting
