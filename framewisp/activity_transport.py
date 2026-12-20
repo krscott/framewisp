@@ -121,19 +121,21 @@ class RemoteReports:
         a current sample and adds this answer's reports.
         """
         began = self._clock()
-        lost = None if self._ask() is None else _REFUSED
+        lost = self._ask()
         while lost is None:
             if select.select([self._sock], [], [], _START_INTERVAL)[0]:
                 answer = self._receive(began, began, START_TIMEOUT)
                 if not isinstance(answer, Unavailable):
                     self._unread = answer[0].reports
                     return None
-                # The service does not say why it ends a connection.
-                lost = _REFUSED if answer is _ENDED else answer
+                lost = answer
             elif interrupted():
                 lost = Unavailable("Stopped waiting for the activity service.")
             elif self._clock() >= began + START_TIMEOUT:
                 lost = _late(START_TIMEOUT)
+        if lost is _ENDED:
+            # The service does not say why it ends a connection.
+            lost = _REFUSED
         self._lost = lost
         self.close()
         return lost
