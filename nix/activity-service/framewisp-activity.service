@@ -22,9 +22,8 @@ RestartMaxDelaySec=10
 TimeoutStopSec=30
 
 # The installation creates this user, since dbus-daemon refuses one that systemd
-# allocates. DynamicUser= then only adds sandboxing.
+# allocates with DynamicUser=.
 User=framewisp-activity
-DynamicUser=yes
 # The group can also write to input devices, so DeviceAllow= limits it to reading.
 SupplementaryGroups=input
 DevicePolicy=closed
@@ -49,9 +48,11 @@ ProtectKernelModules=yes
 ProtectKernelTunables=yes
 ProtectProc=invisible
 ProtectSystem=strict
+RemoveIPC=yes
 RestrictAddressFamilies=AF_UNIX AF_NETLINK
 RestrictNamespaces=yes
 RestrictRealtime=yes
+RestrictSUIDSGID=yes
 SystemCallArchitectures=native
 SystemCallErrorNumber=EPERM
 SystemCallFilter=@system-service

@@ -110,8 +110,8 @@ journalctl -u framewisp-activity.service
 ```
 
 The service is inactive until the first client connects. After a failure, it
-restarts within about 10 seconds. If the log repeats `Cannot watch logind: The
-connection is closed`, check that the user `framewisp-activity` exists.
+restarts within about 10 seconds. If the log repeats `status=217/USER`, the user
+`framewisp-activity` does not exist.
 
 The service never logs clients or input, so check these when it ends a connection at
 once:

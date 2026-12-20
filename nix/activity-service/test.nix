@@ -134,5 +134,10 @@ pkgs.testers.runNixOSTest {
         machine.fail(f"systemctl is-active {SERVICE}")
         assert machine.succeed(f"systemctl show -P Result {SERVICE}") == "success\n"
         machine.fail("test -e /run/framewisp-activity.sock")
+
+    with subtest("The service does not start without its user"):
+        machine.succeed("userdel framewisp-activity")
+        machine.fail(f"systemctl start {SERVICE}")
+        assert machine.succeed(f"systemctl show -P ExecMainStatus {SERVICE}") == "217\n"
   '';
 }
