@@ -75,7 +75,7 @@ def main() -> str | None:
             # if SIGTERM arrives just before `listen` starts to wait.
             signal.set_wakeup_fd(wake)
             signal.signal(signal.SIGTERM, lambda signum, frame: None)
-            # If logind was already lost, this accepts no one.
+            # Once `on_lost` was called, this accepts no one.
             listen(listener, watch.clients.serve, stop=stop)
         finally:
             # This also waits for a call of `on_lost`.

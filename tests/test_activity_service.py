@@ -247,9 +247,11 @@ def test_refuses_other_descriptors(service: Service, kind: str) -> None:
     family = socket.AF_INET if kind == "internet" else socket.AF_UNIX
     stream = kind in ("stream", "internet")
     type = socket.SOCK_STREAM if stream else socket.SOCK_SEQPACKET
+    connected, peer = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
     with (
+        connected,
+        peer,
         socket.socket(family, type) as single,
-        socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)[0] as connected,
         open(os.devnull) as file,
     ):
         if stream:
