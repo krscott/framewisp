@@ -72,6 +72,16 @@ class Service:
     def serve(self, sock: socket.socket) -> Future[str]:
         return self._threads.submit(self.watch.clients.serve, sock)
 
+    def serve_silent(self, sock: socket.socket) -> Future[str]:
+        """Serve a client that asks for nothing, and wait until it has its seat."""
+        opened = len(self.opened)
+        ended = self.serve(sock)
+        deadline = time.monotonic() + WAIT
+        while len(self.opened) == opened:
+            assert time.monotonic() < deadline
+            time.sleep(0.001)
+        return ended
+
     def connect(self) -> tuple[RemoteReports, Future[str]]:
         client, server = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
         self._clients.append(client)
@@ -169,8 +179,8 @@ def sleep(logind: FakeLogind, sleeping: bool) -> None:
 @pytest.mark.usefixtures("signals_only")
 @pytest.mark.parametrize(
     "announce",
-    [lock, changed("LockedHint", "true"), changed("Active", "false"), removed],
-    ids=["lock", "locked", "inactive", "removed"],
+    [changed("LockedHint", "true"), changed("Active", "false"), removed],
+    ids=["locked", "inactive", "removed"],
 )
 def test_signals_cut_off_only_their_login_session(
     logind: FakeLogind, announce: Announce
@@ -178,12 +188,7 @@ def test_signals_cut_off_only_their_login_session(
     with peer() as (connection, child), running() as service:
         logind.session_pids[child.pid] = OTHER_SEAT.id
         reports, ended = service.attach()
-        other = service.serve(connection.dup())
-        # It has its seat once its devices are open.
-        deadline = time.monotonic() + WAIT
-        while len(service.opened) < 2:
-            assert time.monotonic() < deadline
-            time.sleep(0.001)
+        other = service.serve_silent(connection.dup())
         # logind still reports both login sessions as present.
         announce(logind, OTHER_SEAT.path)
         assert other.result(WAIT) == "The client ended the connection."
@@ -196,6 +201,73 @@ def test_signals_cut_off_only_their_login_session(
         # It may connect again, as logind reports its login session as present.
         service.attach()
         assert not service.lost
+
+
+def attach_once_allowed(service: Service) -> None:
+    deadline = time.monotonic() + WAIT
+    while isinstance(service.connect()[0].read(), Unavailable):
+        assert time.monotonic() < deadline
+
+
+# R-ACTIVITY-10
+@pytest.mark.usefixtures("signals_only")
+@pytest.mark.parametrize("cleared_by", [changed("LockedHint", "false"), removed])
+def test_lock_request_refuses_its_login_session_until_unlocked(
+    logind: FakeLogind, cleared_by: Announce
+) -> None:
+    with peer() as (connection, child), running() as service:
+        logind.session_pids[child.pid] = OTHER_SEAT.id
+        other = service.serve_silent(connection.dup())
+        _, ended = service.attach()
+        # logind reports the login session as unlocked throughout.
+        lock(logind, DESKTOP.path)
+        ended.result(WAIT)
+        assert "asked to lock" in service.refusal()
+        assert not other.done()
+
+        emit(logind, DESKTOP.path, SESSION, "Unlock", "@() ()")
+        changed("Active", "true")(logind, DESKTOP.path)
+        changed("LockedHint", "true")(logind, DESKTOP.path)
+        cleared_by(logind, OTHER_SEAT.path)
+        # Once the service refuses clients for sleep, it has handled the signals above.
+        sleep(logind, True)
+        other.result(WAIT)
+        sleep(logind, False)
+        deadline = time.monotonic() + WAIT
+        while "asked to lock" not in (reason := service.refusal()):
+            assert reason == "the computer is preparing to sleep"
+            assert time.monotonic() < deadline
+
+        cleared_by(logind, DESKTOP.path)
+        attach_once_allowed(service)
+
+
+# R-ACTIVITY-10
+@pytest.mark.usefixtures("signals_only")
+def test_logind_restart_refuses_only_older_login_sessions(logind: FakeLogind) -> None:
+    logind.began = {DESKTOP.id: 999, OTHER_SEAT.id: 1001}
+    with running() as service:
+        assert "logind restarted" in service.refusal()
+        # It may have been locked since before logind restarted.
+        changed("LockedHint", "false")(logind, DESKTOP.path)
+        assert "logind restarted" in service.refusal()
+        logind.session_pids[os.getpid()] = OTHER_SEAT.id
+        service.attach()
+
+
+# R-ACTIVITY-10
+@pytest.mark.usefixtures("signals_only")
+@pytest.mark.parametrize("unset", [0, 2**64 - 1])
+def test_unknown_start_times_admit_no_one(logind: FakeLogind, unset: int) -> None:
+    with running() as service:
+        logind.began = {DESKTOP.id: unset}
+        assert "no valid TimestampMonotonic" in service.refusal()
+        logind.began = {}
+        service.attach()
+    logind.started = unset
+    started = watch_access(lambda _: Unavailable(""), lambda _: None)
+    assert isinstance(started, Unavailable)
+    assert "no valid ExecMainStartTimestampMonotonic" in started.reason
 
 
 # R-ACTIVITY-10
@@ -247,9 +319,7 @@ def test_sleep_ends_access_until_the_computer_wakes(logind: FakeLogind) -> None:
         ended.result(WAIT)
         assert service.refusal() == "the computer is preparing to sleep"
         sleep(logind, False)
-        deadline = time.monotonic() + WAIT
-        while isinstance(service.connect()[0].read(), Unavailable):
-            assert time.monotonic() < deadline
+        attach_once_allowed(service)
         assert not service.lost
 
 
@@ -320,11 +390,11 @@ def test_losing_the_bus_ends_access_for_good(logind: FakeLogind) -> None:
 # R-ACTIVITY-10
 @pytest.mark.usefixtures("signals_only")
 @pytest.mark.parametrize("passed", [0, 1])
-@pytest.mark.parametrize("cause", ["logind", "sleep"])
+@pytest.mark.parametrize("cause", ["logind", "sleep", "lock"])
 def test_check_that_passes_after_access_ended_admits_no_one(
     logind: FakeLogind, monkeypatch: pytest.MonkeyPatch, passed: int, cause: str
 ) -> None:
-    """End all access while a connection's first or second check is in flight."""
+    """End access while a connection's first or second check is in flight."""
     checking, answer = Event(), Event()
     # The checks of a client on another seat, then those of the connection.
     other = replace(ACCESS, seat=OTHER_SEAT.seat)
@@ -337,15 +407,22 @@ def test_check_that_passes_after_access_ended_admits_no_one(
             assert answer.wait(WAIT)
         return result
 
+    def start_time(_bus: object, owner: str, *_: str) -> int:
+        return int(owner == LOGIND)
+
     monkeypatch.setattr(access_watch, "check_peer", check)
+    # A logind that stopped could not answer this, which would refuse the connection.
+    monkeypatch.setattr(access_watch, "start_time", start_time)
     with running() as service:
         _, other_ended = service.attach()
         _, ended = service.connect()
         assert checking.wait(WAIT)
         if cause == "logind":
             release_name(logind)
-        else:
+        elif cause == "sleep":
             sleep(logind, True)
+        else:
+            lock(logind, DESKTOP.path)
         other_ended.result(WAIT)
         answer.set()
         ended.result(WAIT)

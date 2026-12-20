@@ -831,6 +831,10 @@ eligible processes.
   its login session is asked to lock, is reported locked, stops being the active
   one on its seat or ends, and when the client otherwise may no longer receive
   activity reports (R-ACTIVITY-1). This leaves clients on other seats connected.
+  After a login session is asked to lock, the service refuses its new connections
+  until logind reports it unlocked or the service restarts. It refuses a login
+  session unless that began after logind last started, so when logind restarts the
+  user must log in again.
   When the computer prepares to sleep, the service ends every connection and
   refuses new ones until the computer has woken up. It accepts clients only once
   it can follow logind. When it loses logind or the system bus, it ends every
@@ -838,9 +842,10 @@ eligible processes.
   answer does not delay activity reports.
 
   Rationale: A client's access can end long after it connected, and the service
-  must not reveal when the next person uses the seat. Without logind, the service
-  cannot tell when that happens. A slow logind must not end an attached session
-  by holding up its reports.
+  must not reveal when the next person uses the seat. A desktop may lock some time
+  after it is asked to. When logind restarts, it forgets which login sessions are
+  locked. Without logind, the service cannot tell when that happens. A slow logind
+  must not end an attached session by holding up its reports.
 
 ## Teaching and lessons (TEACH)
 
