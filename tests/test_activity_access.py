@@ -120,6 +120,8 @@ class FakeLogind:
     # The login session of every other PID, if any.
     elsewhere: str | None = None
     on_lookup: Callable[[], None] = lambda: None
+    # Called before it answers whether the computer prepares to sleep.
+    on_start: Callable[[], None] = lambda: None
     # The D-Bus type it gives VTNr, which is "u" in logind, or None to omit it.
     vt_type: str | None = "u"
     preparing_for_sleep: bool = False
@@ -197,6 +199,7 @@ class FakeLogind:
         self, bus: Gio.DBusConnection, sender: str, path: str, interface: str, name: str
     ) -> GLib.Variant:
         if interface == MANAGER:
+            self.on_start()
             return GLib.Variant("b", self.preparing_for_sleep)
         if interface == USER:
             sessions = [(item.id, item.path) for item in self.sessions]
