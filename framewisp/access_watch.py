@@ -15,8 +15,8 @@ again each second, apart from the threads that answer clients and that receive
 signals, since logind may answer slowly or not at all.
 
 A login session that was asked to lock is refused until logind reports it unlocked,
-since the desktop may lock later or never report it. If the desktop ignores the
-request or does not tell logind, only a new login or a service restart ends that.
+since the desktop may lock later or never report it. If the desktop never tells
+logind, only a new login or a service restart ends that.
 
 logind does not keep LockedHint when it restarts, and the desktop sets it only when
 that changes. So login sessions that began before logind started are refused.
@@ -93,7 +93,7 @@ class AccessWatch:
         # no change after the reply goes unnoticed.
         manager = get_all(bus, MANAGER_PATH, MANAGER).unpack()
         self._sleeping: bool = manager["PreparingForSleep"]
-        # Of the logind that replied, or of a later one, whose start ends all access.
+        # If logind restarts before systemd replies, `_signal` ends all access.
         self._logind_started = start_time(
             bus, SYSTEMD, LOGIND_UNIT, SERVICE, "ExecMainStartTimestampMonotonic"
         )

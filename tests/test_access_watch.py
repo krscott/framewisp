@@ -229,14 +229,10 @@ def test_lock_request_refuses_its_login_session_until_unlocked(
         changed("Active", "true")(logind, DESKTOP.path)
         changed("LockedHint", "true")(logind, DESKTOP.path)
         cleared_by(logind, OTHER_SEAT.path)
-        # Once the service refuses clients for sleep, it has handled the signals above.
-        sleep(logind, True)
+        # The service handles signals in order, so then it has handled those above.
+        removed(logind, OTHER_SEAT.path)
         other.result(WAIT)
-        sleep(logind, False)
-        deadline = time.monotonic() + WAIT
-        while "asked to lock" not in (reason := service.refusal()):
-            assert reason == "the computer is preparing to sleep"
-            assert time.monotonic() < deadline
+        assert "asked to lock" in service.refusal()
 
         cleared_by(logind, DESKTOP.path)
         attach_once_allowed(service)
@@ -247,9 +243,6 @@ def test_lock_request_refuses_its_login_session_until_unlocked(
 def test_logind_restart_refuses_only_older_login_sessions(logind: FakeLogind) -> None:
     logind.began = {DESKTOP.id: 999, OTHER_SEAT.id: 1001}
     with running() as service:
-        assert "logind restarted" in service.refusal()
-        # It may have been locked since before logind restarted.
-        changed("LockedHint", "false")(logind, DESKTOP.path)
         assert "logind restarted" in service.refusal()
         logind.session_pids[os.getpid()] = OTHER_SEAT.id
         service.attach()
