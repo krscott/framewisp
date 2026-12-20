@@ -847,6 +847,8 @@ connects to it yet. Remove this note when both are done.
   requests or, like COSMIC, never report locking or unlocking, so waiting for an
   unlock could refuse their users until they log in again. A process of the same
   user can therefore connect again while such a desktop is locked (R-ACTIVITY-1).
+  An attached session must itself stop on a lock (R-ATTACH-13), and must stop
+  rather than reconnect once it loses the service (R-TAKEOVER-13).
   When logind restarts, it forgets which login sessions are locked. Without
   logind, the service cannot tell when access ends. A slow logind must not end an
   attached session by holding up its reports.
