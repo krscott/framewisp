@@ -7,8 +7,8 @@ checking another client nor another seat's devices can delay an answer.
 `serve` checks access only when a connection starts. Use the `SeatClients` of an
 `access_watch.AccessWatch`, which cuts off clients that lose access later.
 
-Nothing uses this yet. Its caller must accept the connections, and limit how many
-it serves at once. Each one takes a thread while it is checked, even if it is then
+Accept the connections with `activity_listener.listen`, which limits how many are
+served at once. Each one takes a thread while it is checked, even if it is then
 refused.
 """
 

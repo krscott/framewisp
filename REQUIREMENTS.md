@@ -714,11 +714,8 @@ investigate or ask; never invent a rationale.
 
 ## Activity reports (ACTIVITY)
 
-TODO: Nothing sends activity reports yet, so tests check eligibility directly,
-find and open synthetic input devices, feed simulated events to their detector
-and serve clients over socket pairs with simulated devices. Remove this note
-when a service observes a seat's devices and sends activity reports only to
-eligible processes.
+TODO: framewisp does not install the activity service, and no attached session
+connects to it yet. Remove this note when both are done.
 
 - **R-ACTIVITY-1** [test] Only a local process may receive activity reports,
   and only while it runs as the user of a login session that is a local,
@@ -841,6 +838,19 @@ eligible processes.
   must not reveal when the next person uses the seat. Without logind, the service
   cannot tell when that happens. A slow logind must not end an attached session
   by holding up its reports.
+
+- **R-ACTIVITY-11** [test] The activity service starts only if systemd passes it
+  exactly one socket, a listening local one that keeps messages apart
+  (`SOCK_SEQPACKET`). Otherwise it fails without opening an input device. It
+  opens a seat's devices only for a client that may receive activity reports
+  (R-ACTIVITY-1). When told to terminate, it ends every connection, closes all
+  input devices and exits successfully; before it accepts clients, the signal
+  simply ends it. When it cannot follow logind, at the start or later
+  (R-ACTIVITY-10), it closes all input devices and exits with a failure.
+
+  Rationale: systemd controls who may connect to the socket and keeps it open
+  while the service restarts. The failure tells systemd to restart the service,
+  which is the only way to recover from losing logind (R-ACTIVITY-10).
 
 ## Teaching and lessons (TEACH)
 
