@@ -16,6 +16,7 @@ from threading import Event, Thread
 import pytest
 from gi.repository import Gio, GLib
 
+from framewisp.access_watch import LOGIND_UNIT, SERVICE, SYSTEMD
 from framewisp.activity_access import (
     LOGIND,
     MANAGER,
@@ -125,6 +126,10 @@ class FakeLogind:
     # The D-Bus type it gives VTNr, which is "u" in logind, or None to omit it.
     vt_type: str | None = "u"
     preparing_for_sleep: bool = False
+    # When systemd started it, and when each login session began if not at 2000, in
+    # CLOCK_MONOTONIC microseconds.
+    started: int = 1000
+    began: dict[str, int] = field(default_factory=dict[str, int])
     # IDs of login sessions it still lists but has removed.
     removed: frozenset[str] = frozenset()
     # The connection it serves on, for emitting signals.
@@ -148,6 +153,7 @@ class FakeLogind:
             </interface>
             <interface name="{SESSION}">
               <property name="Id" type="s" access="read"/>
+              <property name="TimestampMonotonic" type="t" access="read"/>
               <property name="User" type="(uo)" access="read"/>
               <property name="Seat" type="(so)" access="read"/>
               <property name="Type" type="s" access="read"/>
@@ -161,8 +167,11 @@ class FakeLogind:
               <property name="UID" type="u" access="read"/>
               <property name="Sessions" type="a(so)" access="read"/>
             </interface>
+            <interface name="{SERVICE}">
+              <property name="ExecMainStartTimestampMonotonic" type="t" access="read"/>
+            </interface>
             </node>""")
-        manager, session, user = node.interfaces
+        manager, session, user, service = node.interfaces
         self.bus = bus
         bus.register_object(MANAGER_PATH, manager, self.method, self.property, None)
         for item in self.sessions:
@@ -170,6 +179,7 @@ class FakeLogind:
                 continue
             bus.register_object(item.path, session, None, self.property, None)
         bus.register_object(user_path(UID), user, None, self.property, None)
+        bus.register_object(LOGIND_UNIT, service, None, self.property, None)
 
     def method(
         self,
@@ -198,6 +208,8 @@ class FakeLogind:
     def property(
         self, bus: Gio.DBusConnection, sender: str, path: str, interface: str, name: str
     ) -> GLib.Variant:
+        if interface == SERVICE:
+            return GLib.Variant("t", self.started)
         if interface == MANAGER:
             self.on_start()
             return GLib.Variant("b", self.preparing_for_sleep)
@@ -211,6 +223,7 @@ class FakeLogind:
         seat_path = f"{MANAGER_PATH}/seat/{item.seat}" if item.seat else "/"
         return {
             "Id": GLib.Variant("s", item.id),
+            "TimestampMonotonic": GLib.Variant("t", self.began.get(item.id, 2000)),
             "User": GLib.Variant("(uo)", (item.uid, user_path(item.uid))),
             "Seat": GLib.Variant("(so)", (item.seat, seat_path)),
             "Type": GLib.Variant("s", item.type),
@@ -267,7 +280,10 @@ def bus(address: str) -> Iterator[Gio.DBusConnection]:
 
 @contextmanager
 def serving(address: str, logind: FakeLogind) -> Generator[None]:
-    """Serve `logind` from its own thread, since `check_peer` blocks on replies."""
+    """Serve `logind` from its own thread, since `check_peer` blocks on replies.
+
+    It also answers as systemd, for when logind started.
+    """
     context = GLib.MainContext()
     ready = Event()
     stop = Event()
@@ -276,17 +292,18 @@ def serving(address: str, logind: FakeLogind) -> Generator[None]:
         context.push_thread_default()
         bus = Gio.DBusConnection.new_for_address_sync(address, FLAGS, None, None)
         logind.register(bus)
-        bus.call_sync(
-            "org.freedesktop.DBus",
-            "/org/freedesktop/DBus",
-            "org.freedesktop.DBus",
-            "RequestName",
-            GLib.Variant("(su)", (LOGIND, 0)),
-            None,
-            Gio.DBusCallFlags.NONE,
-            5000,
-            None,
-        )
+        for name in (SYSTEMD, LOGIND):
+            bus.call_sync(
+                "org.freedesktop.DBus",
+                "/org/freedesktop/DBus",
+                "org.freedesktop.DBus",
+                "RequestName",
+                GLib.Variant("(su)", (name, 0)),
+                None,
+                Gio.DBusCallFlags.NONE,
+                5000,
+                None,
+            )
         ready.set()
         # A wakeup before the loop blocks still ends that wait.
         while not stop.is_set():

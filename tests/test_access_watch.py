@@ -193,9 +193,48 @@ def test_signals_cut_off_only_their_login_session(
         assert ended.result(WAIT) == "The client ended the connection."
         assert isinstance(reports.read(), Unavailable)
         assert all(devices.closed.is_set() for devices in service.opened)
-        # It may connect again, as logind reports its login session as present.
+        # It may connect again, as logind reports its login session as active and
+        # unlocked. Stock COSMIC does so even while it is locked.
         service.attach()
         assert not service.lost
+
+
+# R-ACTIVITY-10
+@pytest.mark.usefixtures("signals_only")
+def test_reported_lock_refuses_clients_until_unlocked(logind: FakeLogind) -> None:
+    with running() as service:
+        _, ended = service.attach()
+        logind.sessions = (replace(DESKTOP, locked=True), OTHER_SEAT)
+        lock(logind, DESKTOP.path)
+        ended.result(WAIT)
+        assert service.refusal() == "the login session is locked"
+        logind.sessions = (DESKTOP, OTHER_SEAT)
+        service.attach()
+
+
+# R-ACTIVITY-10
+@pytest.mark.usefixtures("signals_only")
+def test_logind_restart_refuses_only_older_login_sessions(logind: FakeLogind) -> None:
+    logind.began = {DESKTOP.id: 999, OTHER_SEAT.id: 1001}
+    with running() as service:
+        assert "logind restarted" in service.refusal()
+        logind.session_pids[os.getpid()] = OTHER_SEAT.id
+        service.attach()
+
+
+# R-ACTIVITY-10
+@pytest.mark.usefixtures("signals_only")
+@pytest.mark.parametrize("unset", [0, 2**64 - 1])
+def test_unknown_start_times_admit_no_one(logind: FakeLogind, unset: int) -> None:
+    with running() as service:
+        logind.began = {DESKTOP.id: unset}
+        assert "no valid TimestampMonotonic" in service.refusal()
+        logind.began = {}
+        service.attach()
+    logind.started = unset
+    started = watch_access(lambda _: Unavailable(""), lambda _: None)
+    assert isinstance(started, Unavailable)
+    assert "no valid ExecMainStartTimestampMonotonic" in started.reason
 
 
 # R-ACTIVITY-10
@@ -337,7 +376,12 @@ def test_check_that_passes_after_access_ended_admits_no_one(
             assert answer.wait(WAIT)
         return result
 
+    def start_time(_bus: object, owner: str, *_: str) -> int:
+        return int(owner == LOGIND)
+
     monkeypatch.setattr(access_watch, "check_peer", check)
+    # A logind that stopped could not answer this, which would refuse the connection.
+    monkeypatch.setattr(access_watch, "start_time", start_time)
     with running() as service:
         _, other_ended = service.attach()
         _, ended = service.connect()

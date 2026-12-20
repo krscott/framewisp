@@ -16,7 +16,12 @@ signals, since logind may answer slowly or not at all.
 
 Locking goes unnoticed on desktops that do not tell logind, such as COSMIC. After
 a lock request, a client may connect again until the desktop reports the lock,
-since some desktops ignore the request.
+since some desktops ignore the request or never report the lock. The service does
+not check that the user agreed to share their desktop: that is up to its client
+(see "Trust boundary" in docs/physical-input.md).
+
+logind does not keep LockedHint when it restarts, and the desktop sets it only when
+that changes. So login sessions that began before logind started are refused.
 """
 
 # pyright: reportMissingModuleSource=false
@@ -31,6 +36,8 @@ from framewisp.activity_access import (
     LOGIND,
     MANAGER,
     MANAGER_PATH,
+    SESSION,
+    TIMEOUT,
     Eligible,
     Ineligible,
     check_peer,
@@ -43,6 +50,11 @@ from framewisp.seat_clients import SeatClients, SeatSource
 
 # Seconds between checks of every client's access.
 CHECK_INTERVAL = 1.0
+SYSTEMD = "org.freedesktop.systemd1"
+LOGIND_UNIT = "/org/freedesktop/systemd1/unit/systemd_2dlogind_2eservice"
+SERVICE = "org.freedesktop.systemd1.Service"
+# What systemd gives for a time that is not set.
+UNSET = (0, 2**64 - 1)
 
 
 class AccessWatch:
@@ -77,6 +89,10 @@ class AccessWatch:
         # no change after the reply goes unnoticed.
         manager = get_all(bus, MANAGER_PATH, MANAGER).unpack()
         self._sleeping: bool = manager["PreparingForSleep"]
+        # If logind restarts before systemd replies, `_signal` ends all access.
+        self._logind_started = start_time(
+            bus, SYSTEMD, LOGIND_UNIT, SERVICE, "ExecMainStartTimestampMonotonic"
+        )
         self._threads = [
             Thread(target=target, daemon=True)
             for target in (self._receive_signals, self._recheck)
@@ -97,7 +113,23 @@ class AccessWatch:
             return Ineligible(self._ended)
         if self._sleeping:
             return Ineligible("the computer is preparing to sleep")
-        return check_peer(sock, self._bus)
+        access = check_peer(sock, self._bus)
+        if isinstance(access, Ineligible):
+            return access
+        try:
+            began = start_time(
+                self._bus, LOGIND, access.login_session, SESSION, "TimestampMonotonic"
+            )
+        except GLib.Error as error:
+            return Ineligible(
+                f"cannot tell when the login session began: {error.message}"
+            )
+        if began <= self._logind_started:
+            return Ineligible(
+                "logind restarted during the login session and may have forgotten "
+                "that it is locked; log out and in again"
+            )
+        return access
 
     def _end(self, reason: str) -> bool:
         """Refuse and cut off every client, or return False if that was done."""
@@ -156,6 +188,27 @@ class AccessWatch:
                 self._lose("logind stopped.")
             case _:
                 pass
+
+
+def start_time(
+    bus: Gio.DBusConnection, owner: str, path: str, interface: str, name: str
+) -> int:
+    """Return a property that holds a CLOCK_MONOTONIC time in microseconds.
+
+    Raises GLib.Error when the property is missing or not set.
+    """
+    value = (
+        bus.call_sync(
+            owner, path, "org.freedesktop.DBus.Properties", "Get",
+            GLib.Variant("(ss)", (interface, name)), GLib.VariantType("(v)"),
+            Gio.DBusCallFlags.NONE, TIMEOUT, None,
+        )
+        .get_child_value(0)
+        .get_variant()
+    )  # fmt: skip
+    if not value.is_of_type(GLib.VariantType("t")) or value.get_uint64() in UNSET:
+        raise GLib.Error(f"{owner} gave no valid {name}")
+    return value.get_uint64()
 
 
 def watch_access(
