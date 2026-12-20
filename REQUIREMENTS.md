@@ -846,10 +846,10 @@ connects to it yet. Remove this note when both are done.
   must not reveal when the next person uses the seat. Some desktops ignore lock
   requests or, like COSMIC, never report locking or unlocking, so waiting for an
   unlock could refuse their users until they log in again. A process of the same
-  user can therefore connect again while such a desktop is locked (R-ACTIVITY-1). When logind
-  restarts, it forgets which login sessions are locked. Without logind, the service
-  cannot tell when access ends. A slow logind must not end an attached session by
-  holding up its reports.
+  user can therefore connect again while such a desktop is locked (R-ACTIVITY-1).
+  When logind restarts, it forgets which login sessions are locked. Without
+  logind, the service cannot tell when access ends. A slow logind must not end an
+  attached session by holding up its reports.
 
 - **R-ACTIVITY-11** [test] The activity service starts only if systemd passes it
   exactly one socket, a listening local one that keeps messages apart

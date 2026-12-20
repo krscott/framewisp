@@ -165,8 +165,8 @@ So an attached session's runner, once it uses the service, must:
 - connect only after the user approved the desktop share;
 - end the share when the login session locks, which includes COSMIC's lock file, or
   when it can no longer watch for that (R-ATTACH-13);
-- end the share when it loses the service, and never reconnect by itself. The user
-  must attach again, which asks for approval again.
+- end the share when it loses the service (R-TAKEOVER-13), and never reconnect by
+  itself. The user must attach again, which asks for approval again.
 
 ### Limitations
 
@@ -177,8 +177,9 @@ So an attached session's runner, once it uses the service, must:
   program types through, which is observed too.
 - A virtual device counts as physical even if software makes up its input, as
   `ydotool` does, because it looks the same as a key remapper's.
-- Once the seat's last device is unplugged, physical input stays unavailable. The
-  caller must open a new source after another device is plugged in.
+- Once the seat's last device is unplugged, physical input stays unavailable, so
+  the activity service ends the connection. A new one works once another device is
+  plugged in.
 - Relative motion is measured in device counts, so a high-resolution mouse
   counts after a shorter movement.
 - A finger or palm resting on a touchpad counts as a held button.
@@ -186,7 +187,8 @@ So an attached session's runner, once it uses the service, must:
   looks idle, so physical input is unavailable on a seat that has one. The same
   goes for a pen tablet.
 - Observation can fail to start, or end, while an input device is being plugged in
-  or unplugged, at any seat. The caller should try again shortly.
+  or unplugged, at any seat. The activity service then ends the connection, but a
+  new one shortly afterwards can work.
 - A pen near its tablet counts only when it moves, touches or presses a button.
   Other axes than pointer position and wheels, such as joysticks, hats and touch
   rings, do not count.
