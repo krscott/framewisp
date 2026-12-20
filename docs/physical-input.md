@@ -147,6 +147,27 @@ counts that as input and reads the held keys again. If following the seat's
 device changes and reading all devices takes longer than 1 second in total,
 physical input becomes unavailable (R-ACTIVITY-3).
 
+### Trust boundary
+
+The activity service checks which user and login session a client belongs to, not
+that the user agreed to a desktop share. Any process of the user that passes the
+check (R-ACTIVITY-1) can connect by itself, even without an attached session. It
+learns roughly when there is input and whether a key or button is held, never which
+one.
+
+The service refuses a login session that logind reports as locked. Stock COSMIC
+does not tell logind when it locks. A lock request through logind still ends the
+current connection, but a process of the user can connect again and receive activity
+reports while the screen is locked (R-ACTIVITY-10).
+
+So an attached session's runner, once it uses the service, must:
+
+- connect only after the user approved the desktop share;
+- end the share when the login session locks, which includes COSMIC's lock file, or
+  when it can no longer watch for that (R-ATTACH-13);
+- end the share when it loses the service, and never reconnect by itself. The user
+  must attach again, which asks for approval again.
+
 ### Limitations
 
 - A program that grabs a device, such as a key remapper, hides that device's

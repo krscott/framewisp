@@ -730,9 +730,13 @@ connects to it yet. Remove this note when both are done.
   login session, so those are refused only when the user's desktop would be
   unknown. A process in another login session serves no desktop, so it is
   refused, but any process of the user can start one in the service manager, so
-  the user's own processes, even from a remote login, are not a boundary. A seat
-  counts as locked only when its desktop reports that to logind, which some
-  desktops, such as COSMIC, do not.
+  the user's own processes, even from a remote login, are not a boundary. The
+  service does not check that the user agreed to a desktop share; its client is
+  responsible for that. A seat counts as locked only when its desktop reports that
+  to logind, which some desktops, such as COSMIC, do not. While such a desktop is
+  locked, any process of the user, inside or outside an attached session, can
+  still learn when there is input and whether a key or button is held, but never
+  which one (R-ACTIVITY-4).
 
 - **R-ACTIVITY-2** [test] On a seat's Linux input devices, physical input is any
   key or button press or release, turning a wheel, or pointer motion of 5 units
@@ -828,12 +832,10 @@ connects to it yet. Remove this note when both are done.
   its login session is asked to lock, is reported locked, stops being the active
   one on its seat or ends, and when the client otherwise may no longer receive
   activity reports (R-ACTIVITY-1). This leaves clients on other seats connected.
-  After a login session is asked to lock, the service refuses its new connections
-  until logind has reported it locked and then unlocked, or the service restarts.
-  If it was already locked when asked, unlocking it is not enough: it must then be
-  locked and unlocked once more.
-  The service refuses a login session unless that began after logind last started,
-  so when logind restarts the user must log in again.
+  A lock request alone does not refuse later connections: each is checked anew.
+  The service refuses a login session unless it can tell that the login session
+  began after logind last started, so when logind restarts the user must log in
+  again.
   When the computer prepares to sleep, the service ends every connection and
   refuses new ones until the computer has woken up. It accepts clients only once
   it can follow logind. When it loses logind or the system bus, it ends every
@@ -841,11 +843,13 @@ connects to it yet. Remove this note when both are done.
   answer does not delay activity reports.
 
   Rationale: A client's access can end long after it connected, and the service
-  must not reveal when the next person uses the seat. A desktop may lock some time
-  after it is asked to, and an unlock reported before then may belong to an earlier
-  lock. When logind restarts, it forgets which login sessions are locked. Without
-  logind, the service cannot tell when that happens. A slow logind must not end an
-  attached session by holding up its reports.
+  must not reveal when the next person uses the seat. Some desktops ignore lock
+  requests or, like COSMIC, never report locking or unlocking, so waiting for an
+  unlock could refuse their users until they log in again. A process of the same
+  user can therefore connect again while such a desktop is locked (R-ACTIVITY-1). When logind
+  restarts, it forgets which login sessions are locked. Without logind, the service
+  cannot tell when access ends. A slow logind must not end an attached session by
+  holding up its reports.
 
 - **R-ACTIVITY-11** [test] The activity service starts only if systemd passes it
   exactly one socket, a listening local one that keeps messages apart
