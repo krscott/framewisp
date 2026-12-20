@@ -136,8 +136,7 @@ before using it (R-ACTIVITY-6). Its caller must be allowed to open the seat's
 devices and must first check that it may observe the seat.
 
 `python -m framewisp.activity_service` is that caller: the activity service, which
-systemd starts with a socket (R-ACTIVITY-11). framewisp does not install units for
-it, and attached sessions do not connect to it yet.
+systemd starts with a socket (R-ACTIVITY-11).
 
 The caller reads once at the start, then whenever the source's descriptor is
 readable. While input is held, it also reads about every 250 ms, because a grab

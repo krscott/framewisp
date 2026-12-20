@@ -39,7 +39,6 @@ class Service:
         self.listener = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
         self.listener.bind(self._path)
         self.listener.listen()
-        self.listener.settimeout(WAIT)
 
     def start(
         self, fd: int | None = None, environment: dict[str, str] | None = None
@@ -60,15 +59,16 @@ class Service:
         assert self._process is not None
         return self._process
 
-    def connect(self) -> RemoteReports:
+    def connect(self) -> socket.socket:
         client = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        client.settimeout(WAIT)
         client.connect(self._path)
         self._clients.append(client)
-        return RemoteReports(client)
+        return client
 
     def attach(self) -> RemoteReports:
         """Connect a client and wait until the service opened its devices."""
-        reports = self.connect()
+        reports = RemoteReports(self.connect())
         assert self.process.stdout is not None
         assert self.process.stdout.readline() == f"opened {DESKTOP.seat}\n"
         assert isinstance(reports.read(), ReportSample)
@@ -147,7 +147,7 @@ def test_opens_no_devices_for_a_refused_client(
 ) -> None:
     logind.session_pids.clear()
     service.start()
-    assert isinstance(service.connect().read(), Unavailable)
+    assert service.connect().recv(1) == b""
     service.process.send_signal(signal.SIGTERM)
     assert service.ended() == (0, "", "")
 

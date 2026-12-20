@@ -844,9 +844,9 @@ connects to it yet. Remove this note when both are done.
   (`SOCK_SEQPACKET`). Otherwise it fails without opening an input device. It
   opens a seat's devices only for a client that may receive activity reports
   (R-ACTIVITY-1). When told to terminate, it ends every connection, closes all
-  input devices and exits successfully. While it is still starting, it just ends
-  at once. When it cannot follow logind, when starting or later, it also ends
-  every connection and closes all input devices, but exits with a failure.
+  input devices and exits successfully; before it accepts clients, the signal
+  simply ends it. When it cannot follow logind, at the start or later
+  (R-ACTIVITY-10), it closes all input devices and exits with a failure.
 
   Rationale: systemd controls who may connect to the socket and keeps it open
   while the service restarts. The failure tells systemd to restart the service,

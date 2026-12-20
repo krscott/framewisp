@@ -2,10 +2,9 @@
 
 The caller, `activity_service`, must:
 
-- Open the AF_UNIX SOCK_SEQPACKET socket, let only `listen` accept from it, and
-  close it afterwards. `listen` never shuts it down, so a service manager that
-  also holds it can keep it open for the next start. Clients that connect
-  meanwhile wait in its backlog.
+- Pass a listening AF_UNIX SOCK_SEQPACKET socket, let only `listen` accept from
+  it, and close it afterwards. `listen` never shuts it down, so systemd can keep
+  it open for the next start. Clients that connect meanwhile wait in its backlog.
 - Pass `SeatClients.serve` as `serve`, and keep what it needs working until
   `listen` returns.
 """

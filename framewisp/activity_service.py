@@ -57,12 +57,12 @@ def main() -> str | None:
     if isinstance(listener, Unavailable):
         return listener.reason
     # Never closed, since SIGTERM can arrive until the process exits.
-    stop = os.eventfd(0)
+    stop, wake = os.pipe2(os.O_NONBLOCK | os.O_CLOEXEC)
     lost: list[str] = []
 
     def on_lost(reason: str) -> None:
         lost.append(reason)
-        os.eventfd_write(stop, 1)
+        os.write(wake, b"x")
 
     with listener:
         watch = watch_access(SeatPhysicalInput.open, on_lost)
@@ -71,9 +71,10 @@ def main() -> str | None:
         try:
             # Until here, SIGTERM ends the process at once, even while it waits for
             # logind. No client was accepted and no device opened by then.
-            signal.signal(
-                signal.SIGTERM, lambda signum, frame: os.eventfd_write(stop, 1)
-            )
+            # Writing from the handler could come too late: Python does not run it
+            # if SIGTERM arrives just before `listen` starts to wait.
+            signal.set_wakeup_fd(wake)
+            signal.signal(signal.SIGTERM, lambda signum, frame: None)
             # If logind was already lost, this accepts no one.
             listen(listener, watch.clients.serve, stop=stop)
         finally:
