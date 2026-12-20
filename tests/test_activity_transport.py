@@ -247,6 +247,7 @@ def test_silent_service_ends_observation(
 
 
 def test_first_answer_may_take_longer_and_keeps_its_reports(pair: Pair) -> None:
+    # R-TAKEOVER-10
     client, service = pair
     # When it starts, when the first answer arrives, then a normal read.
     reports = RemoteReports(client, clock=Clock(10, 13, 13, 13.01))
@@ -266,6 +267,7 @@ def test_first_answer_may_take_longer_and_keeps_its_reports(pair: Pair) -> None:
 def test_gives_up_on_a_first_answer_that_never_comes(
     pair: Pair, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # R-TAKEOVER-10
     monkeypatch.setattr(activity_transport, "START_TIMEOUT", 0.1)
     client, _ = pair
     reports = RemoteReports(client)
@@ -285,6 +287,7 @@ def test_stops_waiting_for_the_first_answer_when_interrupted(pair: Pair) -> None
 
 @pytest.mark.parametrize("data", [None, b"", encode(1)])
 def test_starts_only_with_a_valid_answer(pair: Pair, data: bytes | None) -> None:
+    # R-TAKEOVER-10
     client, service = pair
     if data is None:
         service.close()

@@ -555,20 +555,22 @@ def attach_session(
             "Ctrl+C here also stops sharing. Stop sharing before detaching from tmux or screen.",
             flush=True,
         )
+        watching = None
         if gnome_xorg():
-            print(
+            watching = (
                 "While sharing, framewisp watches this desktop for your own keyboard, mouse and touch input\n"
                 "and pauses agent actions while you use it. It ignores slow pointer motion and input sent\n"
                 "by programs, such as on-screen keyboards."
             )
         elif cosmic_wayland():
-            print(
+            watching = (
                 "While sharing, framewisp watches your seat's keyboards, mice and touch devices through the\n"
                 "activity service, if it is installed, and pauses agent actions while you use them.\n"
                 "It ignores slow pointer motion."
             )
-        if gnome_xorg() or cosmic_wayland():
+        if watching is not None:
             print(
+                f"{watching}\n"
                 "It does not log which keys or buttons you use, or where you point. If it cannot watch,\n"
                 "this terminal says so before it says Attached. This does not replace the stop shortcuts above.",
                 flush=True,
@@ -666,17 +668,26 @@ def _share_desktop(
                 "This session's terminal is no longer in the foreground; disconnecting."
             )
 
+    def check_stopped() -> None:
+        """Raise if the share was stopped or the user left the login session.
+
+        COSMIC's lock file, a login session that is closing and the loss of
+        logind send no event, so check for them now.
+        """
+        dispatch_events()
+        if watch is not None:
+            watch.check()
+        if stop.is_set():
+            assert portal is not None
+            raise portal.interruption("The desktop share was stopped.")
+
     def check_observing() -> None:
         lost = gate.lost()
         if lost is None:
             return
         # The activity service also ends the connection when the user leaves the
         # login session, which must end the share as a stop does.
-        if watch is not None:
-            watch.check()
-        if stop.is_set():
-            assert portal is not None
-            raise portal.interruption("Stopped sharing.")
+        check_stopped()
         raise RuntimeError(
             "Physical input can no longer be observed, so actions cannot "
             f"pause for you: {lost}"
@@ -917,14 +928,8 @@ def _share_desktop(
                             capture_descriptor = portal.capture_fd()
                         # A stop that arrived while the portal answered, such
                         # as a lock, ends the share before a lesson begins or
-                        # actions resume. COSMIC's lock file, a login session
-                        # that is closing and the loss of logind send no event,
-                        # so also check for them.
-                        dispatch_events()
-                        if watch is not None:
-                            watch.check()
-                        if stop.is_set():
-                            raise portal.interruption("Stopped while starting.")
+                        # actions resume.
+                        check_stopped()
                         if teaching is not None:
                             teaching.start(
                                 f"pipewiresrc fd={capture_descriptor} path={portal.node}"
@@ -956,11 +961,7 @@ def _share_desktop(
                             # loss and for a stop, such as a lock, before
                             # registering the indicator.
                             check_observing()
-                            dispatch_events()
-                            if watch is not None:
-                                watch.check()
-                            if stop.is_set():
-                                raise portal.interruption("Stopped while starting.")
+                            check_stopped()
                         try:
                             indicator.start()
                         except GLib.Error:

@@ -52,6 +52,12 @@ _REQUEST = b"\x01"
 # report's time and whether a key or button is held.
 _SAMPLE = struct.Struct("=dB")
 _REPORT = struct.Struct("=dB")
+# When the connection ends. A service that ends it with a request unread resets it.
+_ENDED = Unavailable("The activity service ended the connection.")
+_REFUSED = Unavailable(
+    "The activity service refused this login session or cannot watch its seat. "
+    "Another program may already use it, or you may need to log in again."
+)
 
 
 def answer(sock: socket.socket, source: ReportSource) -> str | None:
@@ -115,14 +121,15 @@ class RemoteReports:
         a current sample and adds this answer's reports.
         """
         began = self._clock()
-        lost = self._ask()
+        lost = None if self._ask() is None else _REFUSED
         while lost is None:
             if select.select([self._sock], [], [], _START_INTERVAL)[0]:
                 answer = self._receive(began, began, START_TIMEOUT)
                 if not isinstance(answer, Unavailable):
                     self._unread = answer[0].reports
                     return None
-                lost = answer
+                # The service does not say why it ends a connection.
+                lost = _REFUSED if answer is _ENDED else answer
             elif interrupted():
                 lost = Unavailable("Stopped waiting for the activity service.")
             elif self._clock() >= began + START_TIMEOUT:
@@ -162,8 +169,8 @@ class RemoteReports:
             # At most one request is unanswered, so sending never has to wait.
             self._sock.setblocking(False)
             self._sock.send(_REQUEST)
-        except OSError as error:
-            return _disconnected(error)
+        except OSError:
+            return _ENDED
         return None
 
     def _receive(
@@ -179,11 +186,11 @@ class RemoteReports:
             data = self._sock.recv(_SAMPLE.size + MAX_REPORTS * _REPORT.size + 1)
         except TimeoutError:
             return _late(timeout)
-        except OSError as error:
-            return _disconnected(error)
+        except OSError:
+            return _ENDED
         received = self._clock()
         if not data:
-            return Unavailable("The activity service ended the connection.")
+            return _ENDED
         if received >= deadline:
             return _late(timeout)
         sample = self._parse(data, asked, received)
@@ -227,7 +234,3 @@ class RemoteReports:
 
 def _late(timeout: float) -> Unavailable:
     return Unavailable(f"The activity service took over {timeout:g} s.")
-
-
-def _disconnected(error: OSError) -> Unavailable:
-    return Unavailable(f"Lost the activity service: {error.strerror}")

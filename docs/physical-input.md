@@ -140,18 +140,6 @@ devices and must first check that it may observe the seat.
 `python -m framewisp.activity_service` is that caller: the activity service, which
 systemd starts with a socket (R-ACTIVITY-11).
 
-On COSMIC on Wayland, an attached session uses the service if an administrator has
-installed it (R-TAKEOVER-14). Nothing else turns it on. Once the user has approved
-the share, `framewisp.activity_client` connects to `/run/framewisp-activity.sock`.
-It first checks that root owns the socket and `/run`, that no one else can write to
-`/run`, and that root, as systemd, listens on the socket. The service itself may run
-as another user.
-
-The service can take up to 10 seconds to give its first answer, as it may have to
-start. If it refuses the session or does not answer by then, the share starts
-without pauses and the terminal says so. The service does not say why it refused;
-one reason is that another program of the user's already uses it for the seat.
-
 The caller reads once at the start, then whenever the source's descriptor is
 readable. While input is held, it also reads about every 250 ms, because a grab
 can hide the release.
@@ -160,6 +148,17 @@ When the kernel drops events because they were read too slowly, the detector
 counts that as input and reads the held keys again. If following the seat's
 device changes and reading all devices takes longer than 1 second in total,
 physical input becomes unavailable (R-ACTIVITY-3).
+
+On COSMIC on Wayland, an attached session uses the service if an administrator has
+installed it (R-TAKEOVER-14). Nothing else turns it on. Once the user has approved
+the share, `framewisp.activity_client` connects to `/run/framewisp-activity.sock`.
+It first checks that root owns the socket and `/run`, that no one else can write to
+`/run`, and that root, as systemd, listens on the socket. The service itself may run
+as another user.
+
+The service can take up to 10 seconds to give its first answer, as it may have to
+start. If it refuses the login session or does not answer by then, the share starts
+without pauses and the terminal says so. The service does not say why it refused.
 
 ### Trust boundary
 

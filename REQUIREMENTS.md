@@ -701,8 +701,8 @@ investigate or ask; never invent a rationale.
 
   Rationale: Without observation, the user's input would no longer pause
   actions (R-TAKEOVER-10), and the user may not notice. The activity service also
-  ends its connection when the user locks the screen, so connecting again needs
-  fresh approval.
+  ends its connection when the login session may no longer receive activity
+  reports, so connecting again needs fresh approval.
 
 - **R-TAKEOVER-14** [test] An attached session observes physical input only on
   GNOME on Xorg and COSMIC on Wayland, only if the login session whose desktop it

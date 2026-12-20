@@ -218,7 +218,8 @@ def test_refused_client_falls_back_before_attaching(
     output = read_terminal(terminal, b"Actions enabled")
     warning = output.index(b"will not pause agent actions")
     assert warning < output.index(b"Attached:")
-    assert b"press Enter here" in output and b"activity service" in output
+    assert b"press Enter here" in output
+    assert b"activity service refused this login session" in output
     # It does not try again, even once the service would accept it.
     service.access = ACCESS
     os.write(terminal, b"\n")
@@ -282,6 +283,7 @@ def test_cosmics_lock_file_ends_the_share(
     assert service.opened[0].closed.wait(5)
 
 
+# R-TAKEOVER-10
 def test_waits_for_a_service_that_starts_slowly(
     service: Service, runner: Runner, tmp_path: Path
 ) -> None:
@@ -346,6 +348,7 @@ def test_teaching_never_connects(
     assert service.connections == 0
 
 
+# R-TAKEOVER-14
 def test_connects_to_a_socket_of_the_trusted_user(service: Service) -> None:
     reports = connect(lambda: False)
     assert isinstance(reports, RemoteReports)
