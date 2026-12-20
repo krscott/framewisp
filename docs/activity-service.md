@@ -85,9 +85,10 @@ Updating, stopping or removing the service ends the desktop shares that use it.
 
 ## Security
 
-- The service runs as a user of its own, `framewisp-activity`. The unit lets it read
-  input devices but not write to them. The user itself has no access to them. Do not add your account to the `input` group: every program you
-  run could then record your keystrokes and make up input.
+- The service runs as a user of its own, `framewisp-activity`. Only its unit gives it
+  access to input devices, and only to read them. Do not add your account to the
+  `input` group: every program you run could then record your keystrokes and make up
+  input.
 - systemd listens on `/run/framewisp-activity.sock`. Every user can connect, but the
   service opens the input devices only for a process of the user at the desktop.
 - That process learns roughly when there is input and whether a key or button is

@@ -21,8 +21,8 @@ RestartMaxDelaySec=10
 # Killing it after that loses nothing.
 TimeoutStopSec=30
 
-# The installation creates this user. Without it, systemd allocates one, which
-# dbus-daemon refuses.
+# The installation creates this user, since dbus-daemon refuses one that systemd
+# allocates. DynamicUser= then only adds sandboxing.
 User=framewisp-activity
 DynamicUser=yes
 # The group can also write to input devices, so DeviceAllow= limits it to reading.
