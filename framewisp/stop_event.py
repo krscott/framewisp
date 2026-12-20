@@ -1,5 +1,6 @@
 """The event that ends a session's runner."""
 
+import math
 import time
 from threading import Event
 
@@ -27,11 +28,9 @@ class StopEvent(Event):
 
     def wait(self, timeout: float | None = None) -> bool:
         """Wait for the event, noticing a request within `POLL_INTERVAL`."""
-        deadline = None if timeout is None else time.monotonic() + timeout
+        deadline = math.inf if timeout is None else time.monotonic() + timeout
         while not self.is_set():
-            remaining = (
-                POLL_INTERVAL if deadline is None else deadline - time.monotonic()
-            )
+            remaining = deadline - time.monotonic()
             if remaining <= 0:
                 return False
             super().wait(min(remaining, POLL_INTERVAL))
