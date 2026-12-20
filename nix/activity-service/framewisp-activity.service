@@ -21,8 +21,11 @@ RestartMaxDelaySec=10
 # Killing it after that loses nothing.
 TimeoutStopSec=30
 
-# The group can also write to input devices, so DeviceAllow= limits it to reading.
+# The installation creates this user. Without it, systemd allocates one, which
+# dbus-daemon refuses.
+User=framewisp-activity
 DynamicUser=yes
+# The group can also write to input devices, so DeviceAllow= limits it to reading.
 SupplementaryGroups=input
 DevicePolicy=closed
 DeviceAllow=char-input r

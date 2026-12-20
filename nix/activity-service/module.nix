@@ -21,6 +21,11 @@ in
   };
 
   config = lib.mkIf cfg.enable {
+    users.users.framewisp-activity = {
+      isSystemUser = true;
+      group = "framewisp-activity";
+    };
+    users.groups.framewisp-activity = { };
     systemd.packages = [ cfg.package ];
     # NixOS ignores the [Install] section of packaged units.
     systemd.sockets.framewisp-activity.wantedBy = [ "sockets.target" ];

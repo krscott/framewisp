@@ -33,6 +33,16 @@ let
             time.sleep(0.05)
         print("ended")
   '';
+  # Succeeds once the service ends the connection, before any request.
+  refused = pkgs.writeScript "refused-client" ''
+    #!${python.interpreter} -I
+    import socket
+
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+    sock.settimeout(20)
+    sock.connect("/run/framewisp-activity.sock")
+    assert sock.recv(1) == b""
+  '';
 in
 pkgs.testers.runNixOSTest {
   name = "framewisp-activity-service";
@@ -44,6 +54,8 @@ pkgs.testers.runNixOSTest {
       enable = true;
       package = activityService;
     };
+    # Ubuntu's bus, which is stricter about users than NixOS's default.
+    services.dbus.implementation = "dbus";
     users.users.alice.isNormalUser = true;
     users.users.bob.isNormalUser = true;
 
@@ -88,11 +100,14 @@ pkgs.testers.runNixOSTest {
     machine.succeed(f"systemd-analyze verify {SERVICE}")
 
     with subtest("A user without a desktop starts the service but opens no devices"):
-        assert machine.execute("timeout 3 su bob -c ${client}") == (124, "")
-        machine.succeed(f"systemctl is-active {SERVICE}")
+        machine.succeed("su bob -c ${refused}")
         assert opened_devices() == 0
-        assert machine.succeed(f"systemctl show -P DeviceAllow {SERVICE}") == "char-input r\n"
         assert machine.succeed(f"ps -o user= -p $(systemctl show -P MainPID {SERVICE})") == "framewisp-activity\n"
+
+    with subtest("The service can read input devices but not write to them"):
+        enter = f"echo $BASHPID > /sys/fs/cgroup/system.slice/{SERVICE}/cgroup.procs"
+        machine.succeed(f"bash -c '{enter} && : < /dev/input/event0'")
+        machine.fail(f"bash -c '{enter} && : >> /dev/input/event0'")
 
     with subtest("The user at the desktop receives reports without the input group"):
         machine.systemctl("start desktop.service")
@@ -116,7 +131,8 @@ pkgs.testers.runNixOSTest {
         ended = int(machine.succeed("grep -c ended /tmp/client"))
         machine.succeed(f"systemctl stop {SOCKET}")
         wait_for_lines("ended", ended + 1)
-        assert machine.succeed(f"systemctl show -P ActiveState -P Result {SERVICE}").split() == ["inactive", "success"]
+        machine.fail(f"systemctl is-active {SERVICE}")
+        assert machine.succeed(f"systemctl show -P Result {SERVICE}") == "success\n"
         machine.fail("test -e /run/framewisp-activity.sock")
   '';
 }

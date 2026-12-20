@@ -182,7 +182,7 @@
       }
     )
     // {
-      nixosModules.activity-service = import ./nix/activity-service/module.nix (
+      nixosModules.activity-service = nixpkgs.lib.modules.importApply ./nix/activity-service/module.nix (
         system: self.packages.${system}.activity-service
       );
     };

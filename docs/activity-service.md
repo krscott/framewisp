@@ -8,9 +8,9 @@ computer, on desktops where framewisp cannot see your input by itself. It is
 optional, and an administrator must install it because it reads the computer's
 input devices.
 
-It needs systemd with logind, Linux 6.5 or later and an `input` group that can read
-`/dev/input/event*`, as on NixOS and Ubuntu. Install the same framewisp version as
-the one you run.
+It needs an x86-64 computer, systemd with logind, Linux 6.5 or later and an `input`
+group that can read `/dev/input/event*`, as on NixOS and Ubuntu. Install the same
+framewisp version as the one you run.
 
 ## NixOS
 
@@ -40,8 +40,9 @@ Home Manager can install framewisp, but not this service: it runs as you, and mu
 not give your account access to input devices. Use a multi-user Nix installation,
 where only root can change `/nix/store`.
 
-In a root shell (`sudo -i`), choose the commit of framewisp to trust and install
-its units:
+In a root shell (`sudo -i`), choose the commit of framewisp to trust, create the
+service's user and install its units. If a flake provides your framewisp, the commit
+is its `rev` in `flake.lock`.
 
 ```sh
 rev=FULL_COMMIT_SHA
@@ -51,6 +52,7 @@ units=$profile/lib/systemd/system
 
 "$nix" --extra-experimental-features 'nix-command flakes' build --no-link \
   --profile "$profile" "github:krscott/framewisp/$rev#activity-service"
+useradd --system --user-group --shell /usr/sbin/nologin framewisp-activity
 systemctl link "$units/framewisp-activity.service"
 systemctl enable --now "$units/framewisp-activity.socket"
 ```
@@ -60,7 +62,8 @@ Never link the units from your home directory, `~/.nix-profile` or a `result` li
 and do not run `nix` from there as root. Any program of yours could replace those
 and then read all your input.
 
-To update, run the `build` command with another commit, then:
+To update, set the variables again with another commit, repeat the `build` command,
+then run:
 
 ```sh
 systemctl daemon-reload
@@ -75,14 +78,15 @@ disabling it also removes its units:
 systemctl stop framewisp-activity.socket
 systemctl disable framewisp-activity.socket framewisp-activity.service
 rm /nix/var/nix/profiles/framewisp-activity /nix/var/nix/profiles/framewisp-activity-*-link
+userdel framewisp-activity
 ```
 
 Updating, stopping or removing the service ends the desktop shares that use it.
 
 ## Security
 
-- The service runs as a temporary user of its own, which can read input devices but
-  not write to them. Do not add your account to the `input` group: every program you
+- The service runs as a user of its own, `framewisp-activity`. The unit lets it read
+  input devices but not write to them. The user itself has no access to them. Do not add your account to the `input` group: every program you
   run could then record your keystrokes and make up input.
 - systemd listens on `/run/framewisp-activity.sock`. Every user can connect, but the
   service opens the input devices only for a process of the user at the desktop.
@@ -105,8 +109,11 @@ journalctl -u framewisp-activity.service
 ```
 
 The service is inactive until the first client connects. After a failure, it
-restarts within 10 seconds. It never logs clients or input, so check these when it
-ends a connection at once:
+restarts within about 10 seconds. If the log repeats `Cannot watch logind: The
+connection is closed`, check that the user `framewisp-activity` exists.
+
+The service never logs clients or input, so check these when it ends a connection at
+once:
 
 - `loginctl session-status` must show an active, graphical login at a seat, in the
   foreground. Remote logins do not count. From a terminal that the desktop started,
