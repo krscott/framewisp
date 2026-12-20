@@ -73,6 +73,9 @@
         packages = {
           inherit (pkgs) framewisp;
           default = pkgs.framewisp;
+          activity-service = pkgs.callPackage ./nix/activity-service {
+            inherit (pkgs.python3.pkgs) framewisp;
+          };
         };
 
         checks =
@@ -81,6 +84,22 @@
             library = pkgs.linkFarm "framewisp-library-tests" (
               pkgs.lib.mapAttrsToList (name: path: { inherit name path; }) libraryChecks
             );
+          }
+          // {
+            activity-service =
+              let
+                # The library checks run the package's test phase.
+                framewisp = pkgs.python3.pkgs.framewisp.overridePythonAttrs (_: {
+                  doCheck = false;
+                });
+              in
+              import ./nix/activity-service/test.nix {
+                inherit pkgs framewisp;
+                module = self.nixosModules.activity-service;
+                activityService = self.packages.${system}.activity-service.override {
+                  inherit framewisp;
+                };
+              };
           }
           // builtins.listToAttrs (
             map (shard: {
@@ -161,5 +180,10 @@
 
         formatter = pkgs.nixfmt;
       }
-    );
+    )
+    // {
+      nixosModules.activity-service = import ./nix/activity-service/module.nix (
+        system: self.packages.${system}.activity-service
+      );
+    };
 }

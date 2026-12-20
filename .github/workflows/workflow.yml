@@ -132,9 +132,22 @@ jobs:
           ${{ runner.temp }}/framewisp-package-tests
         retention-days: 7
 
+  activity-service:
+    name: activity service
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+    - uses: actions/checkout@v5
+    - uses: cachix/install-nix-action@v31
+      with:
+        github_access_token: ${{ secrets.GITHUB_TOKEN }}
+
+    - name: Test the installed activity service in a virtual machine
+      run: nix build -L .#checks.x86_64-linux.activity-service
+
   build:
     if: always()
-    needs: [format, quality, library, package]
+    needs: [format, quality, library, package, activity-service]
     runs-on: ubuntu-latest
     steps:
     - name: Require all CI jobs to pass
