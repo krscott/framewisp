@@ -152,10 +152,9 @@ physical input becomes unavailable (R-ACTIVITY-3).
 On COSMIC on Wayland, an attached session uses the service if an administrator has
 [installed it](activity-service.md) (R-TAKEOVER-14). Nothing else turns it on. Once
 the user has approved the share, `framewisp.activity_client` connects to
-`/run/framewisp-activity.sock`.
-It first checks that root owns the socket and `/run`, that no one else can write to
-`/run`, and that root, as systemd, listens on the socket. The service itself may run
-as another user.
+`/run/framewisp-activity.sock`. It first checks that root owns the socket and
+`/run`, that no one else can write to `/run`, and that root, as systemd, listens on
+the socket. The service itself may run as another user.
 
 The service can take up to 10 seconds to give its first answer, as it may have to
 start. If it refuses the login session or does not answer by then, the share starts

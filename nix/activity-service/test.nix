@@ -7,26 +7,32 @@
 }:
 let
   python = framewisp.pythonModule.withPackages (_: [ framewisp ]);
-  # Keeps connecting as an attached session does, which also checks that root owns
-  # and listens on the socket, and prints when it is served, each activity report,
-  # and when the service ends the connection.
+  # Connects as an attached session does, which also checks that root owns and
+  # listens on the socket, and connects again whenever that fails or the service ends
+  # the connection. Prints when it is served, each activity report, and when the
+  # service ends the connection. Says on stderr why it could not connect.
   client = pkgs.writeScript "activity-client" ''
     #!${python.interpreter} -Iu
+    import sys
     import time
     from framewisp import activity_client
     from framewisp.physical_input import Unavailable
 
+    failure = None
     while True:
         time.sleep(0.2)
         reports = activity_client.connect(lambda: False)
         if isinstance(reports, Unavailable):
+            if reports.reason != failure:
+                failure = reports.reason
+                print(failure, file=sys.stderr)
             continue
+        failure = None
         print("served")
         while not isinstance(sample := reports.read(), Unavailable):
             for report in sample.reports:
                 print("held" if report.held else "idle")
             time.sleep(0.05)
-        reports.close()
         print("ended")
   '';
   # Succeeds once the service ends the connection, before any request.
@@ -68,6 +74,7 @@ pkgs.testers.runNixOSTest {
         TTYPath = "/dev/tty7";
         StandardInput = "tty";
         StandardOutput = "file:/tmp/client";
+        StandardError = "journal";
         ExecStartPre = "+${pkgs.kbd}/bin/chvt 7";
         ExecStart = client;
       };

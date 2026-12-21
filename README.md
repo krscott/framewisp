@@ -99,8 +99,9 @@ Pass `inputs` to your modules through `specialArgs` (NixOS) or
 }
 ```
 
-Apply your configuration normally. No framewisp service or dedicated module is
-needed.
+Apply your configuration normally. framewisp needs no service or dedicated
+module, except the optional [activity service](docs/activity-service.md), which
+lets your own input pause agent actions on COSMIC.
 
 ## Agent instructions
 
@@ -593,12 +594,11 @@ announces each change, and the indicator's icon and menu show whether actions
 are enabled or suspended. Agents have no command to resume actions.
 
 On GNOME on Xorg, and on COSMIC on Wayland if an administrator has installed the
-[activity service](docs/activity-service.md), framewisp watches
-for your own keyboard, mouse and touch input from when you approve the share
-until it ends. Using the desktop pauses agent actions until you stop for 5
-seconds; using it for 15 seconds, or three times within a minute, suspends them
-until you resume. Typing a command or a prompt to your agent on that desktop
-counts too.
+[activity service](docs/activity-service.md), framewisp watches for your own
+keyboard, mouse and touch input from when you approve the share until it ends.
+Using the desktop pauses agent actions until you stop for 5 seconds; using it
+for 15 seconds, or three times within a minute, suspends them until you resume.
+Typing a command or a prompt to your agent on that desktop counts too.
 After you approve the share or resume actions, they start once you release
 every key and button and stop for 1 second. Framewisp does not log which keys
 or buttons you use, or where you point. If it loses track of your input during
