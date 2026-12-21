@@ -62,6 +62,8 @@ def desktop_session(session_dir: Path) -> DesktopSessionMetadata:
     return session
 
 
+from test_stop_event import INTERRUPT_NEXT_WAIT
+
 from framewisp.desktop import lock_desktop, stop_sharing
 from framewisp.errors import SessionError
 from framewisp.physical_input import InputSample
@@ -492,7 +494,7 @@ def test_stale_attach_socket(
     assert "disconnected" in capsys.readouterr().err
 
 
-_SERVER = """
+_SERVER = INTERRUPT_NEXT_WAIT + """
 import errno
 import os
 import sys
@@ -600,6 +602,8 @@ class Portal:
         (root / 'waiting').touch()
         while not (root / 'approve').exists():
             attach.dispatch_events()
+            if (root / 'interrupt-wait').exists():
+                interrupt_next_wait()
             if self.stop.wait(.01):
                 raise self.interruption('Stopped while waiting for desktop permission.')
         if (root / 'no-size').exists():
@@ -1436,6 +1440,23 @@ def test_pending_consent_reserves_session(
     stdout, stderr = runner.communicate(timeout=5)
     assert "Stopped while waiting for desktop permission." in stderr
     assert "Stopped sharing" not in stdout
+
+
+@pytest.mark.parametrize("runner", ["attached", "teaching"], indirect=True)
+def test_signal_during_a_wait_cancels_pending_consent(
+    tmp_path: Path, runner: subprocess.Popen[str]
+) -> None:
+    metadata = tmp_path / "session" / "session.json"
+    assert metadata.exists()
+    (tmp_path / "interrupt-wait").touch()
+    try:
+        _, stderr = runner.communicate(timeout=5)
+    finally:
+        runner.kill()  # A deadlocked runner ignores SIGTERM.
+    assert runner.returncode == 0
+    assert "Stopped while waiting for desktop permission." in stderr
+    assert (tmp_path / "closed").exists()
+    assert not metadata.exists()
 
 
 def test_stop_sharing_cancels_long_input_and_waits_for_cleanup(
