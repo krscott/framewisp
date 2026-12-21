@@ -8,9 +8,10 @@
 let
   python = framewisp.pythonModule.withPackages (_: [ framewisp ]);
   # Connects as an attached session does, which also checks that root owns and
-  # listens on the socket, and connects again whenever that fails or the service ends
-  # the connection. Prints when it is served, each activity report, and when the
-  # service ends the connection. Says on stderr why it could not connect.
+  # listens on the socket. Unlike an attached session, it connects again whenever
+  # that fails or it loses the connection. Prints when it is served, each activity
+  # report, and when it loses the connection. Says on stderr why it lost the
+  # connection, and each new reason it cannot connect.
   client = pkgs.writeScript "activity-client" ''
     #!${python.interpreter} -Iu
     import sys
@@ -33,6 +34,7 @@ let
             for report in sample.reports:
                 print("held" if report.held else "idle")
             time.sleep(0.05)
+        print(sample.reason, file=sys.stderr)
         print("ended")
   '';
   # Succeeds once the service ends the connection, before any request.

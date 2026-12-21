@@ -99,9 +99,9 @@ Pass `inputs` to your modules through `specialArgs` (NixOS) or
 }
 ```
 
-Apply your configuration normally. framewisp needs no service or dedicated
-module, except the optional [activity service](docs/activity-service.md), which
-lets your own input pause agent actions on COSMIC.
+Apply your configuration normally. On COSMIC on Wayland, an administrator can
+also install the optional [activity service](docs/activity-service.md), which
+lets your own input pause agent actions.
 
 ## Agent instructions
 
