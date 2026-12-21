@@ -59,6 +59,7 @@ from framewisp.release_guard import (
     x11_desktop,
 )
 from framewisp.sessions import create_session_dir
+from framewisp.stop_event import StopEvent
 from framewisp.stream_server import StreamServer
 from framewisp.takeover import PAUSE_IDLE, ActionGate, ActionStateName, Blocked
 from framewisp.teaching import Teaching
@@ -623,7 +624,7 @@ def _share_desktop(
     low_latency: bool = False,
 ) -> int:
     """Hold the desktop share. The CLI must complete interactive consent first."""
-    stop, ready = Event(), Event()
+    stop, ready = StopEvent(), Event()
     lock = Lock()
     workers: list[Thread] = []
     failures: list[BaseException] = []
@@ -648,7 +649,7 @@ def _share_desktop(
     state: ActionStateName | None = None
 
     def request_stop(signum: int, frame: FrameType | None) -> None:
-        stop.set()
+        stop.request()
 
     def check_terminal() -> None:
         if terminal is not None and not foreground_terminal(terminal):

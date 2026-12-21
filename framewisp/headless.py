@@ -10,7 +10,6 @@ import time
 from contextlib import ExitStack
 from dataclasses import replace
 from pathlib import Path
-from threading import Event
 from types import FrameType
 
 from framewisp.connection import HeadlessSessionMetadata, reply
@@ -48,6 +47,7 @@ from framewisp.recovery import (
 from framewisp.screenshots import batch_screenshot
 from framewisp.session_requests import handle_session_command
 from framewisp.sessions import create_session_dir, new_file_error
+from framewisp.stop_event import StopEvent
 from framewisp.stream_server import StreamServer
 
 
@@ -155,13 +155,13 @@ def _run_session(
     (session_dir / "app-exit.json").unlink(missing_ok=True)
     (session_dir / "inputs.jsonl").write_text("", encoding="utf-8")
     (session_dir / "activity.jsonl").write_text("", encoding="utf-8")
-    stop = Event()
+    stop = StopEvent()
     stop_connection: socket.socket | None = None
     shutdown_error: str | None = None
     recording: Recording | None = None
 
     def request_stop(signum: int, frame: FrameType | None) -> None:
-        stop.set()
+        stop.request()
 
     previous_handlers = {
         sig: signal.signal(sig, request_stop) for sig in (signal.SIGINT, signal.SIGTERM)
