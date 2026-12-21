@@ -76,6 +76,7 @@ pkgs.testers.runNixOSTest {
         TTYPath = "/dev/tty7";
         StandardInput = "tty";
         StandardOutput = "file:/tmp/client";
+        # Keeps the reasons out of the lines that the test counts.
         StandardError = "journal";
         ExecStartPre = "+${pkgs.kbd}/bin/chvt 7";
         ExecStart = client;
