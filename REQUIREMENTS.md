@@ -714,8 +714,8 @@ investigate or ask; never invent a rationale.
 
 ## Activity reports (ACTIVITY)
 
-TODO: framewisp does not install the activity service, and no attached session
-connects to it yet. Remove this note when both are done.
+TODO: No attached session connects to the activity service yet. Remove this note
+when one does.
 
 - **R-ACTIVITY-1** [test] Only a local process may receive activity reports,
   and only while it runs as the user of a login session that is a local,
@@ -865,6 +865,15 @@ connects to it yet. Remove this note when both are done.
   Rationale: systemd controls who may connect to the socket and keeps it open
   while the service restarts. The failure tells systemd to restart the service,
   which is the only way to recover from losing logind (R-ACTIVITY-10).
+
+- **R-ACTIVITY-12** [test] The activity service runs only when an administrator
+  installs it. It then runs as a user of its own that can read input devices but
+  not write to them. Installing it gives no other user access to them.
+
+  Rationale: A user who can read input devices lets every program they run record
+  all keys typed. So framewisp never asks for that access, and an installation
+  that the user's own programs could change, such as one by Home Manager, must not
+  have it either.
 
 ## Teaching and lessons (TEACH)
 
