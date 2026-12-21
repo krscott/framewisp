@@ -7,30 +7,34 @@
 }:
 let
   python = framewisp.pythonModule.withPackages (_: [ framewisp ]);
-  # Keeps connecting, and prints when it is served, each activity report, and when
-  # the service ends the connection.
+  # Connects as an attached session does, which also checks that root owns and
+  # listens on the socket. Unlike an attached session, it connects again whenever
+  # that fails or it loses the connection. Prints when it is served, each activity
+  # report, and when it loses the connection. Says on stderr why it lost the
+  # connection, and each new reason it cannot connect.
   client = pkgs.writeScript "activity-client" ''
     #!${python.interpreter} -Iu
-    import socket
+    import sys
     import time
-    from framewisp.activity_transport import RemoteReports
+    from framewisp import activity_client
     from framewisp.physical_input import Unavailable
 
+    failure = None
     while True:
         time.sleep(0.2)
-        sock = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
-        try:
-            sock.connect("/run/framewisp-activity.sock")
-        except OSError:
+        reports = activity_client.connect(lambda: False)
+        if isinstance(reports, Unavailable):
+            if reports.reason != failure:
+                failure = reports.reason
+                print(failure, file=sys.stderr)
             continue
-        reports = RemoteReports(sock)
-        if isinstance(reports.read(), Unavailable):
-            continue
+        failure = None
         print("served")
         while not isinstance(sample := reports.read(), Unavailable):
             for report in sample.reports:
                 print("held" if report.held else "idle")
             time.sleep(0.05)
+        print(sample.reason, file=sys.stderr)
         print("ended")
   '';
   # Succeeds once the service ends the connection, before any request.
@@ -72,6 +76,8 @@ pkgs.testers.runNixOSTest {
         TTYPath = "/dev/tty7";
         StandardInput = "tty";
         StandardOutput = "file:/tmp/client";
+        # Keeps the reasons out of the lines that the test counts.
+        StandardError = "journal";
         ExecStartPre = "+${pkgs.kbd}/bin/chvt 7";
         ExecStart = client;
       };

@@ -490,8 +490,9 @@ investigate or ask; never invent a rationale.
 
 - **R-ATTACH-5** [test] Before the user confirms, `attach` explains continuous
   viewing and names `framewisp --stop-sharing` and Ctrl+C as ways to stop. On
-  GNOME on Xorg, it also explains that framewisp watches for physical input
-  (R-TAKEOVER-14) and that this does not replace the ways to stop.
+  GNOME on Xorg and COSMIC on Wayland, it also explains that framewisp watches
+  for physical input (R-TAKEOVER-14) and that this does not replace the ways to
+  stop.
 
   Rationale: The user needs to know how to end the desktop share before
   granting it, whether or not a sharing indicator appears, and must consent to
@@ -665,11 +666,14 @@ investigate or ask; never invent a rationale.
   including on Xwayland, after losing its connection to the X server or the
   activity service, or when reading from either takes over 1 second, it reports
   physical input as unavailable, never as idle. The same holds when the activity
-  service gives an invalid answer, or no current one within that second.
+  service gives an invalid answer, or no current one within that second. Only its
+  first answer may take up to 10 seconds, and no action runs until a current one
+  follows.
 
   Rationale: Xwayland sees only input sent to its own clients. Treating a
   blind spot as idle would let actions run over the user. Waiting longer for a
-  stalled server would also hold up the user's controls.
+  stalled server would also hold up the user's controls. The activity service may
+  first have to start, and the user can still stop the share meanwhile.
 
 - **R-TAKEOVER-11** [test] Observing physical input on an Xorg desktop passes on
   only whether input occurred and whether a key, button or touch is held. It
@@ -696,26 +700,30 @@ investigate or ask; never invent a rationale.
   ends the desktop share once it can no longer observe it.
 
   Rationale: Without observation, the user's input would no longer pause
-  actions (R-TAKEOVER-10), and the user may not notice.
+  actions (R-TAKEOVER-10), and the user may not notice. The activity service also
+  ends its connection when the login session may no longer receive activity
+  reports, so connecting again needs fresh approval.
 
 - **R-TAKEOVER-14** [test] An attached session observes physical input only on
-  GNOME on Xorg, only from the local X server on the virtual terminal of the
-  login session whose desktop it shares (R-ATTACH-13), only if that is a login
-  session of the user's that may receive activity reports (R-ACTIVITY-1), and
-  only from when the user approves the share until it ends. When it cannot, the
-  share still starts: before `Attached:`, the terminal says that physical input
-  will not pause actions, why, and how to suspend them. Teaching sessions never
-  observe physical input.
+  GNOME on Xorg and COSMIC on Wayland, only if the login session whose desktop it
+  shares (R-ATTACH-13) is one of the user's that may receive activity reports
+  (R-ACTIVITY-1), and only from when the user approves the share until it ends.
+  On Xorg, it observes only the local X server on that login session's virtual
+  terminal. On COSMIC, it uses the activity service, if installed. It sends the
+  service nothing unless the socket belongs to root, only root can replace it, and
+  root listens on it, and no setting names another socket. When it cannot observe
+  physical input, the share still starts: before `Attached:`, the terminal says
+  that physical input will not pause actions, why, and how to suspend them.
+  Teaching sessions never observe physical input.
 
   Rationale: `DISPLAY` can name another X server, such as a nested or forwarded
   one. Watching it would reveal input the user did not agree to share, and
-  would miss input on the desktop that actions reach. A user who cannot rely on
+  would miss input on the desktop that actions reach. A false activity service
+  could report that the user is idle. An administrator who installs the service
+  has opted in, so attaching needs no further choice. A user who cannot rely on
   pauses must learn it before an agent can act.
 
 ## Activity reports (ACTIVITY)
-
-TODO: No attached session connects to the activity service yet. Remove this note
-when one does.
 
 - **R-ACTIVITY-1** [test] Only a local process may receive activity reports,
   and only while it runs as the user of a login session that is a local,

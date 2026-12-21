@@ -156,7 +156,11 @@ def main() -> None:
     )
 
     attach = commands.add_parser(
-        "attach", help="share an existing desktop through its permission dialog"
+        "attach",
+        help="share an existing desktop through its permission dialog",
+        description="Share an existing desktop through its permission dialog. Your own "
+        "input pauses agent actions on GNOME on Xorg, and on COSMIC on Wayland if the "
+        "activity service is installed.",
     )
     attach.add_argument(
         "--low-latency",

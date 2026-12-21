@@ -41,12 +41,13 @@ Configure and test both emergency stop shortcuts described in the README.
 Start `framewisp SESSION attach` yourself in a foreground desktop terminal,
 type ATTACH, and approve sharing for one monitor. Never automate user consent.
 
-On GNOME on Xorg, your own input on the desktop, including typing a command,
-pauses actions and cancels the one in progress. Start agent commands with
-`sleep 10;`. To check a stop during input, start both with one command, then
-keep your hands off:
+On GNOME on Xorg, and on COSMIC with the [activity service](activity-service.md)
+installed, your own input on the desktop, including typing a command, pauses
+actions and cancels the one in progress. Start agent commands with `sleep 10;`.
+To check a stop during input, start both with one command, then keep your hands
+off:
 `(sleep 15; framewisp --stop-sharing) & sleep 10; framewisp SESSION drag X Y X2 Y2 --duration 20`.
-See [physical input](physical-input.md#live-checks).
+On GNOME on Xorg, also run the [physical input live checks](physical-input.md#live-checks).
 
 1. Confirm the indicator, active-sharing label or tooltip, and "Stop sharing" menu.
 2. Choose "Stop sharing" while idle. Verify screenshot and input requests fail and

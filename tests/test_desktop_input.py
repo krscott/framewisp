@@ -39,6 +39,7 @@ from Xlib import display as xdisplay
 from Xlib.ext import xinput
 
 from framewisp.activity_access import LoginSession
+from framewisp.activity_transport import RemoteReports
 from framewisp.client import Client
 from framewisp.desktop_input import observe_desktop
 from framewisp.login_watch import LoginSessionWatch, watch_login_session
@@ -290,12 +291,12 @@ def test_unnamed_virtual_terminal_falls_back_and_locking_still_stops(
 
 def observed(
     tmp_path: Path, address: str, logind: FakeLogind
-) -> XorgPhysicalInput | Unavailable:
+) -> XorgPhysicalInput | RemoteReports | Unavailable:
     with serving(address, logind):
         watch = watch_login_session(Event(), tmp_path)
         assert isinstance(watch, LoginSessionWatch), watch
         try:
-            return observe_desktop(watch)
+            return observe_desktop(watch, lambda: False)
         finally:
             watch.close()
 
@@ -379,7 +380,7 @@ def test_only_local_gnome_on_xorg_is_observed(
 
 # R-TAKEOVER-14
 def test_unknown_login_session_is_not_observed(gnome: str) -> None:
-    result = observe_desktop(None)
+    result = observe_desktop(None, lambda: False)
     assert isinstance(result, Unavailable)
     assert "cannot tell which login session" in result.reason
 

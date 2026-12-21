@@ -10,8 +10,9 @@ Both ends take an already connected AF_UNIX SOCK_SEQPACKET socket, which keeps
 messages apart, and must see the same `time.monotonic()` clock. Connecting them
 is up to the callers:
 
-- The client must make sure that it reached the activity service. It must connect
-  only when it starts to read, then keep reading.
+- The client must make sure that it reached the activity service, as
+  `activity_client.connect` does. It must connect only when it starts to read, then
+  keep reading.
 - The service must answer only a peer that may receive activity reports, and
   close the connection once the peer may not (`activity_access.check_peer`).
   Answers must not wait for that check, since a late one ends observation.
@@ -21,6 +22,7 @@ is up to the callers:
   the time an answer takes would show whether input was waiting.
 """
 
+import select
 import socket
 import struct
 import time
@@ -33,6 +35,11 @@ from framewisp.physical_input import Unavailable
 # hold up the user's controls meanwhile, but a brief stall must not end
 # observation.
 READ_TIMEOUT = 1.0
+# Seconds that `RemoteReports.start` may wait for the first answer. The service may
+# first have to start, ask logind about the client and open the seat's devices.
+START_TIMEOUT = 10.0
+# Seconds between checks whether to give up that wait.
+_START_INTERVAL = 0.05
 # Seconds after which a sample is too old to act on: input since then is unseen.
 MAX_AGE = 0.1
 # Reports in one sample, enough for a client that has not read for 16 seconds.
@@ -45,6 +52,12 @@ _REQUEST = b"\x01"
 # report's time and whether a key or button is held.
 _SAMPLE = struct.Struct("=dB")
 _REPORT = struct.Struct("=dB")
+# When the connection ends. A service that ends it with a request unread resets it.
+_ENDED = Unavailable("The activity service ended the connection.")
+_REFUSED = Unavailable(
+    "The activity service refused this login session or cannot watch its seat. "
+    "Another program may already use it, or you may need to log in again."
+)
 
 
 def answer(sock: socket.socket, source: ReportSource) -> str | None:
@@ -94,9 +107,38 @@ class RemoteReports:
         # The latest report in any sample.
         self._latest: Report | None = None
         self._lost: Unavailable | None = None
+        # Reports in the first answer, which the next `read` returns.
+        self._unread: tuple[Report, ...] = ()
 
     def close(self) -> None:
         self._sock.close()
+
+    def start(self, interrupted: Callable[[], bool]) -> Unavailable | None:
+        """Wait for the first answer, which can take longer than later ones.
+
+        Optional, but only before the first `read`. While waiting, it keeps calling
+        `interrupted` and gives up once that returns True. The next `read` asks for
+        a current sample and adds this answer's reports.
+        """
+        began = self._clock()
+        lost = self._ask()
+        while lost is None:
+            if select.select([self._sock], [], [], _START_INTERVAL)[0]:
+                answer = self._receive(began, began, START_TIMEOUT)
+                if not isinstance(answer, Unavailable):
+                    self._unread = answer[0].reports
+                    return None
+                lost = answer
+            elif interrupted():
+                lost = Unavailable("Stopped waiting for the activity service.")
+            elif self._clock() >= began + START_TIMEOUT:
+                lost = _late(START_TIMEOUT)
+        if lost is _ENDED:
+            # The service does not say why it ends a connection.
+            lost = _REFUSED
+        self._lost = lost
+        self.close()
+        return lost
 
     def read(self) -> ReportSample | Unavailable:
         if self._lost is not None:
@@ -109,33 +151,54 @@ class RemoteReports:
 
     def _read(self) -> ReportSample | Unavailable:
         """Ask for a sample, and again while the answer arrives too late to act on."""
-        asked = self._clock()
-        deadline = asked + READ_TIMEOUT
-        late = Unavailable(f"The activity service took over {READ_TIMEOUT:g} s.")
-        reports: tuple[Report, ...] = ()
+        began = asked = self._clock()
+        reports, self._unread = self._unread, ()
         while True:
-            try:
-                # At most one request is unanswered, so sending never has to wait.
-                self._sock.setblocking(False)
-                self._sock.send(_REQUEST)
-                self._sock.settimeout(deadline - asked)
-                data = self._sock.recv(_SAMPLE.size + MAX_REPORTS * _REPORT.size + 1)
-            except TimeoutError:
-                return late
-            except OSError as error:
-                return Unavailable(f"Lost the activity service: {error.strerror}")
-            received = self._clock()
-            if not data:
-                return Unavailable("The activity service ended the connection.")
-            if received >= deadline:
-                return late
-            sample = self._parse(data, asked, received)
-            if sample is None:
-                return Unavailable("The activity service gave an invalid answer.")
+            lost = self._ask()
+            if lost is not None:
+                return lost
+            answer = self._receive(asked, began, READ_TIMEOUT)
+            if isinstance(answer, Unavailable):
+                return answer
+            sample, received = answer
             reports += sample.reports
             if received - sample.now <= MAX_AGE:
                 return ReportSample(sample.now, reports, sample.quiet)
             asked = received
+
+    def _ask(self) -> Unavailable | None:
+        try:
+            # At most one request is unanswered, so sending never has to wait.
+            self._sock.setblocking(False)
+            self._sock.send(_REQUEST)
+        except OSError:
+            return _ENDED
+        return None
+
+    def _receive(
+        self, asked: float, began: float, timeout: float
+    ) -> tuple[ReportSample, float] | Unavailable:
+        """Return the answer to the request sent at `asked`, and when it arrived.
+
+        Wait until `timeout` seconds after `began`.
+        """
+        deadline = began + timeout
+        try:
+            self._sock.settimeout(deadline - asked)
+            data = self._sock.recv(_SAMPLE.size + MAX_REPORTS * _REPORT.size + 1)
+        except TimeoutError:
+            return _late(timeout)
+        except OSError:
+            return _ENDED
+        received = self._clock()
+        if not data:
+            return _ENDED
+        if received >= deadline:
+            return _late(timeout)
+        sample = self._parse(data, asked, received)
+        if sample is None:
+            return Unavailable("The activity service gave an invalid answer.")
+        return sample, received
 
     def _parse(self, data: bytes, asked: float, received: float) -> ReportSample | None:
         """Return the sample in an answer, or None if it is not a possible one.
@@ -169,3 +232,7 @@ class RemoteReports:
         self._previous = ReportSample(now, tuple(reports), bool(quiet))
         self._latest = latest
         return self._previous
+
+
+def _late(timeout: float) -> Unavailable:
+    return Unavailable(f"The activity service took over {timeout:g} s.")

@@ -1,11 +1,8 @@
 # Activity service
 
-TODO: No attached session uses the activity service yet. Remove this note when one
-does.
-
-The activity service lets an attached session pause actions when you use your
-computer, on desktops where framewisp cannot see your input by itself. It is
-optional, and an administrator must install it because it reads the computer's
+The activity service lets an attached session on COSMIC on Wayland pause actions
+when you use your computer, as framewisp cannot see your input there by itself. It
+is optional, and an administrator must install it because it reads the computer's
 input devices.
 
 It needs an x86-64 computer, systemd with logind, Linux 6.5 or later and an `input`

@@ -21,7 +21,7 @@ Framewisp's Python CLI manages the session and calls these tools:
 | wtype | Types non-ASCII text through a Wayland virtual keyboard with a matching keymap. |
 | grim | Captures the Wayland display as a PNG. Screenshots do not use VNC. |
 | python-xlib | Observes [physical input](docs/physical-input.md) on Xorg desktops through XInput 2, so that attached sessions on GNOME can pause actions. |
-| pyudev 0.24 or newer, with libudev | Finds the [input devices of the user's seat](docs/physical-input.md#linux-input-devices). |
+| pyudev 0.24 or newer, with libudev | Finds the [input devices of the user's seat](docs/physical-input.md#linux-input-devices) for the optional activity service, so that attached sessions on COSMIC can pause actions. |
 | PyWayland 0.4.19 or newer | Streams native display pixels from a private compositor supporting `ext-image-copy-capture-v1`. |
 | PipeWire and GStreamer with GstVideo | Stream the approved desktop monitor. Attached streaming requires a `pipewiresrc` with `on-disconnect` support. |
 | wf-recorder | Records the display as silent H.264 MP4 when requested, using its FFmpeg libraries. |
@@ -99,8 +99,9 @@ Pass `inputs` to your modules through `specialArgs` (NixOS) or
 }
 ```
 
-Apply your configuration normally. No framewisp service or dedicated module is
-needed.
+Apply your configuration normally. On COSMIC on Wayland, an administrator can
+also install the optional [activity service](docs/activity-service.md), which
+lets your own input pause agent actions.
 
 ## Agent instructions
 
@@ -592,21 +593,22 @@ the share ends Ctrl+S does not pause that terminal's output. The terminal
 announces each change, and the indicator's icon and menu show whether actions
 are enabled or suspended. Agents have no command to resume actions.
 
-On GNOME on Xorg, framewisp watches for your own keyboard, mouse and touch
-input from when you approve the share until it ends. Using the desktop pauses
-agent actions until you stop for 5 seconds; using it for 15 seconds, or three
-times within a minute, suspends them until you resume. Typing a command or a
-prompt to your agent on that desktop counts too.
+On GNOME on Xorg, and on COSMIC on Wayland if an administrator has installed the
+[activity service](docs/activity-service.md), framewisp watches for your own
+keyboard, mouse and touch input from when you approve the share until it ends.
+Using the desktop pauses agent actions until you stop for 5 seconds; using it
+for 15 seconds, or three times within a minute, suspends them until you resume.
+Typing a command or a prompt to your agent on that desktop counts too.
 After you approve the share or resume actions, they start once you release
 every key and button and stop for 1 second. Framewisp does not log which keys
 or buttons you use, or where you point. If it loses track of your input during
 the share, it stops sharing. See [physical input](docs/physical-input.md) for
 what it cannot detect.
 
-On other desktops, or when it cannot confirm that `DISPLAY` is the desktop you
-are sharing, the terminal says before `Attached:` that your input will not pause
-actions. Suspend actions yourself before you work on the shared desktop. Keep
-the emergency shortcuts configured either way.
+On other desktops, or when it cannot watch the desktop you are sharing, the
+terminal says before `Attached:` that your input will not pause actions, and
+why. Suspend actions yourself before you work on the shared desktop. Keep the
+emergency shortcuts configured either way.
 
 ### X11 desktops
 
