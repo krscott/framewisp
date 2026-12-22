@@ -21,11 +21,7 @@ from framewisp.errors import SessionError, display_command
 from framewisp.input_log import KEY_ACTIONS, CaptionCapture, input_error, log_input
 from framewisp.keys import CLICK_BUTTONS, SCROLL_BUTTONS, vnc_keys
 from framewisp.pointer import approach
-from framewisp.x11 import (
-    MAX_UNICODE_CHARACTERS,
-    UNICODE_CAPACITY_ERROR,
-    mapped_characters,
-)
+from framewisp.x11 import CAPACITY_ERROR, mapped_characters, over_capacity
 from framewisp.x11 import type_text as type_x11_text
 
 
@@ -159,17 +155,20 @@ class InputWorker:
             self.wait(connection)
             if self.x11:
                 # Check at dequeue time so mappings allocated by earlier jobs count.
-                characters = mapped_characters(self.session.runtime_directory)
-                for index, step in enumerate(batch.steps):
-                    if isinstance(step, InputAction) and step.action == "type":
-                        characters.update(
-                            char
-                            for char in cast(str, step.parameters["text"])
-                            if not char.isascii()
+                failed = over_capacity(
+                    mapped_characters(self.session.runtime_directory),
+                    [
+                        (
+                            cast(str, step.parameters["text"])
+                            if isinstance(step, InputAction) and step.action == "type"
+                            else ""
                         )
-                        if len(characters) > MAX_UNICODE_CHARACTERS:
-                            data.update(failed_index=index, failed_phase="validation")
-                            raise SessionError(UNICODE_CAPACITY_ERROR)
+                        for step in batch.steps
+                    ],
+                )
+                if failed is not None:
+                    data.update(failed_index=failed, failed_phase="validation")
+                    raise SessionError(CAPACITY_ERROR)
             for index, step in enumerate(batch.steps):
                 step_started = time.monotonic()
                 result: dict[str, object] = {

@@ -31,10 +31,20 @@
           map (shard: {
             name = "library-${toString shard}";
             value = pkgs.framewisp.overridePythonAttrs (old: {
+              doCheck = true;
               pytestFlags = (old.pytestFlags or [ ]) ++ [
                 "--test-shards=${toString libraryShards}"
                 "--test-shard=${toString shard}"
+                "--junitxml=junit.xml"
               ];
+              # Fails the check unless pytest ran at least one test.
+              postPhases = (old.postPhases or [ ]) ++ [ "requireTestReportPhase" ];
+              requireTestReportPhase = ''
+                grep -qs '<testsuite [^>]*tests="[1-9]' junit.xml || {
+                  echo "pytest ran no tests in library shard ${toString shard}" >&2
+                  exit 1
+                }
+              '';
             });
           }) (pkgs.lib.range 1 libraryShards)
         );
@@ -86,20 +96,12 @@
             );
           }
           // {
-            activity-service =
-              let
-                # The library checks run the package's test phase.
-                framewisp = pkgs.python3.pkgs.framewisp.overridePythonAttrs (_: {
-                  doCheck = false;
-                });
-              in
-              import ./nix/activity-service/test.nix {
-                inherit pkgs framewisp;
-                module = self.nixosModules.activity-service;
-                activityService = self.packages.${system}.activity-service.override {
-                  inherit framewisp;
-                };
-              };
+            activity-service = import ./nix/activity-service/test.nix {
+              inherit pkgs;
+              inherit (pkgs.python3.pkgs) framewisp;
+              module = self.nixosModules.activity-service;
+              activityService = self.packages.${system}.activity-service;
+            };
           }
           // builtins.listToAttrs (
             map (shard: {
@@ -126,7 +128,7 @@
             ];
             packages = [
               pkgs.python3.pkgs.venvShellHook
-              pkgs.framewisp.sway
+              pkgs.sway-unwrapped
               pkgs.wayvnc
               pkgs.grim
               pkgs.wf-recorder

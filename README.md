@@ -12,7 +12,7 @@ Framewisp's Python CLI manages the session and calls these tools:
 
 | Component | Role |
 | --- | --- |
-| Sway / wlroots | Runs the headless Wayland display with Pixman software rendering. |
+| Sway / wlroots 0.20.3 or newer | Runs the headless Wayland display with Pixman software rendering. Older wlroots can leave an X11 window unmapped. |
 | wayvnc | Provides virtual pointer and keyboard devices through a VNC server on a private Unix socket. |
 | vncdotool API | Sends clicks, drags, scrolling, and keyboard input to wayvnc. |
 | Mesa | Provides the software drivers (lavapipe and llvmpipe) that draw Vulkan and OpenGL apps. |
@@ -1430,15 +1430,20 @@ in the Nix package, to create a keymap for its characters. Unicode intervals rou
 up to whole milliseconds; `wtype` also adds about 4 ms per character for key
 press/release. `--interval 0` removes the between-character pauses.
 
-In an X11 session, Unicode text uses persistent mappings in the private server
-and `xdotool` key events. A 100 ms pause initializes XTest input before typing;
-then pauses occur between characters. `--interval 0` removes
-the between-character pauses. Each session supports at most 128 distinct
-non-ASCII characters across its text commands; repeats do not count again.
-Start a new session to use a different character set once that limit is reached.
-A command that would exceed the limit fails before sending any input. These
-mappings use upper keycodes reserved by framewisp; ordinary US keys
-and the supported shortcuts retain their mappings.
+In an X11 session, a command containing non-ASCII text uses persistent mappings
+in the private server and `xdotool` key events. A 100 ms pause initializes XTest
+input before typing; then pauses occur between characters. `--interval 0` removes
+the between-character pauses. Each mapping gives a character its own key, with
+the same character with or without Shift, because Xwayland can ignore Shift
+sent through XTest. Non-ASCII characters need a mapping, and so do uppercase
+letters and Shift punctuation such as `!` in a command that also contains
+non-ASCII. Each session supports at most 128 distinct mapped characters across
+its text commands; repeats do not count again. Pure ASCII commands, and lowercase
+letters, digits, and unshifted punctuation in mixed commands, use ordinary US
+keys and never count. Start a new session to use a different character set
+once that limit is reached. A command that would exceed the limit fails before
+sending any input. These mappings use upper keycodes reserved by framewisp;
+ordinary US keys and the supported shortcuts retain their mappings.
 
 LibreOffice Writer was tested as a system-wide Flatpak with a private D-Bus session:
 
@@ -1610,8 +1615,9 @@ Run `nix flake check` to test the installed package in an empty environment,
 including real input, screenshots, and recording. This checks that it works
 without the development shell.
 
-`nix flake check` also runs the full library suite. CI runs that suite once in
-its `library` job and splits the installed-package GUI suite across shards. The
+`nix flake check` also runs the full library suite, which building or
+installing the package skips. CI splits the library suite and the
+installed-package GUI suite across shards. The
 development-shell pytest pass checks basic input and screenshots on Wayland and
 X11, plus X11 connection diagnostics.
 The GUI passes report the 25 slowest test phases with `--durations=25`.

@@ -2,22 +2,55 @@
 
 import json
 import subprocess
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
+from string import ascii_uppercase
 
 from framewisp.errors import SessionError, display_command
+from framewisp.keys import UNSHIFTED_KEYS
 
-MAX_UNICODE_CHARACTERS = 128
-UNICODE_CAPACITY_ERROR = (
-    "X11 typing supports at most 128 distinct non-ASCII characters per session. "
-    "Start a new session to use a different character set."
+MAX_MAPPED_CHARACTERS = 128
+CAPACITY_ERROR = (
+    f"X11 typing supports at most {MAX_MAPPED_CHARACTERS} distinct mapped "
+    "characters per session: "
+    "non-ASCII characters, plus uppercase letters and Shift punctuation in text "
+    "that also contains non-ASCII. Start a new session to use a different "
+    "character set."
 )
+# Xwayland can ignore XTest Shift, so xdotool cannot type these on their US keys.
+SHIFTED_ASCII = frozenset(ascii_uppercase).union(UNSHIFTED_KEYS)
 
 
-def mapped_characters(runtime_dir: Path) -> set[str]:
-    path = runtime_dir / "x11-keymap.json"
-    codes: dict[str, int] = json.loads(path.read_text()) if path.exists() else {}
-    return set(codes)
+def keymap_path(runtime_dir: Path) -> Path:
+    return runtime_dir / "x11-keymap.json"
+
+
+def mapped_characters(runtime_dir: Path) -> dict[str, int]:
+    """Return the session's persistent character keycodes."""
+    path = keymap_path(runtime_dir)
+    return json.loads(path.read_text()) if path.exists() else {}
+
+
+def needs_mapping(text: str) -> list[str]:
+    """Return the distinct characters of an X11 text command that need a keycode."""
+    # Pure ASCII text uses VNC and the US keymap, which sends Shift itself.
+    if text.isascii():
+        return []
+    return [
+        char
+        for char in dict.fromkeys(text)
+        if not char.isascii() or char in SHIFTED_ASCII
+    ]
+
+
+def over_capacity(mapped: Iterable[str], texts: Sequence[str]) -> int | None:
+    """Return the index of the first text that would exceed the mapping limit."""
+    characters = set(mapped)
+    for index, text in enumerate(texts):
+        characters.update(needs_mapping(text))
+        if len(characters) > MAX_MAPPED_CHARACTERS:
+            return index
+    return None
 
 
 def type_text(
@@ -31,13 +64,10 @@ def type_text(
     # Apps resolve queued keycodes later. Never reuse a code for a
     # different character, even across completed commands while an app is busy.
     runtime_dir = Path(env["XDG_RUNTIME_DIR"])
-    path = runtime_dir / "x11-keymap.json"
-    codes: dict[str, int] = json.loads(path.read_text()) if path.exists() else {}
-    characters = [
-        char for char in dict.fromkeys(text) if not char.isascii() and char not in codes
-    ]
-    if len(codes) + len(characters) > MAX_UNICODE_CHARACTERS:
-        raise SessionError(UNICODE_CAPACITY_ERROR, input_message=UNICODE_CAPACITY_ERROR)
+    codes = mapped_characters(runtime_dir)
+    if over_capacity(codes, [text]) is not None:
+        raise SessionError(CAPACITY_ERROR, input_message=CAPACITY_ERROR)
+    characters = [char for char in needs_mapping(text) if char not in codes]
     # Upper US keycodes, excluding the modifier aliases. Numeric xdotool codes
     # avoid its temporary Unicode remappings, which lose queued characters.
     available = [
@@ -45,8 +75,11 @@ def type_text(
     ]
     added = dict(zip(characters, available[len(codes) :]))
     if added:
+        # Both levels hold the character, so held or ignored Shift never changes
+        # its case. One keysym alone would make X derive a lowercase level.
         mapping = "".join(
-            f"keycode {code} = U{ord(char):04X}\n" for char, code in added.items()
+            f"keycode {code} = U{ord(char):04X} U{ord(char):04X}\n"
+            for char, code in added.items()
         )
         display_command(
             session_dir,
@@ -60,14 +93,17 @@ def type_text(
             input_content=True,
         )
         codes.update(added)
-        path.write_text(json.dumps(codes))
+        keymap_path(runtime_dir).write_text(json.dumps(codes))
     # The first XTest event initializes Xwayland's virtual keyboard. Release an
     # already-up modifier, then allow focus to settle before typing real keys.
     arguments = ["xdotool", "keyup", "Shift_L", "sleep", "0.1"]
-    for index, character in enumerate(text):
+    # Mapped characters use their keycodes; the rest are unshifted US keysyms.
+    keys = [
+        str(codes[char]) if char in codes else f"0x{ord(char):02x}" for char in text
+    ]
+    for index, key in enumerate(keys):
         if index and interval:
             arguments.extend(["sleep", str(interval)])
-        key = str(codes[character]) if character in codes else f"0x{ord(character):02x}"
         arguments.extend(["key", "--delay", "0", key])
     try:
         return display_command(
@@ -89,11 +125,7 @@ def type_text(
                     "keyup",
                     "--delay",
                     "0",
-                    *dict.fromkeys(
-                        str(codes[c]) if c in codes else f"0x{ord(c):02x}" for c in text
-                    ),
-                    "Shift_L",
-                    "Shift_R",
+                    *dict.fromkeys(keys),
                 ],
                 env=env,
                 check=True,

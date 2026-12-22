@@ -209,8 +209,10 @@ see the modifier held first. Change it with `--modifier-lead SECONDS`, or
 `"modifier_lead"` in a batch step; 0 sends everything together.
 
 `type` rejects newlines, tabs, and other nonprintable characters; send `key Return`
-or `key Tab` separately. X11 sessions support 128 distinct non-ASCII characters
-across text commands; start a fresh session if that limit is reached.
+or `key Tab` separately. X11 sessions support 128 distinct mapped characters
+across text commands: non-ASCII characters, plus uppercase letters and Shift
+punctuation in text that also contains non-ASCII. Pure ASCII text never counts.
+Start a fresh session if that limit is reached.
 
 Timing values are finite seconds, including fractions. Input/screenshot delays may
 be zero; inspection requires a positive timeout. Input completion does not verify
@@ -476,7 +478,7 @@ A successful screenshot is an artifact, not proof that the app finished processi
 Inspect it or check an app-specific acknowledgement before claiming success.
 Each input retains its own log records and any caption its clip selects.
 
-Before an X11 batch sends input, the worker checks all its Unicode characters
+Before an X11 batch sends input, the worker checks all its mapped characters
 against the session's 128-character mapping limit, including mappings allocated
 by earlier queued jobs. A capacity failure returns no step results, zero completed
 steps, `failed_phase: "validation"`, and the index that exceeds the limit.

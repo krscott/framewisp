@@ -358,9 +358,8 @@ class StreamServer:
                     if due is None
                     else min(86400, max(0.0, due - time.monotonic()))
                 )
-                readable, _, _ = select.select(
-                    [self._read, source.fd, *readers], [], [], delay
-                )
+                waiting: list[socket.socket | int] = [self._read, source.fd, *readers]
+                readable, _, _ = select.select(waiting, [], [], delay)
                 readable_source = source.fd in readable
                 if self._stop.is_set():
                     return
