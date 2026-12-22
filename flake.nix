@@ -37,10 +37,13 @@
                 "--test-shard=${toString shard}"
                 "--junitxml=junit.xml"
               ];
-              # Fails the check if pytest did not run, even when the test phase is skipped.
+              # Fails the check unless pytest ran at least one test.
               postPhases = (old.postPhases or [ ]) ++ [ "requireTestReportPhase" ];
               requireTestReportPhase = ''
-                grep -q '<testsuite [^>]*tests="[1-9]' junit.xml
+                grep -qs '<testsuite [^>]*tests="[1-9]' junit.xml || {
+                  echo "pytest ran no tests in library shard ${toString shard}" >&2
+                  exit 1
+                }
               '';
             });
           }) (pkgs.lib.range 1 libraryShards)

@@ -12,7 +12,7 @@ Framewisp's Python CLI manages the session and calls these tools:
 
 | Component | Role |
 | --- | --- |
-| Sway / wlroots | Runs the headless Wayland display with Pixman software rendering. |
+| Sway / wlroots 0.20.3 or newer | Runs the headless Wayland display with Pixman software rendering. Older wlroots can leave an X11 window unmapped. |
 | wayvnc | Provides virtual pointer and keyboard devices through a VNC server on a private Unix socket. |
 | vncdotool API | Sends clicks, drags, scrolling, and keyboard input to wayvnc. |
 | Mesa | Provides the software drivers (lavapipe and llvmpipe) that draw Vulkan and OpenGL apps. |
@@ -1611,8 +1611,8 @@ including real input, screenshots, and recording. This checks that it works
 without the development shell.
 
 `nix flake check` also runs the full library suite, which building or
-installing the package skips. CI runs that suite once in
-its `library` job and splits the installed-package GUI suite across shards. The
+installing the package skips. CI splits the library suite and the
+installed-package GUI suite across shards. The
 development-shell pytest pass checks basic input and screenshots on Wayland and
 X11, plus X11 connection diagnostics.
 The GUI passes report the 25 slowest test phases with `--durations=25`.
