@@ -4,12 +4,6 @@
   shards,
 }:
 assert shards > 0 && shard >= 1 && shard <= shards;
-let
-  # The library checks run the package's test phase across separate shards.
-  framewisp = pkgs.framewisp.overridePythonAttrs (_: {
-    doCheck = false;
-  });
-in
 pkgs.runCommand "framewisp-package-test-${toString shard}-of-${toString shards}"
   {
     nativeBuildInputs = [ pkgs.gobject-introspection ];
@@ -22,11 +16,11 @@ pkgs.runCommand "framewisp-package-test-${toString shard}-of-${toString shards}"
     export HOME="$TMPDIR"
     mkdir -p "$out"
     ${pkgs.coreutils}/bin/env -i \
-      ${framewisp}/bin/framewisp --agent-skill > agent-skill.md
+      ${pkgs.framewisp}/bin/framewisp --agent-skill > agent-skill.md
     ${pkgs.diffutils}/bin/diff ${../framewisp/SKILL.md} agent-skill.md
     ${pkgs.coreutils}/bin/env -i \
       HOME="$HOME" \
-      PATH="${framewisp}/bin:${pkgs.ffmpeg}/bin:${pkgs.qt6.qtdeclarative}/bin:${pkgs.git}/bin:${pkgs.gnugrep}/bin:${pkgs.fontconfig.bin}/bin:${pkgs.coreutils}/bin:${pkgs.dbus}/bin:${pkgs.vulkan-tools}/bin:${pkgs.mesa-demos}/bin" \
+      PATH="${pkgs.framewisp}/bin:${pkgs.ffmpeg}/bin:${pkgs.qt6.qtdeclarative}/bin:${pkgs.git}/bin:${pkgs.gnugrep}/bin:${pkgs.fontconfig.bin}/bin:${pkgs.coreutils}/bin:${pkgs.dbus}/bin:${pkgs.vulkan-tools}/bin:${pkgs.mesa-demos}/bin" \
       QML_IMPORT_PATH="${pkgs.qt6.qtdeclarative}/lib/qt-6/qml" \
       QT_PLUGIN_PATH="${pkgs.qt6.qtbase}/lib/qt-6/plugins" \
       GI_TYPELIB_PATH="$GI_TYPELIB_PATH" \

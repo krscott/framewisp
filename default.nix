@@ -9,8 +9,6 @@
   pywayland,
   xlib,
   pyudev,
-  wayland-protocols,
-  fetchPypi,
   pygobject-stubs,
   pillow,
   wrapGAppsHook4,
@@ -166,8 +164,6 @@ buildPythonPackage {
       portal
       portalGtk
       ;
-    # The dev shell must run the same patched compositor as the package.
-    sway = sway-unwrapped;
     atspiRegistry = "${at-spi2-core}/libexec/at-spi2-registryd";
   };
 
@@ -178,19 +174,7 @@ buildPythonPackage {
     xlib
     # Finds a seat's input devices.
     pyudev
-    # TODO: use pywayland directly when nixpkgs includes 0.4.19's image capture bindings.
-    (pywayland.overridePythonAttrs (old: rec {
-      version = "0.4.19";
-      format = "pyproject";
-      build-system = [ setuptools ];
-      postBuild = "";
-      nativeBuildInputs = old.nativeBuildInputs ++ [ wayland-protocols ];
-      src = fetchPypi {
-        inherit (old) pname;
-        inherit version;
-        hash = "sha256-nYR49bDfNUAzPM+FpV/os0FQssKMaFgF3p/6hViYVJ4=";
-      };
-    }))
+    pywayland
   ];
 
   nativeCheckInputs = [
@@ -218,7 +202,9 @@ buildPythonPackage {
     export GI_TYPELIB_PATH="${lib.getLib umockdev}/lib/girepository-1.0:$GI_TYPELIB_PATH"
   '';
 
-  # Skip integration tests during build (they require the installed executable)
+  # `nix flake check` runs the tests, so installing the package does not.
+  doCheck = false;
+  # Integration tests require the installed executable.
   disabledTestMarks = [ "integration" ];
   pytestFlags = [ "--durations=30" ];
 

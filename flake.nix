@@ -31,10 +31,17 @@
           map (shard: {
             name = "library-${toString shard}";
             value = pkgs.framewisp.overridePythonAttrs (old: {
+              doCheck = true;
               pytestFlags = (old.pytestFlags or [ ]) ++ [
                 "--test-shards=${toString libraryShards}"
                 "--test-shard=${toString shard}"
+                "--junitxml=junit.xml"
               ];
+              # Fails the check if pytest did not run, even when the test phase is skipped.
+              postPhases = (old.postPhases or [ ]) ++ [ "requireTestReportPhase" ];
+              requireTestReportPhase = ''
+                grep -q '<testsuite [^>]*tests="[1-9]' junit.xml
+              '';
             });
           }) (pkgs.lib.range 1 libraryShards)
         );
@@ -86,20 +93,12 @@
             );
           }
           // {
-            activity-service =
-              let
-                # The library checks run the package's test phase.
-                framewisp = pkgs.python3.pkgs.framewisp.overridePythonAttrs (_: {
-                  doCheck = false;
-                });
-              in
-              import ./nix/activity-service/test.nix {
-                inherit pkgs framewisp;
-                module = self.nixosModules.activity-service;
-                activityService = self.packages.${system}.activity-service.override {
-                  inherit framewisp;
-                };
-              };
+            activity-service = import ./nix/activity-service/test.nix {
+              inherit pkgs;
+              inherit (pkgs.python3.pkgs) framewisp;
+              module = self.nixosModules.activity-service;
+              activityService = self.packages.${system}.activity-service;
+            };
           }
           // builtins.listToAttrs (
             map (shard: {
@@ -126,7 +125,7 @@
             ];
             packages = [
               pkgs.python3.pkgs.venvShellHook
-              pkgs.framewisp.sway
+              pkgs.sway-unwrapped
               pkgs.wayvnc
               pkgs.grim
               pkgs.wf-recorder

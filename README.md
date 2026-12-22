@@ -1610,7 +1610,8 @@ Run `nix flake check` to test the installed package in an empty environment,
 including real input, screenshots, and recording. This checks that it works
 without the development shell.
 
-`nix flake check` also runs the full library suite. CI runs that suite once in
+`nix flake check` also runs the full library suite, which building or
+installing the package skips. CI runs that suite once in
 its `library` job and splits the installed-package GUI suite across shards. The
 development-shell pytest pass checks basic input and screenshots on Wayland and
 X11, plus X11 connection diagnostics.
