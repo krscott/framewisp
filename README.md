@@ -1430,15 +1430,20 @@ in the Nix package, to create a keymap for its characters. Unicode intervals rou
 up to whole milliseconds; `wtype` also adds about 4 ms per character for key
 press/release. `--interval 0` removes the between-character pauses.
 
-In an X11 session, Unicode text uses persistent mappings in the private server
-and `xdotool` key events. A 100 ms pause initializes XTest input before typing;
-then pauses occur between characters. `--interval 0` removes
-the between-character pauses. Each session supports at most 128 distinct
-non-ASCII characters across its text commands; repeats do not count again.
-Start a new session to use a different character set once that limit is reached.
-A command that would exceed the limit fails before sending any input. These
-mappings use upper keycodes reserved by framewisp; ordinary US keys
-and the supported shortcuts retain their mappings.
+In an X11 session, a command containing non-ASCII text uses persistent mappings
+in the private server and `xdotool` key events. A 100 ms pause initializes XTest
+input before typing; then pauses occur between characters. `--interval 0` removes
+the between-character pauses. Each mapping gives a character its own key, with
+the same character with or without Shift, because Xwayland can ignore Shift
+sent through XTest. Non-ASCII characters need a mapping, and so do uppercase
+letters and Shift punctuation such as `!` in a command that also contains
+non-ASCII. Each session supports at most 128 distinct mapped characters across
+its text commands; repeats do not count again. Pure ASCII commands, and lowercase
+letters, digits, and unshifted punctuation in mixed commands, use ordinary US
+keys and never count. Start a new session to use a different character set
+once that limit is reached. A command that would exceed the limit fails before
+sending any input. These mappings use upper keycodes reserved by framewisp;
+ordinary US keys and the supported shortcuts retain their mappings.
 
 LibreOffice Writer was tested as a system-wide Flatpak with a private D-Bus session:
 

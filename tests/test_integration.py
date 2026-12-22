@@ -2013,6 +2013,7 @@ def test_custom_display_size(
         assert len(clip_frames(headless_session.clip, size=size)) > 1
 
 
+# R-INPUT-10
 @pytest.mark.integration
 @pytest.mark.parametrize("headless_session", ["probe", "x11-probe"], indirect=True)
 def test_unicode_text_and_later_ascii_input(headless_session: HeadlessSession) -> None:
@@ -2022,25 +2023,34 @@ def test_unicode_text_and_later_ascii_input(headless_session: HeadlessSession) -
         )
     )
     cli(headless_session.directory, "click", "100", "425")
-    text = "-café Ελληνικά Русский 日本語 😀 e\u0301"
+    # Mixed case and Shift punctuation beside non-ASCII keep their exact form.
+    text = (
+        "-Café ÉTÉ été Ελληνικά Русский 日本語 😀 e\u0301 Hello, World! "
+        '~@#$%^&*()_+{}|:"<>?'
+    )
     cli(headless_session.directory, "type", "--interval", "0", "--", text)
     wait_until(
         lambda: any(
             event.get("text") == text for event in input_events(headless_session)
         )
     )
-    cli(headless_session.directory, "type", " ASCII")
+    cli(headless_session.directory, "type", " ASCII!")
     wait_until(
         lambda: any(
-            event.get("text") == text + " ASCII"
+            event.get("text") == text + " ASCII!"
             for event in input_events(headless_session)
         )
     )
     cli(headless_session.directory, "key", "Ctrl+a")
+    # Repeated characters reuse their mappings.
+    cli(headless_session.directory, "type", "--interval", "0", "Été Hello!")
+    cli(headless_session.directory, "key", "Shift+h")
+    cli(headless_session.directory, "key", "Shift+1")
     cli(headless_session.directory, "type", "replaced")
     wait_until(
         lambda: any(
-            event.get("text") == "replaced" for event in input_events(headless_session)
+            event.get("text") == "Été Hello!H!replaced"
+            for event in input_events(headless_session)
         )
     )
 
@@ -3455,7 +3465,8 @@ def test_x11_failed_app_startup_cleans_up(
 def test_x11_unicode_mapping_limit_and_reuse(headless_session: HeadlessSession) -> None:
     log = headless_session.directory / "app.log"
     cli(headless_session.directory, "click", "120", "100")
-    too_many = "".join(chr(0x4E00 + index) for index in range(129))
+    too_many = cjk(129)
+    full = too_many[:128]
     result = subprocess.run(
         [
             "framewisp",
@@ -3473,23 +3484,32 @@ def test_x11_unicode_mapping_limit_and_reuse(headless_session: HeadlessSession) 
     assert result.returncode == 1
     assert "128 distinct" in result.stderr
     assert "Text:" not in log.read_text()
-    for text in [too_many[:128], too_many[:3], too_many[3:6]]:
+    for text in [full, too_many[:3], too_many[3:6]]:
         cli(headless_session.directory, "key", "Ctrl+a")
         cli(headless_session.directory, "type", "--interval", "0", text)
         cli(headless_session.directory, "key", "Return")
         wait_until(lambda: f"Entered: {text}\n" in log.read_text())
 
-    before = log.read_text()
-    rejected = subprocess.run(
-        ["framewisp", str(headless_session.directory), "type", "é"],
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=20,
-    )
-    assert rejected.returncode == 1
-    assert "per session" in rejected.stderr
-    assert log.read_text() == before
+    # Unshifted ASCII beside non-ASCII and pure ASCII text need no mapping.
+    for text in ["ab, " + full[0], "Ab!"]:
+        cli(headless_session.directory, "key", "Ctrl+a")
+        cli(headless_session.directory, "type", "--interval", "0", text)
+        cli(headless_session.directory, "key", "Return")
+        wait_until(lambda: f"Entered: {text}\n" in log.read_text())
+
+    # A Shift character beside non-ASCII text does.
+    for text in ["é", "A" + full[0]]:
+        before = log.read_text()
+        rejected = subprocess.run(
+            ["framewisp", str(headless_session.directory), "type", text],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=20,
+        )
+        assert rejected.returncode == 1
+        assert "per session" in rejected.stderr
+        assert log.read_text() == before
 
 
 @pytest.mark.integration
@@ -3508,6 +3528,11 @@ def test_x11_busy_app_keeps_queued_unicode(headless_session: HeadlessSession) ->
     wait_until(
         lambda: "Entered: é中\n" in (headless_session.directory / "app.log").read_text()
     )
+
+
+def cjk(count: int, start: int = 0x4E00) -> str:
+    """Return count distinct CJK ideographs, each needing its own X11 mapping."""
+    return "".join(chr(start + index) for index in range(count))
 
 
 def input_request(
@@ -3748,8 +3773,8 @@ def test_concurrent_gestures_and_disconnect_release_input(
     [
         "abcd",
         "é中🙂a",
-        "".join(chr(code) for code in range(32, 127))
-        + "".join(chr(0x4E00 + index) for index in range(128)),
+        # Its 47 Shift characters and 81 non-ASCII fill X11's 128 mappings.
+        "".join(chr(code) for code in range(32, 127)) + cjk(81),
     ],
 )
 def test_cancel_paced_typing_and_stop(
@@ -4287,7 +4312,7 @@ def test_inspection_private_buses_and_unsupported_apps(
         runner.wait(timeout=20)
 
 
-# R-CHECK-3
+# R-CHECK-3, R-INPUT-10
 @pytest.mark.integration
 @pytest.mark.parametrize("headless_session", [None, "x11"], indirect=True)
 def test_batch_cli_unicode_screenshot_and_logs(
@@ -4451,14 +4476,21 @@ def test_batch_no_interleaving_through_final_screenshot(
 @pytest.mark.integration
 @pytest.mark.parametrize("headless_session", ["x11"], indirect=True)
 @pytest.mark.parametrize(
-    "existing,first,second,failed", [(0, 129, 0, 1), (0, 64, 65, 2), (1, 64, 64, 2)]
+    "existing,texts,failed",
+    [
+        (0, [cjk(129)], 1),
+        (0, [cjk(64), cjk(65, 0x4F00)], 2),
+        (1, [cjk(64), cjk(64, 0x4F00)], 2),
+        # Shift characters count beside non-ASCII; unshifted ASCII and pure
+        # ASCII text never take a mapping.
+        (0, ["abc" + cjk(126) + "A", "XYZ", "BC" + cjk(1)], 3),
+    ],
 )
 def test_batch_checks_x11_capacity_before_input(
     headless_session: HeadlessSession,
     tmp_path: Path,
     existing: int,
-    first: int,
-    second: int,
+    texts: list[str],
     failed: int,
 ) -> None:
     if existing:
@@ -4470,16 +4502,10 @@ def test_batch_checks_x11_capacity_before_input(
             {
                 "steps": [
                     {"action": "key", "chord": "a"},
-                    {
-                        "action": "type",
-                        "text": "".join(chr(0x4E00 + i) for i in range(first)),
-                        "interval": 0,
-                    },
-                    {
-                        "action": "type",
-                        "text": "".join(chr(0x4F00 + i) for i in range(second)),
-                        "interval": 0,
-                    },
+                    *(
+                        {"action": "type", "text": text, "interval": 0}
+                        for text in texts
+                    ),
                     {"action": "key", "chord": "z"},
                 ],
                 "screenshot": {"path": str(tmp_path / "never.png")},
