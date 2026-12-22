@@ -3460,6 +3460,7 @@ def test_x11_failed_app_startup_cleans_up(
                 assert [left.st_ino, left.st_ctime_ns] != started["socket"], socket_path
 
 
+# R-INPUT-10
 @pytest.mark.integration
 @pytest.mark.parametrize("headless_session", ["x11"], indirect=True)
 def test_x11_unicode_mapping_limit_and_reuse(headless_session: HeadlessSession) -> None:
@@ -4473,6 +4474,7 @@ def test_batch_no_interleaving_through_final_screenshot(
     )
 
 
+# R-INPUT-10
 @pytest.mark.integration
 @pytest.mark.parametrize("headless_session", ["x11"], indirect=True)
 @pytest.mark.parametrize(

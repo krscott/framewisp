@@ -7,22 +7,27 @@ from pathlib import Path
 from string import ascii_uppercase
 
 from framewisp.errors import SessionError, display_command
-from framewisp.keys import SHIFTED_KEYS
+from framewisp.keys import UNSHIFTED_KEYS
 
 MAX_MAPPED_CHARACTERS = 128
 CAPACITY_ERROR = (
-    "X11 typing supports at most 128 distinct mapped characters per session: "
+    f"X11 typing supports at most {MAX_MAPPED_CHARACTERS} distinct mapped "
+    "characters per session: "
     "non-ASCII characters, plus uppercase letters and Shift punctuation in text "
     "that also contains non-ASCII. Start a new session to use a different "
     "character set."
 )
 # Xwayland can ignore XTest Shift, so xdotool cannot type these on their US keys.
-SHIFTED_ASCII = frozenset(ascii_uppercase) | frozenset(SHIFTED_KEYS.values())
+SHIFTED_ASCII = frozenset(ascii_uppercase).union(UNSHIFTED_KEYS)
+
+
+def keymap_path(runtime_dir: Path) -> Path:
+    return runtime_dir / "x11-keymap.json"
 
 
 def mapped_characters(runtime_dir: Path) -> dict[str, int]:
     """Return the session's persistent character keycodes."""
-    path = runtime_dir / "x11-keymap.json"
+    path = keymap_path(runtime_dir)
     return json.loads(path.read_text()) if path.exists() else {}
 
 
@@ -88,14 +93,17 @@ def type_text(
             input_content=True,
         )
         codes.update(added)
-        (runtime_dir / "x11-keymap.json").write_text(json.dumps(codes))
+        keymap_path(runtime_dir).write_text(json.dumps(codes))
     # The first XTest event initializes Xwayland's virtual keyboard. Release an
     # already-up modifier, then allow focus to settle before typing real keys.
     arguments = ["xdotool", "keyup", "Shift_L", "sleep", "0.1"]
-    for index, character in enumerate(text):
+    # Mapped characters use their keycodes; the rest are unshifted US keysyms.
+    keys = [
+        str(codes[char]) if char in codes else f"0x{ord(char):02x}" for char in text
+    ]
+    for index, key in enumerate(keys):
         if index and interval:
             arguments.extend(["sleep", str(interval)])
-        key = str(codes[character]) if character in codes else f"0x{ord(character):02x}"
         arguments.extend(["key", "--delay", "0", key])
     try:
         return display_command(
@@ -117,11 +125,7 @@ def type_text(
                     "keyup",
                     "--delay",
                     "0",
-                    *dict.fromkeys(
-                        str(codes[c]) if c in codes else f"0x{ord(c):02x}" for c in text
-                    ),
-                    "Shift_L",
-                    "Shift_R",
+                    *dict.fromkeys(keys),
                 ],
                 env=env,
                 check=True,

@@ -268,9 +268,10 @@ investigate or ask; never invent a rationale.
   held. Otherwise Dolphin reads Shift+F8 as both F8 (load state) and Shift+F8
   (save state).
 
-- **R-INPUT-10** [test] `type` enters its text exactly, in headless Wayland
-  and X11 sessions. Each character keeps its case, including uppercase letters
-  and Shift punctuation beside non-ASCII text.
+- **R-INPUT-10** [test] `type` enters the text it accepts exactly, in headless
+  Wayland and X11 sessions. Each character keeps its case, including uppercase
+  letters and Shift punctuation beside non-ASCII text. A command an X11 session
+  cannot map enters nothing.
 
   Rationale: Xwayland can ignore Shift sent through XTest, so X11 text needs
   keys whose character does not depend on Shift.
